@@ -5,14 +5,15 @@ import { exactReference, referenceSuggestions } from '../assetNavigation'
 import type { AssetSummary } from '../types'
 
 /**
- * The image a model was made from: its thumbnail, which opens the image, and
- * a way to link one when the upload did not. The likeliest image, the one
+ * The image a model was made from: its thumbnail, which shows the image over
+ * the model, and a way to link one when the upload did not. The likeliest image, the one
  * with the model's own name, is offered first.
  */
 export default function ReferenceLink({ asset, library, onOpen, onChanged }: {
   asset: AssetSummary
   /** The whole library, for finding the linked image and offering others. */
   library: AssetSummary[]
+  /** Shows the linked image; the model page lays it over itself. */
   onOpen: (assetId: string) => void
   onChanged: (updated: AssetSummary) => void | Promise<void>
 }) {
@@ -34,9 +35,9 @@ export default function ReferenceLink({ asset, library, onOpen, onChanged }: {
   return <section className="reference-link" data-testid="reference-link">
     <h2><ImageIcon size={15} />Reference image</h2>
     {reference
-      ? <button type="button" className="reference-thumb" data-testid="reference-open" onClick={() => onOpen(reference.id)} title="Open the reference image">
+      ? <button type="button" className="reference-thumb" data-testid="reference-open" onClick={() => onOpen(reference.id)} title="View the reference image over this model">
           <img src={reference.contentUrl} alt="" />
-          <span><strong>{reference.displayName}</strong><small>Open the image</small></span>
+          <span><strong>{reference.displayName}</strong><small>View the image</small></span>
         </button>
       : asset.referenceAssetId
         ? <p className="model-note">The linked image is no longer in the library.</p>

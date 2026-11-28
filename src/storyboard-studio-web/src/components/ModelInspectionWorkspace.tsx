@@ -6,6 +6,8 @@ import { DirectorModeButton, type AssetDirectorControls } from './AssetDirectorM
 import AssetNotesPanel from './AssetNotesPanel'
 import ReviewDecisionPanel from './ReviewDecisionPanel'
 import ReferenceLink from './ReferenceLink'
+import ReferenceOverlay from './ReferenceOverlay'
+import RevisionTime from './RevisionTime'
 import { useAssetDirectorView } from './useAssetDirectorView'
 import type { KeptCamera } from '../inspectionCamera'
 import { openingLook, type SurfaceLook } from '../surfaceChannels'
@@ -65,6 +67,10 @@ export default function ModelInspectionWorkspace({ asset, onBack, backLabel = 'A
   // so v1 against v2 on the Normal channel stays on the Normal channel.
   const keptLook = useRef<SurfaceLook>(openingLook())
   const [exporting, setExporting] = useState(false)
+  // The reference image, when it is laid over this page. The page underneath
+  // stays as it is, so closing it is back on the same revision and camera.
+  const [viewingReference, setViewingReference] = useState<string>()
+  const referenceShown = viewingReference ? library?.find(item => item.id === viewingReference) : undefined
 
   const active = revisions.find(item => item.id === activeId) ?? asset
   const current = revisions.find(item => item.isCurrentRevision) ?? revisions[0]
@@ -273,6 +279,8 @@ export default function ModelInspectionWorkspace({ asset, onBack, backLabel = 'A
               >
                 <strong>v{revision.revisionNumber ?? 1}</strong>
                 <small>{revision.isCurrentRevision ? 'Current' : 'Earlier'} · {revision.revisionEngine || revision.source}{revision.isArchived ? ' · archived' : ''}</small>
+                {/* Last, so the button still reads "v2 Current · ..." first; drawn top right. */}
+                <RevisionTime at={revision.createdAt} />
               </button>
             </li>)}
           </ul>
@@ -285,7 +293,7 @@ export default function ModelInspectionWorkspace({ asset, onBack, backLabel = 'A
           <p className="model-note">A new revision never overwrites an earlier one. Every revision keeps its own file, measurements, and materials.</p>
         </section>
 
-        {library && onOpenAsset && <ReferenceLink asset={active} library={library} onOpen={onOpenAsset}
+        {library && onOpenAsset && <ReferenceLink asset={active} library={library} onOpen={setViewingReference}
           onChanged={async updated => {
             await loadRevisions()
             onChanged?.(updated.referenceAssetId ? `${updated.displayName} is linked to its reference image.` : `${updated.displayName} has no reference image now.`)
@@ -460,5 +468,8 @@ export default function ModelInspectionWorkspace({ asset, onBack, backLabel = 'A
         </section>}
       </aside>
     </div>
+    {referenceShown && onOpenAsset && <ReferenceOverlay image={referenceShown} modelName={active.displayName}
+      onClose={() => setViewingReference(undefined)}
+      onOpenPage={() => { setViewingReference(undefined); onOpenAsset(referenceShown.id) }} />}
   </main>
 }
