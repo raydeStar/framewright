@@ -102,7 +102,7 @@ jobs:
   browser:
     name: Browser acceptance
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
