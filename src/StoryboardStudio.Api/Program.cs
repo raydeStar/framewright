@@ -856,6 +856,10 @@ app.MapPost("/api/models/sections", async Task<IResult> (
 app.MapGet("/api/assets/{assetId:guid}/preparation-evidence", async Task<IResult> (
     Guid assetId, ModelGenerationService models, CancellationToken cancellationToken)
     => ToHttpResult(await models.PreparationEvidenceForAssetAsync(assetId, cancellationToken)));
+app.MapGet("/api/jobs/{jobId:guid}/frame-overlay/{surface}", async Task<IResult> (
+    Guid jobId, string surface, ModelGenerationService models, CancellationToken cancellationToken) =>
+    await models.FrameOverlayAsync(jobId, surface, cancellationToken) is { } file
+        ? Results.File(file, "image/png") : Results.NotFound());
 app.MapGet("/api/jobs/{jobId:guid}/preparation-views/{step:int}/{file}", async Task<IResult> (
     Guid jobId, int step, string file, ModelGenerationService models, CancellationToken cancellationToken) =>
 {
@@ -1042,7 +1046,15 @@ app.MapPost("/api/assets/images", async Task<IResult> (
     {
         return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
-    if (!context.Request.HasFormContentType) return Results.BadRequest(new { error = "A multipart image upload is required." });
+    if (string.Equals(context.Request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+    {
+        var names = context.Request.Query["fileName"];
+        if (names.Count != 1 || string.IsNullOrWhiteSpace(names[0]))
+            return Results.BadRequest(new { error = "An image file name is required." });
+        return ToHttpResult(await assets.ImportUploadedImageAsync(context.Request.Body, names[0]!,
+            context.Request.ContentLength, cancellationToken));
+    }
+    if (!context.Request.HasFormContentType) return Results.BadRequest(new { error = "Send a multipart image or image bytes with a file name." });
     var form = await context.Request.ReadFormAsync(cancellationToken);
     var file = form.Files.GetFile("file");
     if (file is null) return Results.BadRequest(new { error = "The multipart field 'file' is required." });

@@ -2,12 +2,14 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ArrowLeft, ArrowRight, Check, ClipboardCopy, CornerUpLeft, LoaderCircle, RefreshCw, ScanSearch, Undo2, X } from 'lucide-react'
 import { studioApi } from '../api'
 import {
-  matchesReviewFilter, nextInQueue, REVIEW_LABELS, reviewQueue, revisionLabel, sendBackNote, sentBackList, waitingCount,
-  type QuickReviewSession, type QuickReviewUndo, type ReviewFilter,
+  matchesReviewFilter, nextInQueue, queueNoun, REVIEW_KINDS, REVIEW_LABELS, reviewQueue, revisionLabel, sendBackNote, sentBackList, waitingCount,
+  type QuickReviewSession, type QuickReviewUndo, type ReviewFilter, type ReviewKind,
 } from '../assetReview'
 import type { KeptCamera } from '../inspectionCamera'
 import { openingLook, type SurfaceLook } from '../surfaceChannels'
 import type { AssetReviewDecision, AssetSummary, ModelProfileSummary } from '../types'
+import ReferenceOverlay from './ReferenceOverlay'
+import RevisionTime from './RevisionTime'
 
 const ModelViewer = lazy(() => import('./ModelViewer'))
 
@@ -28,10 +30,17 @@ const FILTERS: { id: ReviewFilter; label: string }[] = [
  *
  * What was decided in this sitting stays in the walk, so the previous arrow
  * finds it and Z puts it back.
+ *
+ * The walk can be narrowed to one kind, models only say. The kind is the
+ * library's view (quick review from the Models view reviews models), so the
+ * address keeps it and leaving lands on the view of what was reviewed.
  */
-export default function QuickReviewWorkspace({ assets, session, onSession, onExit, onInspect, onDecided, onRefresh }: {
+export default function QuickReviewWorkspace({ assets, kind = 'all', onKind, session, onSession, onExit, onInspect, onDecided, onRefresh }: {
   /** The whole library as the asset workspace holds it, archived and earlier revisions included. */
   assets: AssetSummary[]
+  /** The one kind being reviewed, or every kind. */
+  kind?: ReviewKind
+  onKind?: (kind: ReviewKind) => void
   session: QuickReviewSession
   onSession: (session: QuickReviewSession) => void
   onExit: () => void
@@ -67,9 +76,14 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
     const mine = overrides.get(asset.id)
     return mine && Date.parse(mine.updatedAt) >= Date.parse(asset.updatedAt) ? mine : asset
   }), [assets, overrides])
-  const queue = useMemo(() => reviewQueue(merged, filter, kept), [merged, filter, kept])
+  const queue = useMemo(() => reviewQueue(merged, filter, kept, kind), [merged, filter, kept, kind])
   const waiting = waitingCount(queue, filter)
-  const counts = useMemo(() => Object.fromEntries(FILTERS.map(item => [item.id, reviewQueue(merged, item.id).length])) as Record<ReviewFilter, number>, [merged])
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map(item => [item.id, reviewQueue(merged, item.id, undefined, kind).length])) as Record<ReviewFilter, number>, [merged, kind])
+  // The kinds the library has, each with how many wait under the filter.
+  // Every kind and Models are always offered; the rest only when there are some.
+  const kinds = useMemo(() => REVIEW_KINDS
+    .filter(item => item.kind === 'all' || item.kind === 'Model' || item.kind === kind || reviewQueue(merged, 'all', undefined, item.kind).length > 0)
+    .map(item => ({ ...item, count: reviewQueue(merged, filter, undefined, item.kind).length })), [filter, kind, merged])
 
   // The asset on screen. One that was replaced by a newer revision while it
   // was open is followed to that revision; otherwise the first still waiting.
@@ -118,11 +132,19 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
     setFilter(next); setKept(new Set()); setCurrentId(undefined)
   }
 
+  // The asset on screen stays if it is of the chosen kind; otherwise the walk
+  // opens on the first of that kind still waiting.
+  const chooseKind = (next: ReviewKind) => {
+    if (next === kind || !onKind) return
+    reset(); setFinished(false); setStatus(undefined)
+    onKind(next)
+  }
+
   const decide = async (decision: AssetReviewDecision, note?: string) => {
     if (!current || busyNow.current || finished) return
     const target = current
     const advance = (list: AssetSummary[], keptNow: Set<string>) => {
-      const next = nextInQueue(reviewQueue(list, filter, keptNow), target.id, filter)
+      const next = nextInQueue(reviewQueue(list, filter, keptNow, kind), target.id, filter)
       if (next) setCurrentId(next)
       else { setCurrentId(target.id); setFinished(true) }
     }
@@ -179,7 +201,7 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
 
   const [copied, setCopied] = useState<string>()
   const copyList = async () => {
-    const text = sentBackList(merged)
+    const text = sentBackList(merged, kind)
     if (!text) { setCopied('Nothing is sent back right now.'); return }
     const lines = text.split('\n').length
     try {
@@ -236,20 +258,29 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
 
   const last = undo[undo.length - 1]
   const reference = current?.referenceAssetId ? merged.find(asset => asset.id === current.referenceAssetId) : undefined
+  // The reference laid over the review, so closing it is back on the same asset.
+  const [viewingReference, setViewingReference] = useState<string>()
   const decided = queue.length - waiting
-  const filterLabel = filter === 'all' ? 'assets' : REVIEW_LABELS[filter].toLowerCase()
+  const filterLabel = queueNoun(filter, kind)
+  const kindLabel = REVIEW_KINDS.find(item => item.kind === kind)?.plural ?? 'assets'
   const showDone = finished || queue.length === 0
 
   return <main className="workspace quick-review" data-testid="quick-review">
     <header className="quick-review-header">
       <button type="button" className="secondary compact" onClick={onExit}><ArrowLeft size={16} />Asset library</button>
-      <div className="quick-review-title"><p className="eyebrow">Quick review</p><h1>{showDone ? 'All caught up' : current?.displayName}</h1></div>
+      <div className="quick-review-title"><p className="eyebrow">Quick review{kind !== 'all' && <> · {kindLabel} only</>}</p><h1>{showDone ? 'All caught up' : current?.displayName}</h1></div>
       <div className="quick-review-filters" role="group" aria-label="Show">
         {FILTERS.map(item => <button key={item.id} type="button" aria-pressed={filter === item.id} className={filter === item.id ? 'is-on' : undefined}
           data-testid={`quick-review-filter-${item.id}`} onClick={() => chooseFilter(item.id)}>
           {item.label}<small>{counts[item.id]}</small>
         </button>)}
       </div>
+      {onKind && <div className="quick-review-filters quick-review-kinds" role="group" aria-label="Kind" data-testid="quick-review-kinds">
+        {kinds.map(item => <button key={item.kind} type="button" aria-pressed={kind === item.kind} className={kind === item.kind ? 'is-on' : undefined}
+          data-testid={`quick-review-kind-${item.kind}`} onClick={() => chooseKind(item.kind)}>
+          {item.label}<small>{item.count}</small>
+        </button>)}
+      </div>}
       <div className="quick-review-progress" data-testid="quick-review-progress">
         <strong>{queue.length === 0 ? `No ${filterLabel}` : `${index + 1} of ${queue.length} ${filterLabel}`}</strong>
         <small>{filter === 'all' ? `${counts.Pending} still pending` : `${waiting} left${decided > 0 ? ` · ${decided} decided here` : ''}`}</small>
@@ -267,8 +298,10 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
         {showDone
           ? <div className="quick-review-done" data-testid="quick-review-done">
               <Check size={30} />
-              <h2>{queue.length === 0 ? `Nothing ${filter === 'all' ? 'in the library' : filterLabel}` : `No ${filterLabel} left`}</h2>
-              <p>{counts.Approved} approved · {counts.ChangesRequested} sent back · {counts.Pending} pending in this project.</p>
+              <h2>{queue.length === 0
+                ? kind === 'all' ? (filter === 'all' ? 'Nothing in the library' : `Nothing ${filterLabel}`) : `No ${filterLabel}${filter === 'all' ? ' in the library' : ''}`
+                : `No ${filterLabel} left`}</h2>
+              <p>{counts.Approved} approved · {counts.ChangesRequested} sent back · {counts.Pending} pending {kind === 'all' ? 'in this project' : `among this project's ${kindLabel}`}.</p>
               <div>
                 {counts.ChangesRequested > 0 && <button type="button" className="primary" onClick={() => void copyList()}><ClipboardCopy size={16} />Copy sent-back list</button>}
                 {queue.length > 0 && <button type="button" className="secondary" onClick={() => go(-1)}><ArrowLeft size={16} />Back to the last one</button>}
@@ -285,6 +318,7 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
             <p className="quick-review-facts" data-testid="quick-review-revision">
               {revisionLabel(current, merged)} · {current.kind} · {formatBytes(current.bytes)}
             </p>
+            <p className="quick-review-made">Made <RevisionTime at={current.createdAt} /></p>
             <p className="quick-review-decision" data-testid="quick-review-decision" data-decision={current.reviewDecision}>
               <span className={`decision-chip decision-${current.reviewDecision}`}>{REVIEW_LABELS[current.reviewDecision]}</span>
               {current.reviewDecidedAt && <small>{new Date(current.reviewDecidedAt).toLocaleString()}</small>}
@@ -294,8 +328,8 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
           </section>
           {reference && <section>
             <h3>Reference image</h3>
-            <button type="button" className="reference-thumb" data-testid="quick-review-reference" onClick={() => onInspect(reference.id)} title="Open the reference image">
-              <img src={reference.contentUrl} alt="" /><span><strong>{reference.displayName}</strong><small>Open the image</small></span>
+            <button type="button" className="reference-thumb" data-testid="quick-review-reference" onClick={() => setViewingReference(reference.id)} title="View the reference image over this review">
+              <img src={reference.contentUrl} alt="" /><span><strong>{reference.displayName}</strong><small>View the image</small></span>
             </button>
           </section>}
           {current.revisionPrompt && <section>
@@ -363,6 +397,9 @@ export default function QuickReviewWorkspace({ assets, session, onSession, onExi
         {copied ?? status ?? ''}
       </p>
     </footer>
+    {reference && current && viewingReference === reference.id && <ReferenceOverlay image={reference} modelName={current.displayName}
+      onClose={() => setViewingReference(undefined)}
+      onOpenPage={() => { setViewingReference(undefined); onInspect(reference.id) }} />}
   </main>
 }
 

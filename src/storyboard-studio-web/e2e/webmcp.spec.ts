@@ -349,6 +349,25 @@ test.describe('browser WebMCP collaboration', () => {
   })
 })
 
+test('proposal refresh recovers from an interrupted request without an unhandled rejection', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  let online = false
+  await page.route('**/api/webmcp/proposals', route => online
+    ? route.fulfill({ json: { ok: true, data: [], message: '' } })
+    : route.abort('failed'))
+
+  await page.goto('/')
+  await page.getByTestId('agent-activity-button').click()
+  const panel = page.getByTestId('agent-activity-panel')
+  await expect(panel.getByRole('alert')).toContainText('Could not refresh revision proposals')
+  online = true
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(panel.getByText('No agent proposals yet.', { exact: false })).toBeVisible()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
 test('ordinary app remains functional without WebMCP', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Board', exact: true })).toBeVisible()

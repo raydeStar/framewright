@@ -1,3 +1,4 @@
+import type { AssetView } from './routes'
 import type { AssetReviewDecision, AssetReviewNoteSummary, AssetSummary } from './types'
 
 /**
@@ -17,6 +18,47 @@ export const REVIEW_LABELS: Record<AssetReviewDecision, string> = {
 
 export function matchesReviewFilter(asset: AssetSummary, filter: ReviewFilter) {
   return filter === 'all' || asset.reviewDecision === filter
+}
+
+/** Quick review's other filter: every kind of asset, or only one (models only, say). */
+export type ReviewKind = 'all' | AssetSummary['kind']
+
+/** Each kind with its library view, in the order the buttons show them. */
+export const REVIEW_KINDS: { kind: ReviewKind; view: AssetView; label: string; plural: string }[] = [
+  { kind: 'all', view: 'all', label: 'All kinds', plural: 'assets' },
+  { kind: 'Model', view: 'models', label: 'Models', plural: 'models' },
+  { kind: 'Image', view: 'images', label: 'Images', plural: 'images' },
+  { kind: 'Audio', view: 'audio', label: 'Audio', plural: 'audio assets' },
+  { kind: 'Video', view: 'video', label: 'Video', plural: 'videos' },
+]
+
+export function matchesReviewKind(asset: AssetSummary, kind: ReviewKind) {
+  return kind === 'all' || asset.kind === kind
+}
+
+/**
+ * The kind a library view stands for. Quick review opened from the Models view
+ * reviews models; from any other view (a collection, everything) every kind.
+ */
+export function reviewKindOfView(view: AssetView): ReviewKind {
+  return REVIEW_KINDS.find(item => item.kind !== 'all' && item.view === view)?.kind ?? 'all'
+}
+
+/** And back: the library view that shows one kind, so leaving quick review lands on what was reviewed. */
+export function viewOfReviewKind(kind: ReviewKind): AssetView {
+  return REVIEW_KINDS.find(item => item.kind === kind)?.view ?? 'all'
+}
+
+/**
+ * What a walk is of, in words: "assets", "pending", "pending models",
+ * "models sent back". With every kind it reads as it always has.
+ */
+export function queueNoun(filter: ReviewFilter, kind: ReviewKind) {
+  if (kind === 'all') return filter === 'all' ? 'assets' : REVIEW_LABELS[filter].toLowerCase()
+  const plural = REVIEW_KINDS.find(item => item.kind === kind)?.plural ?? 'assets'
+  if (filter === 'all') return plural
+  if (filter === 'ChangesRequested') return `${plural} sent back`
+  return `${REVIEW_LABELS[filter].toLowerCase()} ${plural}`
 }
 
 /**
@@ -44,10 +86,14 @@ export function reviewBadge(asset: AssetSummary): { decision: AssetReviewDecisio
  * An asset decided in this sitting stays in the walk even though it no longer
  * matches the filter, so the previous arrow still finds it and the count
  * does not shift under the reviewer. `kept` holds those.
+ *
+ * A kind narrows the walk to that kind alone; a kept asset of another kind
+ * stays out of it.
  */
-export function reviewQueue(assets: AssetSummary[], filter: ReviewFilter, kept: ReadonlySet<string> = new Set()) {
+export function reviewQueue(assets: AssetSummary[], filter: ReviewFilter, kept: ReadonlySet<string> = new Set(), kind: ReviewKind = 'all') {
   return assets
     .filter(asset => (!asset.revisionFamilyId || asset.isCurrentRevision) && !asset.isArchived)
+    .filter(asset => matchesReviewKind(asset, kind))
     .filter(asset => matchesReviewFilter(asset, filter) || kept.has(asset.id))
     .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
 }
@@ -80,10 +126,11 @@ export function revisionLabel(asset: AssetSummary, all: AssetSummary[]) {
 
 /**
  * The send-backs as plain text to paste to whoever makes the fixes: one line
- * per asset, its name, which revision, and what needs to change.
+ * per asset, its name, which revision, and what needs to change. Reviewing
+ * one kind copies that kind's send-backs, the ones on screen.
  */
-export function sentBackList(assets: AssetSummary[]) {
-  return reviewQueue(assets, 'ChangesRequested')
+export function sentBackList(assets: AssetSummary[], kind: ReviewKind = 'all') {
+  return reviewQueue(assets, 'ChangesRequested', undefined, kind)
     .map(asset => `${asset.displayName} — ${revisionLabel(asset, assets)} — ${asset.reviewNote.replace(/\s+/g, ' ').trim()}`)
     .join('\n')
 }

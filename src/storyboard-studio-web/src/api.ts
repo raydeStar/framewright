@@ -165,8 +165,9 @@ export const studioApi = {
     return response.json() as Promise<AssetSummary>
   },
   modelGenerationReadiness: () => request<ModelGenerationReadiness>('/api/models/generation/readiness'),
-  generateModel: (sourceAssetId: string, name: string, size: string, glassColour?: string, detail?: string, headEnd?: string, paintSections?: boolean, engine?: string, seed?: number, up?: string) =>
-    request<JobSummary>('/api/models/generation', { method: 'POST', body: JSON.stringify({ sourceAssetId, name, size, glassColour, detail, headEnd, paintSections, engine, seed, up }) }),
+  generateModel: (sourceAssetId: string, name: string, size: string, glassColour?: string, detail?: string, headEnd?: string, paintSections?: boolean, engine?: string, seed?: number, up?: string,
+    geometry?: { topology: string; sizeM?: number; sizeIs?: string; gameExport?: string; mounts?: { lowerFoot: number[]; upperFoot: number[]; postTop: number[]; riseM: number } }) =>
+    request<JobSummary>('/api/models/generation', { method: 'POST', body: JSON.stringify({ sourceAssetId, name, size, glassColour, detail, headEnd, paintSections, engine, seed, up, ...geometry }) }),
   modelProfile: (assetId: string) => request<ModelProfileSummary>(`/api/assets/${assetId}/model-profile`),
   modelPreparationReadiness: () => request<ModelGenerationReadiness>('/api/models/preparation/readiness'),
   /** What the compiler says this model should cost at runtime, from its name and measured size. */
@@ -266,14 +267,14 @@ export const studioApi = {
   promoteVideoTake: (shotId: string, jobId: string, expectedShotVersion: number, adapterId = 'comfyui-h3-video') => request<JobSummary>(`/api/shots/${shotId}/video-jobs/${jobId}/promote`, { method: 'POST', body: JSON.stringify({ expectedShotVersion, adapterId }) }),
   manifests: (shotId: string) => request<GenerationManifestSummary[]>(`/api/shots/${shotId}/manifests`),
   uploadImage: async (file: Blob, fileName: string) => {
-    // Materialize browser-generated canvas blobs before FormData. WebKit can
-    // otherwise serialize a valid lazy Blob as an empty multipart file after
-    // prior pointer/canvas activity on the same origin.
+    // WebKit can drop a nonempty image when it serializes a Blob in FormData.
+    // Send the materialized bytes directly for picked files and canvas exports.
     const bytes = await file.arrayBuffer()
     if (bytes.byteLength === 0) throw new Error('The browser produced an empty image. Try exporting the guide again.')
-    const body = new FormData()
-    body.append('file', new Blob([bytes], { type: file.type || 'image/png' }), fileName)
-    const response = await fetch('/api/assets/images', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body })
+    const query = new URLSearchParams({ fileName })
+    const response = await fetch('/api/assets/images?' + query, {
+      method: 'POST', headers: { 'X-Storyboard-Studio': '1', 'Content-Type': 'application/octet-stream' }, body: bytes,
+    })
     if (!response.ok) {
       const text = await response.text()
       let problem: { error?: string; title?: string } | undefined
