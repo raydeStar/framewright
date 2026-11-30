@@ -45,8 +45,12 @@ public sealed class AssetStore
         }
 
         await using var input = file.OpenReadStream();
-        return await ImportImageAsync(input, file.FileName, file.Length, "AssetImported", cancellationToken);
+        return await ImportUploadedImageAsync(input, file.FileName, file.Length, cancellationToken);
     }
+
+    public Task<RepositoryResult<AssetSummary>> ImportUploadedImageAsync(
+        Stream input, string fileName, long? length, CancellationToken cancellationToken)
+        => ImportImageAsync(input, fileName, length, "AssetImported", cancellationToken);
 
     public async Task<RepositoryResult<AssetSummary>> ImportGeneratedImageAsync(
         Stream input, string fileName, long? expectedLength, CancellationToken cancellationToken)

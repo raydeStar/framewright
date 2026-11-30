@@ -61,8 +61,7 @@ async function openLibrary(page: Page) {
   await expect(page.getByRole('heading', { name: 'Asset library' })).toBeVisible()
 }
 
-// Give the native file picker a real file. WebKit can submit an empty
-// multipart body when the driver injects a synthetic File from a buffer.
+// Exercise the native file picker with files on disk, as in the artist workflow.
 function fixtureFile(name: string, bytes: Buffer) {
   const path = test.info().outputPath('uploads', name)
   mkdirSync(dirname(path), { recursive: true })

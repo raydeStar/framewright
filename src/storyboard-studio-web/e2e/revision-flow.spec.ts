@@ -220,7 +220,11 @@ test('a reference image opens over its model and closes back to the same revisio
   const name = `reference-over-${testInfo.project.name}-${Date.now()}`
   await openLibrary(page)
   // The image has the model's name, so the model offers to link it.
-  await importInto(page, [glb(name, block), { name: `${name}.png`, mimeType: 'image/png', buffer: png(name) }])
+  const picture = png(name)
+  await importInto(page, [glb(name, block), { name: `${name}.png`, mimeType: 'image/png', buffer: picture }])
+  const uploaded = (await stored(page)).find(asset => asset.kind === 'Image' && asset.displayName === name)
+  expect(uploaded).toBeDefined()
+  expect(await (await page.request.get(uploaded!.contentUrl)).body()).toEqual(picture)
   await page.getByRole('button', { name: /^Models/ }).click()
   await page.getByRole('button', { name: `Open ${name}` }).click()
   const workspace = page.getByTestId('model-workspace')

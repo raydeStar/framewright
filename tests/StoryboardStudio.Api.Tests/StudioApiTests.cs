@@ -3099,6 +3099,46 @@ public sealed class StudioApiTests : IClassFixture<StudioApiFactory>
     }
 
     [Fact]
+    public async Task BinaryImageUploadsUseTheSameValidationAndStoredBytesAsMultipart()
+    {
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        // Keep this fixture distinct in the content-addressed test store.
+        var bytes = png.Concat(Guid.NewGuid().ToByteArray()).ToArray();
+        const string fileName = "A + B & C.png";
+        static HttpRequestMessage Upload(byte[] data, string name)
+        {
+            var content = new ByteArrayContent(data);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/assets/images?fileName=" + Uri.EscapeDataString(name)) { Content = content };
+            request.Headers.Add("X-Storyboard-Studio", "1");
+            return request;
+        }
+
+        using var upload = Upload(bytes, fileName);
+        using var response = await client.SendAsync(upload);
+        response.EnsureSuccessStatusCode();
+        var image = await response.Content.ReadFromJsonAsync<AssetSummary>();
+        Assert.NotNull(image);
+        Assert.Equal(fileName, image.OriginalFileName);
+        Assert.Equal(bytes, await client.GetByteArrayAsync(image.ContentUrl));
+
+        using var multipart = new HttpRequestMessage(HttpMethod.Post, "/api/assets/images") { Content = CreateImageUpload(bytes, fileName) };
+        multipart.Headers.Add("X-Storyboard-Studio", "1");
+        using var duplicate = await client.SendAsync(multipart);
+        duplicate.EnsureSuccessStatusCode();
+        Assert.Equal(image.Id, (await duplicate.Content.ReadFromJsonAsync<AssetSummary>())!.Id);
+
+        using var missingName = Upload(bytes, "");
+        using var invalid = Upload("not an image"u8.ToArray(), fileName);
+        using var empty = Upload([], fileName);
+        foreach (var badRequest in new[] { missingName, invalid, empty })
+        {
+            using var rejected = await client.SendAsync(badRequest);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task ImageAssetUploadRejectsExtensionSpoofing()
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/assets/images")
