@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatMoment, matchesReviewFilter, nextInQueue, noteAnchorLabel, orderNotes, reviewBadge, reviewQueue, revisionLabel, SENT_BACK_WITHOUT_NOTE, sendBackNote, sentBackList, waitingCount } from '../src/assetReview.ts'
+import { formatMoment, matchesReviewFilter, nextInQueue, noteAnchorLabel, orderNotes, queueNoun, reviewBadge, reviewKindOfView, reviewQueue, revisionLabel, SENT_BACK_WITHOUT_NOTE, sendBackNote, sentBackList, viewOfReviewKind, waitingCount } from '../src/assetReview.ts'
 import type { AssetReviewNoteSummary, AssetSummary } from '../src/types.ts'
 
 const asset = (overrides: Partial<AssetSummary> = {}): AssetSummary => ({
@@ -113,4 +113,57 @@ test('the send-back list is one plain line per asset sent back', () => {
     asset({ id: 'v2', displayName: 'SM_Bell', revisionFamilyId: 'f', revisionNumber: 2, isCurrentRevision: true, reviewDecision: 'ChangesRequested', reviewNote: 'Too shiny.' }),
   ]
   assert.equal(sentBackList(library), 'SM_Bell — rev 2 of 2 — Too shiny.\nSM_Kettle — rev 1 of 1 — Lid is muddy.')
+})
+
+test('quick review narrows to one kind, models only say', () => {
+  const library = [
+    asset({ id: 'm1', kind: 'Model', displayName: 'Barrel' }),
+    asset({ id: 'i1', kind: 'Image', displayName: 'Barrel concept' }),
+    asset({ id: 'm2', kind: 'Model', displayName: 'Crate', reviewDecision: 'Approved' }),
+    asset({ id: 'i2', kind: 'Image', displayName: 'Crate concept', reviewDecision: 'Approved' }),
+    asset({ id: 'old', kind: 'Model', displayName: 'Anchor', revisionFamilyId: 'f', revisionNumber: 1, isCurrentRevision: false }),
+    asset({ id: 'new', kind: 'Model', displayName: 'Anchor', revisionFamilyId: 'f', revisionNumber: 2, isCurrentRevision: true }),
+  ]
+  assert.deepEqual(reviewQueue(library, 'Pending', undefined, 'Model').map(item => item.id), ['new', 'm1'])
+  assert.deepEqual(reviewQueue(library, 'all', undefined, 'Model').map(item => item.id), ['new', 'm1', 'm2'])
+  assert.deepEqual(reviewQueue(library, 'Pending', undefined, 'Image').map(item => item.id), ['i1'])
+  // Every kind is the walk as it always was.
+  assert.deepEqual(reviewQueue(library, 'Pending').map(item => item.id), reviewQueue(library, 'Pending', undefined, 'all').map(item => item.id))
+  assert.deepEqual(reviewQueue(library, 'Pending').map(item => item.id), ['new', 'm1', 'i1'])
+  // An image decided in this sitting does not walk back into a models-only review.
+  assert.deepEqual(reviewQueue(library, 'Pending', new Set(['i2', 'm2']), 'Model').map(item => item.id), ['new', 'm1', 'm2'])
+  // A decision moves on to the next model, never to an image between them.
+  const models = reviewQueue(library, 'Pending', undefined, 'Model')
+  assert.equal(nextInQueue(models, 'new', 'Pending'), 'm1')
+})
+
+test('the kind follows the library view quick review was opened from, and back', () => {
+  assert.equal(reviewKindOfView('models'), 'Model')
+  assert.equal(reviewKindOfView('images'), 'Image')
+  assert.equal(reviewKindOfView('audio'), 'Audio')
+  assert.equal(reviewKindOfView('video'), 'Video')
+  assert.equal(reviewKindOfView('all'), 'all')
+  assert.equal(reviewKindOfView('archived'), 'all')
+  assert.equal(reviewKindOfView('collection:frastown'), 'all')
+  assert.equal(viewOfReviewKind('Model'), 'models')
+  assert.equal(viewOfReviewKind('all'), 'all')
+})
+
+test('the walk says what it is of', () => {
+  assert.equal(queueNoun('Pending', 'all'), 'pending')
+  assert.equal(queueNoun('all', 'all'), 'assets')
+  assert.equal(queueNoun('Pending', 'Model'), 'pending models')
+  assert.equal(queueNoun('Approved', 'Model'), 'approved models')
+  assert.equal(queueNoun('ChangesRequested', 'Model'), 'models sent back')
+  assert.equal(queueNoun('all', 'Model'), 'models')
+  assert.equal(queueNoun('Pending', 'Image'), 'pending images')
+})
+
+test("reviewing one kind copies only that kind's send-backs", () => {
+  const library = [
+    asset({ id: 'm', kind: 'Model', displayName: 'SM_Kettle', reviewDecision: 'ChangesRequested', reviewNote: 'Lid is muddy.' }),
+    asset({ id: 'i', kind: 'Image', displayName: 'Kettle concept', reviewDecision: 'ChangesRequested', reviewNote: 'Too dark.' }),
+  ]
+  assert.equal(sentBackList(library, 'Model'), 'SM_Kettle — rev 1 of 1 — Lid is muddy.')
+  assert.equal(sentBackList(library), 'Kettle concept — rev 1 of 1 — Too dark.\nSM_Kettle — rev 1 of 1 — Lid is muddy.')
 })
