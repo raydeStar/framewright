@@ -311,6 +311,14 @@ moves a vertex or a UV.
   passes through at no cost. The model's revision note quotes the receipt: how
   many sections, and the millimetres a painted pixel covered for the whole model
   and for the coarsest section, or that it was passed through and why.
+- **Investigating fine horizontal lines.** Compare the same surface in the
+  before and after views of the section pass. Check the unlit colour at the
+  same angle and distance, then inspect the finished material in Look-dev at
+  player distance. For lines introduced by section paint, RAC can compare
+  registered unlit views and keep the clean input colour and roughness on
+  the affected faces. Inspect the transition as well as the original grain
+  and seams. See [RAC's section-paint workflow](https://github.com/raydeStar/reference-asset-compiler/blob/main/docs/WORKFLOW_PLAYBOOK.md)
+  for the comparison command and face-selection convention.
 - **A model already in the library.** **Paint in sections** on a model
   revision routes `review-views → paint-sections → browser-payload →
   review-views` and delivers a revision beside it, unaccepted, with the same
