@@ -75,6 +75,7 @@ export default function App() {
   const [webMcpAvailable, setWebMcpAvailable] = useState(false)
   const [webMcpDetail, setWebMcpDetail] = useState('Checking browser support…')
   const [agentActivity, setAgentActivity] = useState<AgentActivityEntry[]>([])
+  const [proposalLoadError, setProposalLoadError] = useState<string>()
   const [agentProposals, setAgentProposals] = useState<ShotRevisionProposalSummary[]>([])
   const selectedShotRef = useRef<{ id?: string; version?: number }>({})
   const directorViewRef = useRef<DirectorViewQuery | undefined>(undefined)
@@ -214,8 +215,18 @@ export default function App() {
   }, [])
   const loadAgentProposals = useCallback(async () => {
     const sequence = ++proposalLoadSequence.current
-    const result = await studioApi.webMcpProposals()
-    if (sequence === proposalLoadSequence.current && result.ok && result.data) setAgentProposals(result.data)
+    try {
+      const result = await studioApi.webMcpProposals()
+      if (sequence !== proposalLoadSequence.current) return
+      if (result.ok && result.data) {
+        setAgentProposals(result.data)
+        setProposalLoadError(undefined)
+      } else {
+        setProposalLoadError(result.message || 'Could not refresh revision proposals.')
+      }
+    } catch {
+      if (sequence === proposalLoadSequence.current) setProposalLoadError('Could not refresh revision proposals. Try Refresh again.')
+    }
   }, [])
   loadAgentProposalsRef.current = loadAgentProposals
   useEffect(() => {
@@ -362,7 +373,7 @@ export default function App() {
     {entityEditor?.kind === 'shot' && <ShotEditorDialog shot={entityEditor.shot} initialImage={entityEditor.initialImage} references={studio.references} suggestedCode={nextShotCode(studio.shots)} framesPerSecond={studio.project.framesPerSecond} onClose={() => setEntityEditor(null)} onSaved={saved => { setEntityEditor(null); setSelectedId(saved.id); setWorkspace('shot'); setToast(`${saved.code} ${saved.currentAssetId ? 'image draft created' : 'intent saved'}.`); void refresh() }} />}
     {entityEditor?.kind === 'authority' && <AuthorityEditorDialog onClose={() => setEntityEditor(null)} onSaved={saved => { setEntityEditor(null); setBoardView('authorities'); setSelectedAuthorityId(saved.id); setWorkspace('authority'); setToast(`${saved.name} v${saved.version} created as reference.`); void refresh() }} />}
     {libraryOpen && <AuthorityLibraryDialog onClose={() => setLibraryOpen(false)} onError={setError} onChanged={message => { setToast(message); void refresh() }} />}
-    {agentOpen && <AgentActivityPanel available={webMcpAvailable} enabled={agentToolsEnabled} detail={webMcpDetail} activity={agentActivity} proposals={agentProposals} shots={studio.shots} onToggleEnabled={() => setAgentToolsEnabled(value => !value)} onClose={() => setAgentOpen(false)} onRefresh={() => void loadAgentProposals()} onUpdated={() => void loadAgentProposals()} onApply={applyProposal} />}
+    {agentOpen && <AgentActivityPanel available={webMcpAvailable} enabled={agentToolsEnabled} detail={webMcpDetail} activity={agentActivity} proposals={agentProposals} loadError={proposalLoadError} shots={studio.shots} onToggleEnabled={() => setAgentToolsEnabled(value => !value)} onClose={() => setAgentOpen(false)} onRefresh={() => void loadAgentProposals()} onUpdated={() => void loadAgentProposals()} onApply={applyProposal} />}
     {toast && <div className="toast success" role="status" aria-live="polite"><Check size={17} />{toast}</div>}
     {error && <div className="toast error" role="alert"><CircleAlert size={17} /><span>{error}</span><button onClick={() => setError(null)} aria-label="Dismiss error"><X size={16} /></button></div>}
   </div></SampleArtContext.Provider>
@@ -521,7 +532,7 @@ function PairingGate({ onPaired }: { onPaired: () => void }) {
 
 
 
-function AgentActivityPanel({ available, enabled, detail, activity, proposals, shots, onToggleEnabled, onClose, onRefresh, onUpdated, onApply }: { available: boolean; enabled: boolean; detail: string; activity: AgentActivityEntry[]; proposals: ShotRevisionProposalSummary[]; shots: ShotSummary[]; onToggleEnabled: () => void; onClose: () => void; onRefresh: () => void; onUpdated: () => void; onApply: (proposal: ShotRevisionProposalSummary) => Promise<string | undefined> }) {
+function AgentActivityPanel({ available, enabled, detail, activity, proposals, loadError, shots, onToggleEnabled, onClose, onRefresh, onUpdated, onApply }: { available: boolean; enabled: boolean; detail: string; activity: AgentActivityEntry[]; proposals: ShotRevisionProposalSummary[]; loadError?: string; shots: ShotSummary[]; onToggleEnabled: () => void; onClose: () => void; onRefresh: () => void; onUpdated: () => void; onApply: (proposal: ShotRevisionProposalSummary) => Promise<string | undefined> }) {
   const [editing, setEditing] = useState<ShotRevisionProposalSummary>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string>()
@@ -534,7 +545,8 @@ function AgentActivityPanel({ available, enabled, detail, activity, proposals, s
     <section className={`agent-availability ${available ? 'available' : ''}`}><CircleDot size={17} /><div><strong>{available ? 'WebMCP available' : enabled ? 'WebMCP unavailable' : 'WebMCP paused'}</strong><p>{detail}</p></div><button data-testid="agent-tools-toggle" onClick={onToggleEnabled}>{enabled ? 'Pause tools' : 'Enable tools'}</button></section>
     <section><div className="agent-section-title"><h3>Registered tools</h3><span>{available ? FRAMEWRIGHT_WEBMCP_TOOL_NAMES.length : 0}</span></div><div className="agent-tools">{FRAMEWRIGHT_WEBMCP_TOOL_NAMES.map(name => <code key={name}>{name}</code>)}</div></section>
     <section><div className="agent-section-title"><h3>Revision proposals</h3><button onClick={onRefresh}><RefreshCw size={14} />Refresh</button></div>
-      {proposals.length === 0 && <p className="agent-empty">No agent proposals yet. Your canonical shots remain untouched.</p>}
+      {loadError && <p role="alert">{loadError}</p>}
+      {!loadError && proposals.length === 0 && <p className="agent-empty">No agent proposals yet. Your canonical shots remain untouched.</p>}
       {proposals.map(proposal => { const shot = shots.find(item => item.id === proposal.shotId); const draft = editing?.id === proposal.id ? editing : proposal; return <article className="proposal-card" key={proposal.id} data-testid="agent-proposal-card">
         <div className="proposal-heading"><div><span>{shot?.code ?? 'Shot'} · base v{proposal.baseVersion}</span><strong>{proposal.state}</strong></div><em>{proposal.desiredMediaType}</em></div>
         <div className="proposal-diff"><div><small>Before · shot intent</small><p>{shot?.description ?? 'Shot no longer available.'}</p><p>{shot?.action}</p></div><div><small>After · proposed direction</small>{proposal.state === 'Pending' ? <><textarea aria-label="Proposed creative direction" value={draft.creativeDirection} maxLength={1000} onChange={event => setEditing({ ...draft, creativeDirection: event.target.value })} /><textarea aria-label="Proposal rationale" value={draft.rationale} maxLength={600} onChange={event => setEditing({ ...draft, rationale: event.target.value })} /></> : <><p>{proposal.creativeDirection}</p><p>{proposal.rationale}</p></>}</div></div>
