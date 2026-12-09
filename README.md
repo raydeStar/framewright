@@ -28,7 +28,11 @@
 
 ![Framewright AI storyboard shot workspace showing a generated frame, the version stack, approved first and last video frames, and the shot intent panel](docs/screenshots/framewright-shot-video-endpoints.jpg)
 
-<p align="center"><em>One shot workspace from intent and references through review, approval, and motion.</em></p>
+*The approved first and last frames sit beneath the shot. The version stack at right keeps earlier takes available for comparison.*
+
+**Try the released studio.** [Download the Windows ZIP](https://github.com/raydeStar/framewright/releases/latest), extract it, and open `Framewright Studio.exe`. Explore the sample project and open a shot to see its versions. You can do this before connecting a generation provider.
+
+The [v0.1.0 release notes](https://github.com/raydeStar/framewright/releases/tag/v0.1.0) describe the packaged build. This README also follows development on `main`, including later library-review changes.
 
 ## What is Framewright?
 
@@ -408,3 +412,5 @@ Framewright is licensed under the [MIT License](LICENSE).
   <strong>Build every shot with intention.</strong><br>
   Framewright is developed by Mark Hall and released under MIT.
 </p>
+
+[From Emberworks](https://github.com/raydeStar)
