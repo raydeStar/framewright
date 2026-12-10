@@ -1,5 +1,64 @@
 # Framewright implementation handoff
 
+## Joint-level posing of the person stand-in (2026-12-10)
+
+- A person stand-in keeps its preset as a name (`PlaceholderPose`). A custom
+  pose adds a turn at every joint: `ScenePlaceholderSummary.Joints`, stored
+  as JSON in the nullable `SceneInstances.PlaceholderJointsJson` (migration
+  `20261210-stand-in-joint-pose-v30`, with a pre-migration backup). The pose
+  name stays the preset it started from.
+- `PersonPose` (service) owns the joint list, each preset's turns, the
+  validation, and the stored form:
+  - all eleven joints, in `PersonPose.Joints` order;
+  - XYZ Euler radians, each between -π and π;
+  - rounded to a ten-thousandth.
+
+  Turns equal to the preset's own store nothing, so a preset is always a bare
+  name. Joints on any other shape, a missing or unknown joint, or a bad angle
+  are refused (400) and leave the scene as it was.
+- A working package carries the column with the rest of each scene object.
+  A scene still's snapshot carries the joints, so the still keeps the pose it
+  was rendered with.
+- The blocking contract measures a custom pose from the figure's parts.
+  `PersonPose.Extents` turns each part's three.js bounding box through the
+  joint tree, as three.js `Box3.setFromObject` does. The figure rests its
+  lowest point on the floor and keeps the horizontal centre of the preset it
+  started from, as the viewport does.
+- The contract tells the pose as the nearest preset plus the limbs that differ
+  by more than about six degrees, e.g. "a custom pose close to pointing, with
+  the left arm moved". In choosing the nearest preset, the whole body's lean
+  counts ten times as much as any one limb (`PersonPose.BodyWeight`,
+  `BODY_WEIGHT`). Otherwise a standing figure with an arm overhead read as
+  "close to prone". The blocking panel and `get_director_context`
+  (`selectedObject.placeholder.customPose`) say the same.
+- `fixtures/scene-blocking/projection.json` gains:
+  - `poseTurns`: every preset at every joint;
+  - eight `customPoses`: joints, bounds at height 1, nearest preset, and
+    changed limbs. They include an arm overhead and a twist at the waist.
+
+  `unit/sceneBlocking.test.ts` holds them to three.js and the drawn figure,
+  and `SceneBlockingTests` holds `PersonPose` to them.
+- In the Scene workspace, a selected person gets **Pose** beside Move,
+  Rotate, and Scale:
+  - Clicking a limb chooses the joint that turns it.
+  - The rotate handle turns that joint of the drawn figure.
+  - A handle press never orbits the camera.
+
+  The inspector's **Pose joints** group does the same from the keyboard or a
+  touch screen: a joint picker, X/Y/Z turns in degrees, and **Reset to
+  <preset>**. Choosing a preset replaces a custom pose. The object list marks
+  a custom pose.
+- The viewport reuses an unchanged stand-in across edits. Since September the
+  reuse test had never matched a stand-in: the server reports a stand-in as
+  available, while the viewport marks it as a placeholder. So every edit
+  rebuilt every stand-in. Its reuse key is now the shape, size, pose, picture,
+  and name (the name sets its colour). A custom pose is re-posed in place:
+  - The handle keeps hold of its joint.
+  - The figure settles onto the floor only once a drag ends.
+- Not done: posing a rigged library character's bones. ArtCraft's FK helpers
+  fit that, as a candidate follow-on ported with attribution. Physical stylus
+  checks are not recorded.
+
 ## Front-end QA fixes (2026-12-10)
 
 A hands-on pass through every workspace, on desktop and at iPad Pro 11
