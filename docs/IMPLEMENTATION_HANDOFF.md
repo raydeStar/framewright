@@ -1,5 +1,43 @@
 # Framewright implementation handoff
 
+## Cast stand-ins (2026-12-10)
+
+- A person stand-in can be cast with the Sketch blocker's vocabulary:
+  **Identity** (Unique person, Exact character, or Anonymous), **Character**
+  (exact character only), and **Appearance / role**. An image card is either
+  kept as the background plate (the default) or marked **Replace**. The
+  controls sit under the pose in the scene inspector; the object list and the
+  placement note say who a figure is cast as.
+- `ScenePlaceholderSummary` gains optional `IdentityMode`,
+  `CharacterReferenceId`, `WardrobeReferenceId`, and `CardRole`, each left out
+  of JSON when null. Only non-default values are stored
+  (`SceneService.CastColumns`): an uncast person and a plate card serialise
+  exactly as before, so earlier frozen snapshots are unchanged. Switching a
+  figure away from Exact character drops its character.
+- `BlockingCast.Validate` is the one identity rule for Sketch blockers and
+  scene stand-ins. A scene save also refuses an authority the active project
+  does not hold, cast on anything but a person, and a card role on anything but
+  a card.
+- Schema: `20261210-stand-in-cast-v28` adds four nullable `SceneInstances`
+  columns, with a pre-migration backup.
+- Casting changes nothing a render does yet. Goal milestone B02 turns it into
+  the blocking contract a render from the blockout is told
+  ([blockout-to-frame.md](goals/blockout-to-frame.md)).
+
+## Working packages carry authorities (2026-12-10)
+
+- The export has always written a project's characters, wardrobe, and other
+  authorities as `authorities` and `authorityVersions`, but the import read
+  `references` and `referenceVersions`. The empty defaults also passed the
+  completeness check, so every imported project silently had no authorities
+  while its shots, sketches, and cast still named them. The import now reads
+  the names the export writes, keeping each authority's id, history, and
+  picture (remapped to the new project's copy).
+- Regression: `PortableProjectTests.AWorkingPackageCarriesTheProjectsAuthoritiesWithTheirHistoryAndPictures`,
+  which failed on the old import with an empty authority list.
+- A project imported before this fix has no authorities. Importing its original
+  package again brings them.
+
 ## Stacked lanes and a stereo mix (2026-11-02)
 
 Laying real sound design on the Effects lane exposed two Sequence defects.
@@ -440,7 +478,7 @@ The UI uses five persistent rail workspaces plus a focused authority workspace:
 - **Assets:** one searchable media pool for images, music/audio, video takes, 3D models, and authority canon; manual collections, smart views, editable metadata, non-destructive archive, and explicit shot placements; image creation enters the existing sketch/approval route and music enters the existing separate audio workflow. A self-contained GLB imports through its own validated route and opens an isolated model inspection surface with an orbiting camera, geometry and material statistics, and scene-space dimensions measured from the stored bytes; the supported subset and its resource ceilings are recorded in `docs/3D_CONVENTIONS.md`. A model is a reusable library record: it carries a revision stack where each revision keeps its own file, measurements, and materials, plus editable name, tags, notes, provenance, and a non-destructive archive, all of which survive a restart. A revision must be the same kind of asset it revises. Models are not shot placements yet.
 - **Authority:** focused image/version stack and inspector entered from Board or Assets; it reuses the same image lab as shots and assets, but opens with the selected immutable revision as the explicit source. The source image is full-strength and always included; drawing is an optional edit layer rather than a blank prerequisite.
 - **Shot:** image/sketch canvas, poseable blocking layer, shot inspector, exact authority packet, comments, markup, generation actions.
-- **Scene:** small editable scenes of distinct instances, each pinned to an exact model revision or drawn as explicit stand-in geometry (including a posable person and image cards), with an orbit camera and basic key/ambient lighting. Two instances of one model move independently; placement is numeric or by handles on the selected object, and dragging empty space orbits the camera rather than moving anything. A scene saves as one unit against the version it was read at, so a stale save is refused instead of overwriting newer work. An instance whose model is unavailable draws as a placeholder and keeps its identity, and removing an instance never touches the library asset.
+- **Scene:** small editable scenes of distinct instances, each pinned to an exact model revision or drawn as explicit stand-in geometry (including a posable person that can be cast as a character, and image cards), with an orbit camera and basic key/ambient lighting. Two instances of one model move independently; placement is numeric or by handles on the selected object, and dragging empty space orbits the camera rather than moving anything. A scene saves as one unit against the version it was read at, so a stale save is refused instead of overwriting newer work. An instance whose model is unavailable draws as a placeholder and keeps its identity, and removing an instance never touches the library asset.
 - **Model generation:** a reference image can be frozen into a model-generation request and queued as durable owned work that survives leaving the screen. The Reference Asset Compiler does the work behind one typed gateway; a missing capability blocks before submission, an uncommissioned route refuses while still reporting what it could do, an interrupted run is reconciled or rerun out loud, a stale source is labelled rather than rejected, and a duplicate delivery produces no second model. Generated models enter the library through the same validated gate imported ones do.
 - **Motion:** a clip is read from a model's own file and bound to a scene object, with that object's own trim, speed, loop, playback position, and root-motion policy, so two characters can share one clip and play it differently. A mismatched skeleton or an impossible trim is refused before anything plays, and root motion reaches the scene exactly once. A rigid part turns about a pivot declared in its own space, with no skeleton. Playback draws; only a save writes.
 - **Rigs:** a model's skeleton, bind data, and skin weights are read from the stored bytes. A rig is called animation-ready only when it matches the one documented humanoid profile and passes every check; a skeleton named anything else is an unknown skeleton, and a static prop simply has no skeleton. A rig can be posed for inspection, which is calculated from the file and stored nowhere.

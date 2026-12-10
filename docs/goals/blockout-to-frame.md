@@ -4,7 +4,7 @@
 **Created:** 2026-12-10
 **Branch:** `feat/blockout-to-frame`, from `main` at `7ab2317`.
 **Overall status:** IN_PROGRESS. The artist accepted this plan and D1-D4 on 2026-12-10.
-**Active milestone:** B01.
+**Active milestone:** B02.
 
 > Deliver small, working increments. Prove each increment's agreed contract
 > before dependent work advances. Defer breadth and polish, not correctness that
@@ -449,7 +449,7 @@ route an ordinary choice.
 | ID | Status | Notes |
 | --- | --- | --- |
 | B00 | VERIFIED | Branch `feat/blockout-to-frame` from `main` `7ab2317`, before any B01 change. Frontend `check`: typecheck, lint, format and 90/90 unit tests pass. Backend: 443/443. Journeys: `e2e/scenes.spec.ts` and `e2e/scene-setup.spec.ts`, 40/40 on desktop Chromium and iPad-sized WebKit. The working tree also held unrelated uncommitted edits to the Codex image adapter, Codex runtime, model generation service, and the web `package.json` (line endings only); they are not part of this goal and were never staged. The licence wording is present in `scene-setup-kit.md` and `docs/IMPLEMENTATION_HANDOFF.md`. |
-| B01 | NOT_STARTED | |
+| B01 | VERIFIED | Schema: migration `20261210-stand-in-cast-v28` adds nullable `SceneInstances.PlaceholderIdentityMode`, `PlaceholderCharacterReferenceId`, `PlaceholderWardrobeReferenceId`, and `PlaceholderCardRole`. `BlockingCast.Validate` is now the one identity rule for Sketch blockers and scene stand-ins. Only non-default values are stored, and switching away from Exact character drops the character. D: `SceneStandInCastTests` (a cast person, an anonymous person, an uncast person, a Replace card, a Plate card, and a box survive a restart and a working-package import; the uncast person, the plate card, and the box describe with exactly their pre-cast JSON keys; ten refusals each leave the scene at its version: exact character with no character, unknown identity mode, unknown character id, another project's character, unknown appearance id, an over-long id, cast on a box, an appearance on a card, a card role on a person, an unknown card role), `SchemaMigrationTests.StandInCastV28UpgradesAWorkstationWhoseStandInsCannotBeCast` (old-schema upgrade with a pre-migration backup; existing people and cards come back uncast and kept), `unit/sceneCast.test.ts` (7). Package prerequisite: the import silently dropped every authority (export key `authorities`, import key `references`), so a cast could not survive a package. Fixed in `5d60a6d` with `PortableProjectTests.AWorkingPackageCarriesTheProjectsAuthoritiesWithTheirHistoryAndPictures`, which failed on the old import. Sabotage, each caught then restored: skipping the project check on cast authorities (refusal test), keeping a character on a non-exact figure in the service (round-trip test) and in the browser (unit test), and a migration that forgets one column (migration test). A: `e2e/scene-setup.spec.ts` cast journey on desktop Chromium and iPad-sized WebKit casts an exact character with an appearance, sees the service refuse an exact character with no character (version unchanged), makes a second figure anonymous, marks a card Replace, saves, reloads to the same controls, then uncasts the figure and keeps its costume. Screenshots `scene-cast.png` and `scene-cast-controls.png`. Backend 447/447. Frontend `check` passes with 97/97 unit tests. `e2e/scenes.spec.ts` plus `e2e/scene-setup.spec.ts`: 42/42 on desktop and tablet. The unrelated uncommitted edits noted in B00 were still in the working tree. Agent read context does not report the cast yet; that is B04. |
 | B02 | NOT_STARTED | |
 | B03 | NOT_STARTED | |
 | B04 | NOT_STARTED | |
@@ -461,4 +461,4 @@ route an ordinary choice.
 
 ### Next action
 
-B01: cast the stand-ins.
+B02: a blocking contract derived from a scene still's frozen snapshot.

@@ -119,12 +119,26 @@ public sealed record SceneEnvironmentSummary(double KeyIntensity, double KeyYaw,
 /// as it did before people and cards existed and frozen snapshots of those
 /// scenes are unchanged. A card's picture URL and content hash are the
 /// service's description of the image; a save sends only its asset id.
+/// <para>
+/// A person may also be cast, with the Sketch blocker's vocabulary: an
+/// <see cref="IdentityMode"/> of "Exact character" (which names
+/// <see cref="CharacterReferenceId"/>) or "Anonymous", and an optional
+/// appearance or role authority in <see cref="WardrobeReferenceId"/>. An uncast
+/// person ("Unique person" with no appearance authority) leaves all three
+/// out. A card's <see cref="CardRole"/> is "Replace" when it stands in for a
+/// subject the finished frame should render; the default, a background plate
+/// to keep, is left out.
+/// </para>
 /// </summary>
 public sealed record ScenePlaceholderSummary(string Shape, double[] Size,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Pose = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ImageAssetId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageUrl = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageContentHash = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageContentHash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null);
 
 /// <summary>
 /// One placed object. It is either pinned to an exact model revision or drawn

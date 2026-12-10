@@ -5,6 +5,7 @@ import SceneLightingControls from './SceneLightingControls'
 import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
 import { PERSON_POSES } from '../scenePoses'
+import { IDENTITY_MODES, castAppearances, castCharacters, castIsIncomplete, castPerson, cardRoleOf, describeCast, identityOf, setCardRole, type CardRole, type IdentityMode } from '../sceneCast'
 import type { AssetSummary, DirectorSceneView, ModelClipSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
 
 // three.js loads only when a scene is actually opened.
@@ -673,6 +674,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                       : instance.placeholder
                       ? `${instance.placeholder.shape} stand-in`
                       : `${instance.assetName} · v${instance.revisionNumber}${instance.available ? '' : ' · unavailable'}`}
+                      {describeCast(instance.placeholder, studio.references) ? ` · ${describeCast(instance.placeholder, studio.references)}` : ''}
                       {instance.clip ? ` · ${instance.clip.clipName}` : instance.motion ? ' · turns on a pivot' : ''}</small>
                   </button>
                 </li>)}
@@ -713,7 +715,8 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                 ? `Image card · ${references.find(image => image.id === selected.placeholder!.imageAssetId)?.displayName ?? 'picture not in the library list'}${selected.placeholder.imageUrl ? '' : ' · picture unavailable, shown blank'}`
                 : selected.placeholder
                 ? `${selected.placeholder.shape} stand-in · ${selected.placeholder.size.map(value => value.toFixed(2)).join(' × ')} m${selected.role ? ` · planned as ${selected.role}` : ''}`
-                : `${selected.assetName} · revision ${selected.revisionNumber}${selected.available ? '' : ' · model unavailable, shown as a placeholder'}`}</p>
+                : `${selected.assetName} · revision ${selected.revisionNumber}${selected.available ? '' : ' · model unavailable, shown as a placeholder'}`}
+                {describeCast(selected.placeholder, studio.references) ? ` · ${describeCast(selected.placeholder, studio.references)}` : ''}</p>
 
               {selected.placeholder && <div className="scene-replacement" data-testid="scene-replacement">
                 <label>Replace stand-in with<select aria-label="Replacement model" value={replacementId ?? ''}
@@ -757,6 +760,53 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                   editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, pose } } : item)
                 }}>
                 {PERSON_POSES.map(pose => <option key={pose} value={pose}>{pose}</option>)}
+              </select></label>}
+
+              {/* Who the figure is, with the Sketch blocker's vocabulary. Casting
+                  changes only what a render from this blockout is told; the
+                  stand-in still draws as a figure. */}
+              {selected.placeholder?.shape === 'Person' && <div className="scene-cast" data-testid="scene-cast" role="group" aria-label="Cast this stand-in">
+                <label>Identity<select aria-label="Stand-in identity"
+                  value={identityOf(selected.placeholder)}
+                  onChange={event => {
+                    const identityMode = event.target.value as IdentityMode
+                    editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: castPerson(item.placeholder, { identityMode }) } : item)
+                  }}>
+                  {IDENTITY_MODES.map(mode => <option key={mode} value={mode}>{mode}</option>)}
+                </select></label>
+                {identityOf(selected.placeholder) === 'Exact character' && <label>Character<select aria-label="Stand-in character"
+                  value={selected.placeholder.characterReferenceId ?? ''}
+                  onChange={event => {
+                    const characterReferenceId = event.target.value || null
+                    editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: castPerson(item.placeholder, { characterReferenceId }) } : item)
+                  }}>
+                  <option value="">{castCharacters(studio.references).length === 0 ? 'No characters in this project yet' : 'Choose character…'}</option>
+                  {castCharacters(studio.references).map(reference => <option key={reference.id} value={reference.id}>{reference.name} · v{reference.version}</option>)}
+                  {selected.placeholder.characterReferenceId && !studio.references.some(reference => reference.id === selected.placeholder!.characterReferenceId)
+                    && <option value={selected.placeholder.characterReferenceId}>A character not in this project</option>}
+                </select></label>}
+                {castIsIncomplete(selected.placeholder) && <p className="model-note" role="status">Choose the character this figure is. The scene cannot be saved until it has one.</p>}
+                <label>Appearance / role<select aria-label="Stand-in appearance"
+                  value={selected.placeholder.wardrobeReferenceId ?? ''}
+                  onChange={event => {
+                    const wardrobeReferenceId = event.target.value || null
+                    editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: castPerson(item.placeholder, { wardrobeReferenceId }) } : item)
+                  }}>
+                  <option value="">Use shot direction</option>
+                  {castAppearances(studio.references).map(reference => <option key={reference.id} value={reference.id}>{reference.name} · v{reference.version}</option>)}
+                  {selected.placeholder.wardrobeReferenceId && !studio.references.some(reference => reference.id === selected.placeholder!.wardrobeReferenceId)
+                    && <option value={selected.placeholder.wardrobeReferenceId}>An appearance not in this project</option>}
+                </select><small>Transfers clothing, equipment, insignia, and demeanor, not the reference face.</small></label>
+              </div>}
+
+              {selected.placeholder?.shape === 'Card' && <label>In the finished frame<select aria-label="Image card in the finished frame"
+                value={cardRoleOf(selected.placeholder)}
+                onChange={event => {
+                  const role = event.target.value as CardRole
+                  editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: setCardRole(item.placeholder, role) } : item)
+                }}>
+                <option value="Plate">Keep this picture as the background plate</option>
+                <option value="Replace">Replace it with the subject it stands in for</option>
               </select></label>}
 
               {(['position', 'rotation', 'scale'] as const).map(field => <div className="scene-vector" key={field}>

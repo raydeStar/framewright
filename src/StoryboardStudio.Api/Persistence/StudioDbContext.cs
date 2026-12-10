@@ -836,6 +836,14 @@ public sealed class SceneInstanceRecord
     public string? PlaceholderPose { get; set; }
     /// <summary>The library image a Card stand-in shows. Null for every other shape.</summary>
     public Guid? PlaceholderImageAssetId { get; set; }
+    /// <summary>A cast Person's identity mode, "Exact character" or "Anonymous". Null for an uncast person and every other shape.</summary>
+    public string? PlaceholderIdentityMode { get; set; }
+    /// <summary>The character authority an exact-character Person carries. Null otherwise.</summary>
+    public string? PlaceholderCharacterReferenceId { get; set; }
+    /// <summary>The appearance or role authority a Person wears. Null when the shot's direction decides.</summary>
+    public string? PlaceholderWardrobeReferenceId { get; set; }
+    /// <summary>"Replace" when a Card stands in for a subject. Null for the default background plate and every other shape.</summary>
+    public string? PlaceholderCardRole { get; set; }
     /// <summary>What this object is for, when a blockout plan put it here.</summary>
     public string? Role { get; set; }
     /// <summary>The construction plan this object came from, so its reasoning stays inspectable.</summary>

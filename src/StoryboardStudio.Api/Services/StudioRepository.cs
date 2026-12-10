@@ -24,7 +24,6 @@ public sealed class StudioRepository(
     private static readonly HashSet<string> HumanPoses = new(["Neutral", "Attention", "Seated", "Kneeling", "Prone", "Walking", "Running", "Pointing", "Reaching", "Conversation", "Custom"], StringComparer.Ordinal);
     private static readonly HashSet<string> HumanFacings = new(["Front", "Three-quarter left", "Three-quarter right", "Profile left", "Profile right", "Back"], StringComparer.Ordinal);
     private static readonly HashSet<string> HumanBuilds = new(["Neutral", "Slender", "Broad", "Compact", "Child"], StringComparer.Ordinal);
-    private static readonly HashSet<string> IdentityModes = new(["Unique person", "Exact character", "Anonymous"], StringComparer.Ordinal);
     public async Task<StudioSnapshot> GetSnapshotAsync(CancellationToken cancellationToken)
     {
         var comments = (await db.Comments.AsNoTracking().ToListAsync(cancellationToken)).OrderBy(x => x.CreatedAt).ToList();
@@ -2141,8 +2140,7 @@ public sealed class StudioRepository(
                 if (!HumanPoses.Contains(item.Pose)) return $"Unsupported human pose: {item.Pose}.";
                 if (!HumanFacings.Contains(item.Facing)) return $"Unsupported human facing: {item.Facing}.";
                 if (!HumanBuilds.Contains(item.Build)) return $"Unsupported human build: {item.Build}.";
-                if (!IdentityModes.Contains(item.IdentityMode)) return $"Unsupported human identity mode: {item.IdentityMode}.";
-                if (item.IdentityMode == "Exact character" && string.IsNullOrWhiteSpace(item.CharacterReferenceId)) return "An exact-character blocker requires a character authority.";
+                if (BlockingCast.Validate("blocker", item.IdentityMode, item.CharacterReferenceId, item.WardrobeReferenceId) is { } castError) return castError;
                 if (item.Joints is null || item.Joints.Count is < 1 or > 24) return "A human blocker must contain between 1 and 24 joints.";
                 if (item.Joints.Select(joint => joint.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != item.Joints.Count) return "Human joint names must be unique.";
                 foreach (var joint in item.Joints)

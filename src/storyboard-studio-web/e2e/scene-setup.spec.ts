@@ -417,6 +417,102 @@ test('an image card shows a library picture as a cutout, survives a reload, and 
   verifyConsole()
 })
 
+test('a person stand-in is cast as a character in costume, a card is marked for replacing, and both reopen', async ({ page }, testInfo) => {
+  // The one save the service refuses is logged by the browser itself.
+  const verifyConsole = failOnConsoleErrors(page, [/status of 400/])
+  const label = `${testInfo.project.name}-${Date.now().toString(36)}`
+  await page.goto('/')
+  const authority = async (name: string, category: string) => {
+    const response = await page.request.post('/api/references', {
+      headers: { 'X-Storyboard-Studio': '1' },
+      data: { name, category, description: `${name}, as approved.`, lockedConstraint: 'Keep it consistent.', accent: '#8ea6cc' },
+    })
+    expect(response.ok()).toBe(true)
+    return await response.json() as { id: string; name: string }
+  }
+  const pilot = await authority(`Pilot ${label}`, 'Character')
+  const jacket = await authority(`Flight jacket ${label}`, 'Wardrobe')
+  const uploaded = await page.request.post('/api/assets/images', {
+    headers: { 'X-Storyboard-Studio': '1' },
+    multipart: { file: { name: `guard-cutout-${label}.png`, mimeType: 'image/png', buffer: halfCutoutPng(32, 64, `cast-${label}`) } },
+  })
+  expect(uploaded.ok()).toBe(true)
+  const picture = await uploaded.json() as { id: string; displayName: string }
+  // The new authorities reach the workspace the way any reopen would.
+  await page.reload()
+
+  const scene = await newScene(page)
+  const objects = page.getByTestId('scene-objects')
+  const placement = page.getByTestId('scene-placement')
+  const cast = page.getByTestId('scene-cast')
+  await objects.getByRole('button', { name: 'Add person stand-in' }).click()
+  await expect(cast.getByLabel('Stand-in identity')).toHaveValue('Unique person')
+  await expect(cast.getByLabel('Stand-in character')).toHaveCount(0)
+  await expect(cast.getByLabel('Stand-in appearance')).toHaveValue('')
+
+  // An exact character with no character is refused by the service, and the
+  // scene keeps its version.
+  await cast.getByLabel('Stand-in identity').selectOption('Exact character')
+  await expect(cast.getByRole('status')).toContainText('Choose the character this figure is')
+  await expect(objects.getByRole('button', { name: /Person 1/ })).toContainText('character not chosen')
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-error')).toContainText('requires a character authority')
+  await expect(page.getByTestId('scene-version')).toContainText('Version 1')
+
+  await cast.getByLabel('Stand-in character').selectOption(pilot.id)
+  await expect(cast.getByRole('status')).toHaveCount(0)
+  await cast.getByLabel('Stand-in appearance').selectOption(jacket.id)
+  await expect(objects.getByRole('button', { name: /Person 1/ })).toContainText(`Person stand-in · ${pilot.name}, wearing ${jacket.name}`)
+  await expect(placement).toContainText(`${pilot.name}, wearing ${jacket.name}`)
+
+  await objects.getByRole('button', { name: 'Add person stand-in' }).click()
+  await placement.getByLabel('position X', { exact: true }).fill('1.2')
+  await cast.getByLabel('Stand-in identity').selectOption('Anonymous')
+  await expect(objects.getByRole('button', { name: /Person 2/ })).toContainText('Person stand-in · anonymous')
+
+  await objects.getByLabel('Add image card').selectOption({ label: picture.displayName })
+  await expect(cast).toHaveCount(0)
+  const role = placement.getByLabel('Image card in the finished frame')
+  await expect(role).toHaveValue('Plate')
+  await role.selectOption('Replace')
+  await expect(objects.getByRole('button', { name: new RegExp(picture.displayName) })).toContainText('Image card · replaced in the finished frame')
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 2')
+
+  const saved = await readScene(page, scene.id)
+  const placeholderOf = (scene: Scene, name: string) => scene.instances.find(instance => instance.name === name)!.placeholder as Record<string, unknown>
+  expect(placeholderOf(saved, 'Person 1')).toEqual({
+    shape: 'Person', size: [0.5, 1.75, 0.3], pose: 'Neutral',
+    identityMode: 'Exact character', characterReferenceId: pilot.id, wardrobeReferenceId: jacket.id,
+  })
+  expect(placeholderOf(saved, 'Person 2')).toEqual({ shape: 'Person', size: [0.5, 1.75, 0.3], pose: 'Neutral', identityMode: 'Anonymous' })
+  expect(placeholderOf(saved, picture.displayName)).toMatchObject({ shape: 'Card', imageAssetId: picture.id, cardRole: 'Replace' })
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  await expect(page.getByLabel('Scene name', { exact: true })).toHaveValue(scene.name)
+  await objects.getByRole('button', { name: /Person 1/ }).click()
+  await expect(cast.getByLabel('Stand-in identity')).toHaveValue('Exact character')
+  await expect(cast.getByLabel('Stand-in character')).toHaveValue(pilot.id)
+  await expect(cast.getByLabel('Stand-in appearance')).toHaveValue(jacket.id)
+  await cast.scrollIntoViewIfNeeded()
+  await cast.screenshot({ path: testInfo.outputPath('scene-cast-controls.png') })
+  await page.screenshot({ path: testInfo.outputPath('scene-cast.png'), fullPage: true })
+  await objects.getByRole('button', { name: new RegExp(picture.displayName) }).click()
+  await expect(placement.getByLabel('Image card in the finished frame')).toHaveValue('Replace')
+
+  // Uncasting drops the face the figure no longer carries; the costume stays.
+  await objects.getByRole('button', { name: /Person 1/ }).click()
+  await cast.getByLabel('Stand-in identity').selectOption('Unique person')
+  await expect(cast.getByLabel('Stand-in character')).toHaveCount(0)
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 3')
+  expect(placeholderOf(await readScene(page, scene.id), 'Person 1')).toEqual({
+    shape: 'Person', size: [0.5, 1.75, 0.3], pose: 'Neutral', wardrobeReferenceId: jacket.id,
+  })
+  verifyConsole()
+})
+
 /** A PNG whose left half is fully transparent and right half opaque red, unique to this run. */
 function halfCutoutPng(width: number, height: number, label: string) {
   const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })

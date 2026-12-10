@@ -173,10 +173,17 @@ export interface SceneEnvironmentSummary {
  * Stand-in geometry. Only a Person has a pose, one of the presets in
  * scenePoses.ts. Only a Card shows a picture: the library image it cites, and
  * the URL and content hash the service describes it with.
+ *
+ * A Person may be cast (sceneCast.ts): an identity mode other than the default
+ * "Unique person", the character an exact character carries, and an appearance
+ * or role it wears. A Card's role is "Replace" when the finished frame renders
+ * the subject it stands in for; the default background plate is left out.
  */
 export interface ScenePlaceholderSummary {
   shape: 'Box' | 'Cylinder' | 'Sphere' | 'Plane' | 'Person' | 'Card'; size: number[]; pose?: string | null
   imageAssetId?: string | null; imageUrl?: string | null; imageContentHash?: string | null
+  identityMode?: string | null; characterReferenceId?: string | null; wardrobeReferenceId?: string | null
+  cardRole?: string | null
 }
 /** One placed object: either pinned to an exact model revision or drawn as a placeholder, never both. */
 export interface SceneInstanceSummary {
