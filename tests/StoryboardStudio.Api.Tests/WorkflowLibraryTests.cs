@@ -102,6 +102,12 @@ public sealed class WorkflowLibraryTests
             var blind = new WorkflowLibrary(root).Validate(cutout);
             Assert.False(blind.Valid);
             Assert.Contains(blind.Problems, problem => problem.Contains("requires {{INPUT_IMAGE}}"));
+            // So does a new angle: it turns the picture it is given.
+            var angle = new WorkflowEntry("blind-angle", "Blind new angle", "blind-cutout.json", "Image",
+                "Integrations:ComfyUi:NewAngleWorkflowPath", "", [], [], ["SaveImage"], [], "image", ["new-angle"], 0);
+            var unseen = new WorkflowLibrary(root).Validate(angle);
+            Assert.False(unseen.Valid);
+            Assert.Contains(unseen.Problems, problem => problem.Contains("requires {{INPUT_IMAGE}}"));
         }
         finally { Directory.Delete(root, recursive: true); }
     }

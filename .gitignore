@@ -69,6 +69,7 @@ workflows/*
 !workflows/h3-video-i2v.json
 !workflows/h3-video-t2v.json
 !workflows/cutout.json
+!workflows/new-angle.json
 models/
 checkpoints/
 loras/

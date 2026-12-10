@@ -147,6 +147,8 @@ public sealed class GenerationPreflightService(
 
     private string? ResolveWorkflowPath(bool hasComposition, string adapterId, bool hasVisualReferences, bool currentFrameEdit)
     {
+        if (adapterId.Equals(ComfyUiNewAngleAdapter.AdapterId, StringComparison.OrdinalIgnoreCase))
+            return ComfyUi.ResolveWorkflowPath(configuration[NewAngle.WorkflowKey]);
         if (adapterId.Equals(ComfyUiGenerationAdapter.AdapterId, StringComparison.OrdinalIgnoreCase))
         {
             if (currentFrameEdit)

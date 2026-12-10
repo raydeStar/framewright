@@ -101,6 +101,7 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
   const [imagesEnabled, setImagesEnabled] = useState(false)
   const [videoEnabled, setVideoEnabled] = useState(false)
   const [cutoutEnabled, setCutoutEnabled] = useState(false)
+  const [newAngleEnabled, setNewAngleEnabled] = useState(false)
   const [codexOneClick, setCodexOneClick] = useState(false)
   const [loadError, setLoadError] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -111,17 +112,17 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
 
   const adopt = (next: GenerationSetup) => {
     setSetup(next)
-    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled)
+    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled); setNewAngleEnabled(next.comfyUi.newAngleEnabled)
     setCodexOneClick(next.codex.oneClickImages)
   }
   useEffect(() => { studioApi.generationSetup().then(adopt).catch(reason => setLoadError(reason instanceof Error ? reason.message : 'Could not read the generation settings.')) }, [])
 
-  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || codexOneClick !== setup!.codex.oneClickImages)
+  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || newAngleEnabled !== setup!.comfyUi.newAngleEnabled || codexOneClick !== setup!.codex.oneClickImages)
   const editable = Boolean(setup?.canManageHere)
   const save = async () => {
     setSaving(true); setSaveError(undefined); setSaved(false)
     try {
-      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, codexOneClickImages: codexOneClick }))
+      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, comfyUiNewAngleEnabled: newAngleEnabled, codexOneClickImages: codexOneClick }))
       setSaved(true); onChanged()
     } catch (reason) { setSaveError(reason instanceof Error ? reason.message : 'Could not save the generation settings.') }
     finally { setSaving(false) }
@@ -154,6 +155,8 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
         {lockedNote(setup?.comfyUi.locked, 'videoEnabled')}
         <Toggle label="Cut out backgrounds with ComfyUI" detail="Adds Cut out to library pictures: a new revision with a transparent background, made when you press it. Needs birefnet.safetensors (MIT, 444 MB) in ComfyUI/models/background_removal." checked={cutoutEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'cutoutEnabled')} onChange={value => { setCutoutEnabled(value); setSaved(false) }} />
         {lockedNote(setup?.comfyUi.locked, 'cutoutEnabled')}
+        <Toggle label="See pictures from a new angle with ComfyUI" detail="Adds New angle to pictures: the same subject seen from another place around it, as a draft on the shot you pick, made when you press Generate. Needs qwen-image-edit-2511-multiple-angles-lora.safetensors (Apache-2.0, 295 MB) in ComfyUI/models/loras, beside the Qwen image edit models." checked={newAngleEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'newAngleEnabled')} onChange={value => { setNewAngleEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'newAngleEnabled')}
       </div>
     </IntegrationCard>}
     {codex && <IntegrationCard integration={codex}>

@@ -1365,8 +1365,11 @@ public sealed class StudioRepository(
     /// frozen with it, so each engine gets its own manifest while identical
     /// inputs still resolve to the same one. The sketch is not an input.
     /// </summary>
-    internal async Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, SceneBlockoutSource? blockout, CancellationToken cancellationToken)
+    internal async Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, SceneBlockoutSource? blockout, CancellationToken cancellationToken, NewAngleSource? newAngle = null)
     {
+        // Only New angle makes a new-angle packet, and it always says what it turns.
+        if ((request.Purpose == GenerationPurpose.NewAngle) != (newAngle is not null) || (newAngle is not null && blockout is not null))
+            return RepositoryResult<GenerationManifestSummary>.Invalid("A new angle is prepared only from New angle, with its picture and view.");
         var project = await db.Projects.AsNoTracking().SingleAsync(x => x.Id == projectScope.ProjectId, cancellationToken);
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
         if (shot is null) return RepositoryResult<GenerationManifestSummary>.NotFound();
@@ -1375,7 +1378,7 @@ public sealed class StudioRepository(
             return RepositoryResult<GenerationManifestSummary>.Conflict($"The shot changed from version {request.ExpectedShotVersion} to {shot.Version}. Refresh before preparing a manifest.");
         }
 
-        var sketch = blockout is not null ? null : await db.SketchDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ShotId == shotId, cancellationToken);
+        var sketch = blockout is not null || newAngle is not null ? null : await db.SketchDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ShotId == shotId, cancellationToken);
         if (sketch is null && request.ExpectedSketchRevision != 0)
             return RepositoryResult<GenerationManifestSummary>.Conflict("The composition sketch is no longer available. Refresh before preparing a manifest.");
         if (sketch is not null && sketch.Revision != request.ExpectedSketchRevision)
@@ -1417,6 +1420,8 @@ public sealed class StudioRepository(
         }
         if (blockout is not null && (compositionAsset is null || compositionAsset.Id != blockout.StillAssetId || request.VideoEndpointRole is not null || request.MarkupRevision is not null))
             return RepositoryResult<GenerationManifestSummary>.Invalid("A render from blockout uses the scene still as its only composition.");
+        if (newAngle is not null && (compositionAsset is null || compositionAsset.Id != newAngle.SourceAssetId || request.VideoEndpointRole is not null || request.MarkupRevision is not null))
+            return RepositoryResult<GenerationManifestSummary>.Invalid("A new angle uses its picture as its only composition.");
 
         var endpointRole = request.VideoEndpointRole?.Trim();
         if (endpointRole is not null && !string.Equals(endpointRole, "LastFrame", StringComparison.Ordinal))
@@ -1443,7 +1448,7 @@ public sealed class StudioRepository(
         // sketch—own composition and pose. Re-appending blocker directions here
         // can contradict a requested edit (for example, "look down" versus an
         // original "facing front" sketch object) and quietly erase the change.
-        var isCurrentFrameEdit = blockout is null && compositionAsset is not null
+        var isCurrentFrameEdit = blockout is null && newAngle is null && compositionAsset is not null
             && (compositionAsset.Id == shot.CurrentAssetId
                 || request.MarkupRevision is not null
                 || endpointRole is not null);
@@ -1473,6 +1478,8 @@ public sealed class StudioRepository(
             if (blockout.Contract.Length > 0) creativeBrief += "\n\n" + blockout.Contract;
             if (blockout.Anchor is not null) creativeBrief += "\n\n" + SceneBlockoutWording.EndToMatch;
         }
+        else if (newAngle is not null)
+            creativeBrief += "\n\n" + NewAngle.Contract(newAngle.Rotate, newAngle.Tilt, newAngle.Zoom);
         else if (!isCurrentFrameEdit)
         {
             var blockingContract = BuildBlockingContract(sketchContent.Objects ?? [], referenceRecords);
@@ -1480,7 +1487,7 @@ public sealed class StudioRepository(
         }
         // Reference pins belong to a generated frame. A blockout's placement
         // comes from its scene, so none are carried into it.
-        var referencePins = blockout is not null ? [] : await db.Comments.AsNoTracking()
+        var referencePins = blockout is not null || newAngle is not null ? [] : await db.Comments.AsNoTracking()
             .Where(x => x.ShotId == shotId && x.Version == shot.Version && x.State == "Open" && x.ReferenceId != null)
             .ToListAsync(cancellationToken);
         referencePins = referencePins.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList();
@@ -1601,7 +1608,25 @@ public sealed class StudioRepository(
                 frozenAuthorityInputs)
         };
         string manifestJson;
-        if (blockout is null) manifestJson = JsonSerializer.Serialize(manifestPayload, CanonicalJson);
+        if (newAngle is not null)
+        {
+            // The view is frozen as data and as the LoRA's own sentence, beside
+            // the picture's hash, so dispatch sends exactly what was prepared.
+            var node = JsonSerializer.SerializeToNode(manifestPayload, CanonicalJson)!.AsObject();
+            node["newAngle"] = JsonSerializer.SerializeToNode(new
+            {
+                newAngle.SourceAssetId,
+                SourceHash = compositionAsset!.ContentHash,
+                newAngle.Rotate,
+                Tilt = newAngle.Tilt.ToString(),
+                Zoom = newAngle.Zoom.ToString(),
+                View = NewAngle.Describe(newAngle.Rotate, newAngle.Tilt, newAngle.Zoom),
+                Prompt = NewAngle.Prompt(newAngle.Rotate, newAngle.Tilt, newAngle.Zoom),
+                Lora = NewAngle.LoraFile,
+            }, CanonicalJson);
+            manifestJson = node.ToJsonString(CanonicalJson);
+        }
+        else if (blockout is null) manifestJson = JsonSerializer.Serialize(manifestPayload, CanonicalJson);
         else
         {
             // Lineage and the chosen engine are frozen inputs of a blockout
@@ -2385,7 +2410,7 @@ public sealed class StudioRepository(
     // immutable ratified history remains valuable without becoming a workflow lock.
     private static string? ValidatePurposeGate(ShotRecord shot, GenerationPurpose purpose) => purpose switch
     {
-        GenerationPurpose.Draft or GenerationPurpose.Final or GenerationPurpose.Video => null,
+        GenerationPurpose.Draft or GenerationPurpose.Final or GenerationPurpose.Video or GenerationPurpose.NewAngle => null,
         _ => "Unsupported generation purpose."
     };
 

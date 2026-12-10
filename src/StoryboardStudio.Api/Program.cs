@@ -115,6 +115,7 @@ builder.Services.AddScoped<MusicCompositionService>();
 builder.Services.AddScoped<AudioGenerationJobService>();
 builder.Services.AddScoped<AssetImageGenerationService>();
 builder.Services.AddScoped<ImageCutoutService>();
+builder.Services.AddScoped<NewAngleService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -126,6 +127,7 @@ builder.Services.AddSingleton<IGenerationAdapter, LocalProofGenerationAdapter>()
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiVideoGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiCutoutAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiNewAngleAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
@@ -729,6 +731,11 @@ app.MapGet("/api/shots/{shotId:guid}/blockout-pairs", async Task<IResult> (
 app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Task<IResult> (
     Guid bindingId, RenderFromBlockoutRequest request, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
     => ToHttpResult(await blockout.PrepareAsync(bindingId, request, cancellationToken)));
+// New angle prepares a frozen packet on the target shot and sends nothing;
+// Generate dispatches it through the ordinary preflight and queue.
+app.MapPost("/api/shots/{shotId:guid}/new-angle", async Task<IResult> (
+    Guid shotId, NewAngleRequest request, NewAngleService newAngles, CancellationToken cancellationToken)
+    => ToHttpResult(await newAngles.PrepareAsync(shotId, request, cancellationToken)));
 app.MapPost("/api/scenes/{sceneId:guid}/shot-stills", async Task<IResult> (
     Guid sceneId, HttpContext context, SceneShotService sceneShots, CancellationToken cancellationToken) =>
 {

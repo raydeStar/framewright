@@ -54,12 +54,15 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
     }
 
     // An optional route joins the check once the artist turns it on, so an
-    // installation that never cuts anything out is not told it lacks a model.
+    // installation that never cuts anything out, or never turns a picture, is not
+    // told it lacks a model.
     private IEnumerable<(string Key, string Route, string Kind)> ConfiguredRoutes()
     {
         foreach (var route in Routes) yield return route;
         if (settings?.ComfyUiCutoutEnabled ?? configuration.GetValue(GenerationSettingsStore.ComfyUiCutoutKey, false))
             yield return (ComfyUiCutoutAdapter.WorkflowKey, ComfyUiCutoutAdapter.RouteName, "Image");
+        if (settings?.ComfyUiNewAngleEnabled ?? configuration.GetValue(NewAngle.EnabledKey, false))
+            yield return (NewAngle.WorkflowKey, NewAngle.RouteName, "Image");
     }
 
     /// <summary>Checks one workflow file, as the preflight does for the packet it is about to send.</summary>

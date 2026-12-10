@@ -53,7 +53,7 @@ public sealed class WorkflowLibrary
         "text-to-image", "sketch-to-image", "image-edit", "multi-reference",
         "text-to-video", "image-to-video", "first-frame", "last-frame-optional",
         "text-to-audio", "lyrics-optional", "project-canvas", "separate-audio", "silent-video",
-        "cutout"
+        "cutout", "new-angle"
     ];
     private static readonly JsonSerializerOptions LibraryJson = new()
     {
@@ -162,7 +162,7 @@ public sealed class WorkflowLibrary
             problems.Add($"maxReferenceImages declares {entry.MaxReferenceImages}, but the workflow only has {declaredReferenceSlots} reference placeholders.");
         if (capabilities.Contains("multi-reference", StringComparer.Ordinal) && entry.MaxReferenceImages < 2)
             problems.Add("The multi-reference capability requires at least two declared reference image slots.");
-        if (capabilities.Any(capability => capability is "sketch-to-image" or "image-edit" or "image-to-video" or "first-frame" or "cutout")
+        if (capabilities.Any(capability => capability is "sketch-to-image" or "image-edit" or "image-to-video" or "first-frame" or "cutout" or "new-angle")
             && !raw.Contains("{{INPUT_IMAGE}}", StringComparison.Ordinal))
             problems.Add("This image-guided capability requires {{INPUT_IMAGE}}.");
         if (capabilities.Contains("last-frame-optional", StringComparer.Ordinal)

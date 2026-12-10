@@ -1063,6 +1063,34 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
 .cutout-picture .cutout-import-note { display: block; }
 .cutout-missing { margin: 0; padding-left: 18px; font-size: var(--text-2xs); line-height: 1.5; }
 .cutout-missing code { font-size: inherit; }
+/* New angle: a small orbit around the subject, seen from above with its front
+   toward the viewer. Each stop is a camera position; the chosen one carries a
+   camera. Stops are 32px so a finger or pen can pick them on a tablet. */
+.new-angle-picture { display: grid; gap: 8px; margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); }
+.new-angle-picture h3 { margin: 0; font-size: var(--text-xs); }
+.new-angle-picture button { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border-radius: 6px; font-size: var(--text-2xs); font-weight: 650; cursor: pointer; }
+.new-angle-picture button:disabled { opacity: .55; cursor: not-allowed; }
+.new-angle-picture .model-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--quiet); font-size: var(--text-2xs); line-height: 1.4; }
+.new-angle-picture .model-note strong { color: var(--text); font-weight: 650; }
+.new-angle-picture .new-angle-note { display: block; }
+.new-angle-orbit { position: relative; justify-self: center; width: 148px; aspect-ratio: 1; }
+.new-angle-sphere { position: absolute; inset: 0; width: 100%; height: 100%; }
+.new-angle-ring { fill: none; stroke: var(--line-strong); stroke-dasharray: 3 3; }
+.new-angle-subject { fill: var(--surface); stroke: var(--muted); }
+.new-angle-facing { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.new-angle-stops { position: absolute; inset: 0; }
+.new-angle-picture .new-angle-stops button { position: absolute; justify-content: center; width: 32px; min-height: 32px; height: 32px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--text); transform: translate(-50%, -50%); }
+.new-angle-picture .new-angle-stops button.active { border-color: var(--accent); background: var(--accent); color: var(--surface); }
+.new-angle-picture .new-angle-stops button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.new-angle-turns { display: flex; flex-wrap: wrap; gap: 6px; }
+.new-angle-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 0; border: 0; font-size: var(--text-2xs); }
+.new-angle-choice legend { float: left; min-width: 38px; padding: 0; color: var(--muted); font-weight: 650; }
+/* The inspector styles its labels and inputs as stacked text fields; these are
+   radios beside their words, at a size WebKit does not shrink to nothing. */
+.new-angle-picture .new-angle-choice label { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; min-height: 32px; margin: 0; color: var(--text); cursor: pointer; }
+.new-angle-picture .new-angle-choice input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.new-angle-shot { display: grid; gap: 4px; color: var(--muted); font-size: var(--text-2xs); font-weight: 650; }
+.new-angle-shot select { min-height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font-size: var(--text-2xs); }
 /* A checkerboard behind each picture in the image stage, so a transparent
    background reads as transparent. An opaque picture covers it entirely. */
 .image-revision-canvas img, .image-compare img { background: repeating-conic-gradient(#2b3430 0 25%, #1b2120 0 50%) 0 0 / 16px 16px; }

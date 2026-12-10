@@ -178,6 +178,44 @@ public sealed class GenerationSetupTests
     }
 
     [Fact]
+    public void TheNewAngleSwitchIsOffByDefaultKeptWhenACallerLeavesItOutAndLockedFromOutside()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-new-angle-switch", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Studio:DataRoot"] = dataRoot })
+                .Build();
+            var store = new GenerationSettingsStore(configuration, new TestEnvironment(dataRoot));
+            Assert.False(store.ComfyUiNewAngleEnabled);
+            Assert.Null(store.Save(new GenerationSetupChange("http://127.0.0.1:8188", false, false, false, ComfyUiNewAngleEnabled: true)));
+            Assert.True(store.ComfyUiNewAngleEnabled);
+            // Neither an older caller nor the Cut out switch turns it off.
+            Assert.Null(store.Save(new GenerationSetupChange("http://127.0.0.1:8188", true, false, false, ComfyUiCutoutEnabled: true)));
+            Assert.True(store.ComfyUiNewAngleEnabled);
+            Assert.True(store.ComfyUiCutoutEnabled);
+            Assert.True(new GenerationSettingsStore(configuration, new TestEnvironment(dataRoot)).Describe(true).ComfyUi.NewAngleEnabled);
+            Assert.Null(store.Save(new GenerationSetupChange("http://127.0.0.1:8188", true, false, false, ComfyUiNewAngleEnabled: false)));
+            Assert.False(store.ComfyUiNewAngleEnabled);
+            Assert.True(store.ComfyUiCutoutEnabled);
+
+            var locked = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Studio:DataRoot"] = dataRoot })
+                .AddCommandLine(["--Integrations:ComfyUi:NewAngleEnabled=false"])
+                .Build();
+            var fixedStore = new GenerationSettingsStore(locked, new TestEnvironment(dataRoot));
+            Assert.Null(fixedStore.Save(new GenerationSetupChange("http://127.0.0.1:8188", true, false, false, ComfyUiNewAngleEnabled: true)));
+            Assert.False(fixedStore.ComfyUiNewAngleEnabled);
+            Assert.Contains("newAngleEnabled", fixedStore.Describe(true).ComfyUi.Locked);
+        }
+        finally
+        {
+            Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AnUnreadableSettingsFileFailsClosed()
     {
         var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-generation-corrupt", Guid.NewGuid().ToString("N"));

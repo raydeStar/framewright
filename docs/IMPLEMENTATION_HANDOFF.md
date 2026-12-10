@@ -1,5 +1,56 @@
 # Framewright implementation handoff
 
+## See a picture from a new angle (2026-12-10)
+
+- **New angle** in the image inspector (`NewAnglePicture.tsx`) sets a view on
+  a small orbit around the subject: eight stops of 45 degrees (buttons on a
+  ring, arrow keys, or Turn left/right), tilt (low, level, high, top), and
+  zoom (wide, medium, close). The view reads back in the LoRA's own words.
+  The artist picks the shot the draft belongs to; the shot whose current frame
+  is this picture is preselected and marked. Nothing is sent until
+  **Generate new angle on {shot}**. Arrow keys move the choice and the focus
+  together, as in any radio group, and the tilt and zoom radios keep a
+  16 px size beside their words (WebKit otherwise squeezed them to nothing,
+  and the inspector's field styles stretched them over the words).
+- The panel says "queued" while the job runs and, when it lands, which shot
+  holds the draft. It adds no toast of its own: the job goes to the studio's
+  job dock, whose completion toast and the library's arrival notice already
+  announce it (a second toast raced them for the one slot).
+- `POST /api/shots/{shotId}/new-angle` (`NewAngleService`) prepares a frozen
+  packet and sends nothing. Rotate snaps to the nearest 45 degrees within one
+  turn; beyond a turn either way, an unknown tilt or zoom, a non-picture, or
+  an unknown picture is refused (400), an unknown shot is 404, and a shot
+  that changed since the artist saw it is 409, creating nothing. The same
+  view of the same picture on the same shot version is the same packet.
+- The packet's purpose is `NewAngle`, which only the new-angle engine
+  declares, so no draft, final, or video picker lists it, and the general
+  prepare route refuses it. The manifest freezes the picture as the only
+  composition (asset and hash), the target shot's intent and authorities, and
+  `newAngle`: source asset and hash, rotate, tilt, zoom, the plain view, the
+  LoRA sentence (`<sks> {azimuth} {elevation} {distance}`), and the LoRA file.
+- Review pins on the target shot's current frame are not carried into the
+  packet: they place references on that frame, not on another picture.
+- Generate goes through the existing preflight (which asks ComfyUI, read-only,
+  for the nodes and the LoRA, and names a missing file and its `models/`
+  folder) and dispatch. Dispatch refuses a packet whose shot moved on.
+- `ComfyUiNewAngleAdapter` (`comfyui-new-angle`, job kind `New angle`) binds
+  the picture and the LoRA sentence into `workflows/new-angle.json`: the
+  current-frame edit baseline (Qwen-Image-Edit 2511) with
+  `LoraLoaderModelOnly` at strength 0.9 and a seed from the manifest hash. It
+  persists the prompt id before polling; after a restart mid-job it
+  reconnects to that prompt and sends nothing twice (tested with a lease left
+  behind as a crash leaves it). The
+  result is an unratified draft on the target shot, which becomes its current
+  frame; the picture it came from is untouched.
+- Settings: `Integrations:ComfyUi:NewAngleEnabled` (off) and
+  `NewAngleWorkflowPath`. Production setup has its own switch, kept when a
+  caller leaves it out and locked by an environment setting; the connection
+  test lists the New angle workflow once it is on. A shot that changed is
+  refused with **Reload the shots**, which asks for them again.
+- `workflows/new-angle.json` is on the reviewed list in `.gitignore`.
+- Not done: downloading the LoRA (consent needed, with its hash checked), the
+  live canary, and the artist's judgement of identity and look.
+
 ## Cut out a picture (2026-12-10)
 
 - **Cut out** in the image inspector (`CutOutPicture.tsx`) asks

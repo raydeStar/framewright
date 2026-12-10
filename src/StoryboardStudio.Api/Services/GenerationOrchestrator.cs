@@ -146,7 +146,7 @@ public sealed class GenerationOrchestrator(
             Id = Guid.NewGuid(),
             ShotId = shot.Id,
             ShotCode = shot.Code,
-            Kind = purpose switch { GenerationPurpose.Final => "Final still", GenerationPurpose.Video => "Video", _ => "Draft frame" },
+            Kind = purpose switch { GenerationPurpose.Final => "Final still", GenerationPurpose.Video => "Video", GenerationPurpose.NewAngle => "New angle", _ => "Draft frame" },
             State = JobState.Queued.ToString(),
             Progress = 0,
             Phase = "Frozen manifest queued",
@@ -614,6 +614,11 @@ public sealed class GenerationOrchestrator(
         {
             prompt.Append("\n\n").Append(SceneBlockoutWording.Composition);
         }
+        else if (composition is not null && packet.Purpose == GenerationPurpose.NewAngle.ToString())
+        {
+            // The engine sends only the LoRA's sentence; this is the record of the job.
+            prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE PICTURE TO SEE FROM A NEW ANGLE. Keep its subject, identity, wardrobe, setting, light, and rendering; move only the camera.");
+        }
         else if (composition is not null && packet.Purpose == GenerationPurpose.Video.ToString())
         {
             prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE RATIFIED PRODUCTION FIRST FRAME, NOT A SKETCH. Preserve its character identities, wardrobe, styling, lighting, camera, environment, and screen positions. Animate only the restrained motion described above; do not redesign or replace the frame.");
@@ -629,10 +634,13 @@ public sealed class GenerationOrchestrator(
             prompt.Append("\n\nGENERATE THIS AS A NEW FRAME FROM THE SHOT INTENT. There is no composition sketch for this pass. Use the camera guidance, action, approved authorities, and locked constraints to choose clear cinematic blocking. Do not invent changes to world canon merely because a feature is outside the crop.");
         }
         var videoQuality = VideoQuality.Low; long? videoSeed = null; int? videoWidth = null; int? videoHeight = null; int? deliveryWidth = null; int? deliveryHeight = null; int? videoFramesPerSecond = null; int? videoFrameCount = null; string? deliveryColorSpace = null;
+        string? newAnglePrompt = null;
         try
         {
             using var payload = JsonDocument.Parse(manifest.ManifestJson);
             var root = payload.RootElement;
+            if (root.TryGetProperty("newAngle", out var angle) && angle.TryGetProperty("prompt", out var anglePrompt) && anglePrompt.ValueKind == JsonValueKind.String)
+                newAnglePrompt = anglePrompt.GetString();
             if (root.TryGetProperty("projectFormat", out var format))
             {
                 if (format.TryGetProperty("deliveryWidth", out var widthNode) && widthNode.TryGetInt32(out var parsedWidth)) deliveryWidth = parsedWidth;
@@ -653,7 +661,7 @@ public sealed class GenerationOrchestrator(
             }
         }
         catch (JsonException ex) { throw new GenerationDispatchException("The frozen manifest payload cannot be read.", false, null, ex); }
-        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace, sceneBlockout);
+        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace, sceneBlockout, newAnglePrompt);
     }
 
     private async Task<ResolvedGenerationManifest> ResolveFrozenManifestAsync(

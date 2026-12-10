@@ -4,7 +4,7 @@ export type Workspace = 'board' | 'assets' | 'world' | 'authority' | 'scene' | '
 export type ShotStage = 'Sketch' | 'Draft' | 'Final' | 'Video'
 export type ApprovalState = 'Working' | 'NeedsWork' | 'Ratified'
 export type GenerationRoute = 'FastDraft' | 'PrecisionDraft'
-export type GenerationPurpose = 'Draft' | 'Final' | 'Video' | 'Cutout'
+export type GenerationPurpose = 'Draft' | 'Final' | 'Video' | 'Cutout' | 'NewAngle'
 export type VideoQuality = 'Low' | 'Medium' | 'High' | 'Max'
 
 export interface ProjectSummary { id: string; name: string; production: string; sequenceCode: string; sequenceName: string; framesPerSecond: number; aspectRatio: string; deliveryWidth: number; deliveryHeight: number; visualStyle: string; worldCanon: string; promptDirectives: string; negativeDirectives: string; updatedAt: string; colorSpace: 'Rec.709' | 'Display P3 D65' | 'Rec.2020'; audioSampleRate: 44100 | 48000 | 96000; isSample?: boolean }
@@ -113,10 +113,10 @@ export interface CredentialStatus { isConfigured: boolean; source: string; canMa
  */
 export interface GenerationSetup {
   canManageHere: boolean
-  comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; cutoutEnabled: boolean; locked: string[] }
+  comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; cutoutEnabled: boolean; newAngleEnabled: boolean; locked: string[] }
   codex: { oneClickImages: boolean; locked: string[] }
 }
-export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean }
+export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean }
 export interface ComfyUiMissingModel { file: string; node: string; folder: string }
 /** What Cut out can do for one picture, from ComfyUI's own lists. Nothing is sent to ask. */
 export interface ImageCutoutReadiness { assetId: string; canCutOut: boolean; state: 'Ready' | 'Off' | 'NeedsSetup' | 'Missing' | 'Unknown' | 'NotAPicture'; detail: string; model?: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }

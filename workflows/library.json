@@ -79,6 +79,26 @@
       "maxReferenceImages": 0
     },
     {
+      "id": "new-angle",
+      "name": "ComfyUI New Angle",
+      "file": "new-angle.json",
+      "kind": "Image",
+      "configKey": "Integrations:ComfyUi:NewAngleWorkflowPath",
+      "summary": "Sees one picture from another place around its subject (eight stops of 45 degrees, four heights, three distances) with the Qwen edit baseline and the multiple-angles LoRA, as a draft on the shot the artist picks. The picture is the only input, and the prompt is the LoRA's own sentence. Off until the artist turns it on in Production setup; needs qwen-image-edit-2511-multiple-angles-lora.safetensors (Apache-2.0, 295 MB) in ComfyUI/models/loras.",
+      "requiredPlaceholders": ["{{PROMPT}}", "{{INPUT_IMAGE}}", "{{SEED}}"],
+      "optionalPlaceholders": [],
+      "requiredNodeTypes": ["UNETLoader", "LoraLoaderModelOnly", "ModelSamplingAuraFlow", "CFGNorm", "CLIPLoader", "VAELoader", "LoadImage", "FluxKontextImageScale", "TextEncodeQwenImageEditPlus", "FluxKontextMultiReferenceLatentMethod", "VAEEncode", "KSampler", "VAEDecode", "SaveImage"],
+      "requiredModels": {
+        "UNETLoader.unet_name": "qwen_image_edit_2511_fp8_e4m3fn.safetensors",
+        "LoraLoaderModelOnly.lora_name": "qwen-image-edit-2511-multiple-angles-lora.safetensors",
+        "CLIPLoader.clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+        "VAELoader.vae_name": "qwen_image_vae.safetensors"
+      },
+      "outputs": "image",
+      "capabilities": ["new-angle"],
+      "maxReferenceImages": 0
+    },
+    {
       "id": "fast-draft",
       "name": "ComfyUI Image Edit",
       "file": "fast-draft.json",

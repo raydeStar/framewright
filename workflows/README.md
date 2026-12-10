@@ -20,6 +20,7 @@ a failing test rather than a failed render two minutes into a queue.
 | `fast-draft.json` | Stick-figure sketch → rendered frame. Qwen-Image-Edit 2511 + 4-step Lightning LoRA. |
 | `current-frame-edit.json` | Existing image + pinned notes → controlled revision. Qwen-Image-Edit 2511 at its installed 20-step quality baseline. |
 | `cutout.json` | Library picture → the same picture with a transparent background, as a new revision. ComfyUI's own background removal nodes (`LoadBackgroundRemovalModel`, `RemoveBackground`, `InvertMask`, `JoinImageWithAlpha`) with `birefnet.safetensors` (MIT) in `models/background_removal`. Off until **Cut out backgrounds with ComfyUI** is turned on in Production setup. |
+| `new-angle.json` | One picture → the same subject seen from another place around it, as a draft on the shot the artist picks. The current-frame edit baseline (Qwen-Image-Edit 2511) with `LoraLoaderModelOnly` and `qwen-image-edit-2511-multiple-angles-lora.safetensors` (Apache-2.0) in `models/loras`; the prompt is the LoRA's own `<sks> {azimuth} {elevation} {distance}` sentence. |
 
 These are **API-format** exports (the shape ComfyUI's `POST /prompt` accepts —
 a flat object of `id → { class_type, inputs }`), not the UI graph format. In

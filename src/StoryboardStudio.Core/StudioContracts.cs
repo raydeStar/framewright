@@ -53,7 +53,9 @@ public enum GenerationPurpose
     Final,
     Video,
     // A library picture with its background removed; never a shot render.
-    Cutout
+    Cutout,
+    // A picture seen from another place around its subject, as a draft on a shot.
+    NewAngle
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -234,6 +236,20 @@ public sealed record SceneBlockingContractSummary(
 /// still of the same scene, is attached first as the continuity anchor.
 /// </summary>
 public sealed record RenderFromBlockoutRequest(int ExpectedShotVersion, string AdapterId, Guid? StartCandidateId = null);
+
+/// <summary>
+/// B06: see a picture from another place around its subject, as a draft on
+/// the target shot. Rotate is degrees around the subject from its front,
+/// toward its right, snapped to 45; tilt and zoom are the heights and
+/// distances the multiple-angles LoRA learned. Preparing sends nothing.
+/// </summary>
+public sealed record NewAngleRequest(int ExpectedShotVersion, Guid SourceAssetId, int Rotate, NewAngleTilt Tilt, NewAngleZoom Zoom);
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NewAngleTilt { Low, Level, High, Top }
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NewAngleZoom { Wide, Medium, Close }
 
 /// <summary>
 /// A finished draft of this shot rendered from another still of the same

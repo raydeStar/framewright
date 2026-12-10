@@ -44,7 +44,9 @@ public sealed record GenerationExecutionContext(
     int? VideoFrameCount = null,
     GenerationAttentionReporter? Attention = null,
     string? DeliveryColorSpace = null,
-    bool IsSceneBlockout = false)
+    bool IsSceneBlockout = false,
+    // The multiple-angles LoRA's sentence for a frozen new-angle packet.
+    string? NewAnglePrompt = null)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, null, cancellationToken) ?? Task.CompletedTask;
