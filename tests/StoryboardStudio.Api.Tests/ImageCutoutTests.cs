@@ -273,11 +273,12 @@ public sealed class ImageCutoutTests
         public List<string> Requests { get; } = [];
         public List<byte[]> Uploads { get; } = [];
         public List<string> Prompts { get; } = [];
-        public string UploadedName => "framewright-cutout-source.png";
+        public string UploadedName { get; } = "framewright-cutout-source.png";
         public byte[] Output { get; set; } = CutoutPngs.Make(1, 1, colourType: 6);
         // While held, a submitted prompt stays in the queue and never finishes.
         public volatile bool Hold;
         private readonly HashSet<string> finished = [];
+        private static readonly string[] Birefnet = ["birefnet.safetensors"];
 
         public static async Task<CutoutComfy> StartAsync(bool modelInstalled)
         {
@@ -298,7 +299,7 @@ public sealed class ImageCutoutTests
                     return Results.Json(new { queue_running = Array.Empty<object>(), queue_pending = fake.Hold ? fake.pending.Select(id => new object[] { 0, id }).ToArray() : [] });
             });
             app.MapGet("/object_info/{node}", (string node) => node == "LoadBackgroundRemovalModel"
-                ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new Dictionary<string, object> { ["bg_removal_name"] = new object[] { modelInstalled ? new[] { "birefnet.safetensors" } : Array.Empty<string>(), new { } } } } } })
+                ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new Dictionary<string, object> { ["bg_removal_name"] = new object[] { modelInstalled ? Birefnet : Array.Empty<string>(), new { } } } } } })
                 : known.Contains(node) ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new { } } } }) : Results.Json(new { }));
             app.MapPost("/upload/image", async (HttpRequest request) =>
             {
