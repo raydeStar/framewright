@@ -1,4 +1,4 @@
-import type { ReferenceSummary, SceneBlockingObjectSummary, SceneShotBindingSummary } from './types'
+import type { GenerationManifestSummary, ReferenceSummary, SceneBlockingObjectSummary, SceneBlockoutEngineSummary, SceneBlockoutRenderPlanSummary, SceneShotBindingSummary } from './types'
 import { describeCast } from './sceneCast.ts'
 
 const KIND: Record<SceneBlockingObjectSummary['kind'], string> = {
@@ -43,4 +43,46 @@ function headDirection(facing: string) {
 /** How a scene still is named when choosing among a shot's stills. */
 export function describeSceneStill(still: SceneShotBindingSummary) {
   return `${still.sceneName} · version ${still.sceneVersion} · ${still.stillTime.toFixed(2)} s · shot version ${still.shotVersion}`
+}
+
+/**
+ * What one engine would receive from a scene still: the still, then as many
+ * reference images as it has room for, in the order it binds them. The rest
+ * travel as words, each with the service's reason.
+ */
+export function describeEngineLoad(engine: SceneBlockoutEngineSummary) {
+  const pictures = engine.references.filter(item => item.willBindVisually).map(item => item.name)
+  const room = `room for ${engine.maxReferenceImages}`
+  const summary = engine.references.length === 0
+    ? `${engine.name} receives the still. This shot has no references.`
+    : pictures.length === 0
+      ? `${engine.name} receives the still and no reference images (${room}); every reference goes as words.`
+      : `${engine.name} receives the still and ${pictures.length} reference image${pictures.length === 1 ? '' : 's'} (${room}): ${pictures.join(', ')}.`
+  const textOnly = engine.references.filter(item => !item.willBindVisually).map(item => `${item.name}: ${item.detail}`)
+  return { summary, textOnly }
+}
+
+/** Says when the still no longer matches its scene; undefined while it does. */
+export function describeStillAge(plan: SceneBlockoutRenderPlanSummary) {
+  if (plan.currentSceneVersion == null)
+    return 'The scene this still came from no longer exists. The still keeps its own saved copy of it, so it can still be rendered.'
+  if (plan.currentSceneVersion > plan.sceneVersion)
+    return `This still is older than the scene: it shows version ${plan.sceneVersion}, and the scene is now at version ${plan.currentSceneVersion}. Rendering uses the still as it is. To use the changes, render a new still for review first.`
+  return undefined
+}
+
+/** The engine to offer first: the one already chosen if it is still listed, else the first that is ready, else the first. */
+/** Identical inputs give back the packet already made, which never runs twice: say what became of it. */
+export function describeExistingRender(state: GenerationManifestSummary['state'], engineName: string) {
+  switch (state) {
+    case 'Prepared': return undefined
+    case 'Dispatched': return `This exact render is already running with ${engineName}. Its draft arrives as a new version when it finishes.`
+    case 'Completed': return `This exact render already finished with ${engineName}. Its draft is in the version stack.`
+    case 'Failed': return `This exact render failed earlier with ${engineName}. Retry it from the jobs list, or choose another engine.`
+    case 'Cancelled': return `This exact render was cancelled earlier with ${engineName}. Retry it from the jobs list, or choose another engine.`
+  }
+}
+
+export function pickEngine(engines: readonly SceneBlockoutEngineSummary[], chosen?: string) {
+  return engines.find(item => item.adapterId === chosen) ?? engines.find(item => item.canDispatch) ?? engines[0]
 }

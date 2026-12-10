@@ -78,6 +78,7 @@ builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
 builder.Services.AddScoped<SceneShotService>();
 builder.Services.AddScoped<SceneBlockingService>();
+builder.Services.AddScoped<SceneBlockoutRenderService>();
 builder.Services.AddScoped<SceneRenderService>();
 builder.Services.AddSingleton<ISceneVideoEncoder, FfmpegSceneVideoEncoder>();
 // Blender is optional and found lazily, the first time the compiler is asked
@@ -698,6 +699,15 @@ app.MapGet("/api/shots/{shotId:guid}/scene-stills", async (
 app.MapGet("/api/scene-stills/{bindingId:guid}/blocking", async Task<IResult> (
     Guid bindingId, SceneBlockingService blocking, CancellationToken cancellationToken)
     => ToHttpResult(await blocking.DeriveAsync(bindingId, cancellationToken)));
+// What each engine would receive from this still. Read only.
+app.MapGet("/api/scene-stills/{bindingId:guid}/render-plan", async Task<IResult> (
+    Guid bindingId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PlanAsync(bindingId, cancellationToken)));
+// Freezes a render from blockout for one engine. Nothing is sent to a
+// provider until the manifest is dispatched.
+app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Task<IResult> (
+    Guid bindingId, RenderFromBlockoutRequest request, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PrepareAsync(bindingId, request, cancellationToken)));
 app.MapPost("/api/scenes/{sceneId:guid}/shot-stills", async Task<IResult> (
     Guid sceneId, HttpContext context, SceneShotService sceneShots, CancellationToken cancellationToken) =>
 {

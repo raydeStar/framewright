@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { deflateSync } from 'node:zlib'
 
 /**
  * Blockout to finished frame (docs/goals/blockout-to-frame.md): a blocked-out
@@ -10,6 +11,7 @@ const headers = { 'X-Storyboard-Studio': '1' }
 type Camera = { yaw: number; pitch: number; distance: number; target: number[]; fieldOfView: number }
 type Scene = { id: string; name: string; version: number; camera: Camera; environment: unknown; instances: { id: string; name: string; position: number[]; rotation: number[]; scale: number[]; placeholder: unknown }[] }
 type Contract = { bindingId: string; snapshotHash: string; contract: string; objects: { name: string; facing?: string; fullBody?: boolean; centreAcross: number }[] }
+type Plan = { sceneVersion: number; currentSceneVersion?: number | null; engines: { adapterId: string; name: string; canDispatch: boolean; maxReferenceImages: number; references: { name: string; willBindVisually: boolean; detail: string }[] }[] }
 
 test('a scene still tells the shot inspector where each cast stand-in sits, and an older still keeps its words', async ({ page }, testInfo) => {
   // WebKit logs a request that a reload cancels as an access-control or load
@@ -99,10 +101,102 @@ test('a scene still tells the shot inspector where each cast stand-in sits, and 
   verifyConsole()
 })
 
-async function authority(page: Page, name: string, category: string) {
+test('render from blockout says what each engine would receive and why it cannot start here, and an older still says so', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page, [/due to access control checks/, /TypeError: Load failed/])
+  const label = `${testInfo.project.name}-${Date.now().toString(36)}`
+  await page.goto('/')
+  const studio = await (await page.request.get('/api/studio')).json() as { shots: { id: string }[] }
+  const shot = studio.shots[0]
+  const pilot = await authority(page, `Render pilot ${label}`, 'Character', await picture(page, `pilot-${label}`))
+  const jacket = await authority(page, `Render jacket ${label}`, 'Wardrobe', await picture(page, `jacket-${label}`))
+  const navigator = await authority(page, `Render navigator ${label}`, 'Character', await picture(page, `navigator-${label}`))
+  await page.reload()
+
+  // Two cast people with approved pictures, and a crate.
+  const scene = await newScene(page)
+  const person = { shape: 'Person', size: [0.5, 1.75, 0.3] }
+  const staged = await saveScene(page, scene, [
+    { name: 'Hero', position: [-0.6, 0.875, 0], rotation: [0, 0, 0], placeholder: { ...person, pose: 'Pointing', identityMode: 'Exact character', characterReferenceId: pilot.id, wardrobeReferenceId: jacket.id } },
+    { name: 'Navigator', position: [0.9, 0.875, 0], rotation: [0, -Math.PI / 2, 0], placeholder: { ...person, pose: 'Walking', identityMode: 'Exact character', characterReferenceId: navigator.id } },
+    { name: 'Crate', position: [-1.6, 0.4, 0.5], rotation: [0, 0.4, 0], placeholder: { shape: 'Box', size: [0.8, 0.8, 0.8] } },
+  ])
+  const still = await renderStill(page, staged, shot.id)
+  const work = await countWork(page, shot.id)
+
+  await page.getByRole('button', { name: 'Shot', exact: true }).click()
+  const panel = page.getByTestId('blockout-contract')
+  const choice = panel.getByLabel('Scene still for the blocking contract')
+  if (await choice.count() > 0) await expect(choice).toHaveValue(still)
+  const render = panel.getByTestId('blockout-render')
+  const engines = render.getByRole('radiogroup', { name: 'Render engine' }).getByRole('radio')
+  await expect(engines).toHaveCount(3)
+  await expect(engines.nth(0)).toContainText('ComfyUI fast draft')
+  await expect(engines.nth(1)).toContainText('OpenAI GPT Image')
+  await expect(engines.nth(2)).toContainText('Codex ImageGen')
+  // The journey server turns ComfyUI and Codex off, so neither can start.
+  await expect(engines.nth(0)).toContainText('Needs setup')
+  await expect(engines.nth(2)).toContainText('Needs setup')
+
+  // ComfyUI has two reference sockets: it says which references fill them,
+  // and which travel as words and why. The screen says what the service says.
+  const plan = await renderPlan(page, still)
+  const comfy = plan.engines.find(item => item.adapterId === 'comfyui-fast-draft')!
+  expect(comfy.maxReferenceImages).toBe(2)
+  const pictures = comfy.references.filter(item => item.willBindVisually).map(item => item.name)
+  expect(pictures).toContain(pilot.name)
+  expect(pictures).not.toContain(jacket.name)
+  await engines.nth(0).click()
+  await expect(engines.nth(0)).toHaveAttribute('aria-checked', 'true')
+  const load = render.getByTestId('blockout-engine-load')
+  await expect(load).toHaveText(`ComfyUI fast draft receives the still and ${pictures.length} reference images (room for 2): ${pictures.join(', ')}.`)
+  const words = render.getByRole('list', { name: 'References sent as words only' })
+  await expect(words).toContainText(`${jacket.name}: Text canon travels; all 2 visual reference slots are already assigned.`)
+  await expect(render.getByRole('note')).toContainText('ComfyUI fast draft is unavailable.')
+  await expect(render.getByRole('note')).toContainText('turned off')
+  await expect(render.getByRole('button', { name: 'Render from blockout with ComfyUI fast draft' })).toBeDisabled()
+  await load.scrollIntoViewIfNeeded()
+  await expect(load).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('blockout-render-engines.png') })
+  // Nothing runs past the side of the inspector.
+  const overflow = await render.evaluate(element => {
+    const edge = element.getBoundingClientRect().right
+    const past = [...element.querySelectorAll('*')].filter(item => item.getBoundingClientRect().right > edge + 0.5)
+      .map(item => `${item.tagName.toLowerCase()}.${item.className} ${Math.round(item.getBoundingClientRect().right - edge)}px`)
+    return { by: element.scrollWidth - element.clientWidth, past }
+  })
+  expect(overflow.by, `Past the inspector edge: ${overflow.past.join(', ')}`).toBeLessThanOrEqual(0)
+
+  // GPT Image has room for eight, so every cast picture goes as an image.
+  await engines.nth(1).click()
+  await expect(engines.nth(1)).toHaveAttribute('aria-checked', 'true')
+  await expect(load).toContainText('(room for 8)')
+  for (const name of [pilot.name, navigator.name, jacket.name]) await expect(load).toContainText(name)
+
+  // Looking prepared nothing.
+  expect(await countWork(page, shot.id)).toEqual(work)
+
+  // Saving the scene after the still: the still says it is older, and the
+  // button opens that scene even when another scene was saved more recently.
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  const moved = await saveScene(page, staged, staged.instances.map(item => item.name === 'Hero' ? { ...item, position: [-1, 0.875, 0] } : item))
+  await newScene(page)
+  await page.getByRole('button', { name: 'Shot', exact: true }).click()
+  if (await choice.count() > 0) await choice.selectOption(still)
+  const age = render.locator('.blockout-stale')
+  await expect(age).toContainText(`This still is older than the scene: it shows version ${staged.version}, and the scene is now at version ${moved.version}.`)
+  await age.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('blockout-render-older-still.png') })
+  await age.getByRole('button', { name: 'Open the scene to render a new still' }).click()
+  await expect(page.getByLabel('Scene name', { exact: true })).toHaveValue(moved.name)
+  await expect(page.getByTestId('scene-version')).toContainText(`Version ${moved.version}`)
+  expect(await countWork(page, shot.id)).toEqual(work)
+  verifyConsole()
+})
+
+async function authority(page: Page, name: string, category: string, imageAssetId?: string) {
   const response = await page.request.post('/api/references', {
     headers,
-    data: { name, category, description: `${name}, as approved.`, lockedConstraint: 'Keep it consistent.', accent: '#8ea6cc' },
+    data: { name, category, description: `${name}, as approved.`, lockedConstraint: 'Keep it consistent.', accent: '#8ea6cc', imageAssetId },
   })
   expect(response.ok()).toBe(true)
   return await response.json() as { id: string; name: string }
@@ -156,6 +250,46 @@ async function renderStill(page: Page, scene: Scene, shotId: string) {
   expect(after[0].sceneVersion).toBe(scene.version)
   expect(after[0].camera.distance).toBeCloseTo(6, 5)
   return after[0].id
+}
+
+async function renderPlan(page: Page, bindingId: string) {
+  const response = await page.request.get(`/api/scene-stills/${bindingId}/render-plan`)
+  expect(response.ok()).toBe(true)
+  return await response.json() as Plan
+}
+
+/** Jobs, manifests, and candidates: what a render would create. */
+async function countWork(page: Page, shotId: string) {
+  const jobs = ((await (await page.request.get('/api/studio')).json()) as { jobs: unknown[] }).jobs.length
+  const manifests = (await (await page.request.get(`/api/shots/${shotId}/manifests`)).json() as unknown[]).length
+  const candidates = (await (await page.request.get(`/api/shots/${shotId}/candidates`)).json() as unknown[]).length
+  return { jobs, manifests, candidates }
+}
+
+/** An approved picture for an authority: a small flat PNG whose colour comes from its name. */
+async function picture(page: Page, name: string) {
+  const response = await page.request.post('/api/assets/images', {
+    headers, multipart: { file: { name: `${name}.png`, mimeType: 'image/png', buffer: flatPng(24, 24, name) } },
+  })
+  expect(response.ok()).toBe(true)
+  return (await response.json() as { id: string }).id
+}
+
+function flatPng(width: number, height: number, label: string) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+  const crc = (bytes: Buffer) => { let c = 0xffffffff; for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+    const length = Buffer.alloc(4); length.writeUInt32BE(data.length)
+    const check = Buffer.alloc(4); check.writeUInt32BE(crc(body))
+    return Buffer.concat([length, body, check])
+  }
+  const seed = [...label].reduce((total, character) => (total * 31 + character.charCodeAt(0)) >>> 0, 7)
+  const colour = [seed & 0xff, (seed >>> 8) & 0xff, (seed >>> 16) & 0xff]
+  const rows = Buffer.concat(Array.from({ length: height }, () => Buffer.from([0, ...Array.from({ length: width }, () => colour).flat()])))
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
 }
 
 async function shotStillCount(page: Page, shotId: string) {

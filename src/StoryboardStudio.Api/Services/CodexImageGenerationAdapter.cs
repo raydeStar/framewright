@@ -43,7 +43,9 @@ public sealed class CodexImageGenerationAdapter(ICodexRuntime runtime, IConfigur
             if (context.CompositionPath is not null && context.Composition is not null)
             {
                 images.Add(await CopyInputAsync(context.CompositionPath, root, "01-current-frame", context.Composition.MimeType, cancellationToken));
-                attachmentMap.Add("- IMAGE 1: CURRENT VISUAL BASE. Preserve its composition, cast, camera, and unmentioned content; its rendering style yields to the approved Style authority.");
+                attachmentMap.Add(context.IsSceneBlockout
+                    ? SceneBlockoutWording.ImageOne
+                    : "- IMAGE 1: CURRENT VISUAL BASE. Preserve its composition, cast, camera, and unmentioned content; its rendering style yields to the approved Style authority.");
             }
             var index = images.Count + 1;
             foreach (var reference in plannedReferences.Where(item => item.Decision.WillBindVisually))
@@ -129,14 +131,14 @@ public sealed class CodexImageGenerationAdapter(ICodexRuntime runtime, IConfigur
     private static string BuildPrompt(GenerationExecutionContext context, string outputPath, List<string> attachmentMap, string[] textOnlyMap) => $"""
         $imagegen
         Create one production-ready storyboard frame for Framewright using the immutable generation packet below.
-        {(context.CompositionPath is not null ? "The first attached image is the current visual base. Preserve unmentioned content and apply the labeled authorities exactly where the packet directs." : attachmentMap.Count > 0 ? "This is a new composition guided by labeled authority images; their original crops and backgrounds are not scene layout." : "This is text-to-image; construct the frame only from the supplied packet.")}
+        {(context.CompositionPath is not null ? context.IsSceneBlockout ? SceneBlockoutWording.CodexIntroduction : "The first attached image is the current visual base. Preserve unmentioned content and apply the labeled authorities exactly where the packet directs." : attachmentMap.Count > 0 ? "This is a new composition guided by labeled authority images; their original crops and backgrounds are not scene layout." : "This is text-to-image; construct the frame only from the supplied packet.")}
         Do not add text, labels, borders, watermarks, UI, or annotation marks unless the packet explicitly requests visible text in the scene.
         Return exactly one final raster image. Save it as PNG at this exact path: {outputPath}
 
         {BuildPriorityDirection(context)}
 
         REQUIRED VISUAL ACCEPTANCE CHECK
-        - After the first generation, inspect the saved image at full-frame scale against the current visual base and every explicit requested change in the immutable packet.
+        - After the first generation, inspect the saved image at full-frame scale against {(context.IsSceneBlockout ? "the blocking guide's camera and layout, with no stand-in left," : "the current visual base")} and every explicit requested change in the immutable packet.
         - Treat pose, gaze, facial expression, subject count, placement, props, and named style requirements as observable acceptance criteria, not suggestions.
         - If any explicit requested change is absent, too subtle to read at full-frame scale, or contradicted by the result, perform one corrective ImageGen edit pass with stronger localized direction and inspect the replacement again.
         - Do not report success merely because a file exists. Return the best inspected frame only after the requested change is visibly present; preserve all unmentioned content through the corrective pass.

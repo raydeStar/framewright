@@ -39,27 +39,16 @@ public sealed class GenerationPreflightService(
         }
 
         var currentFrameEdit = GenerationReferenceDispatchPlanner.IsCurrentFrameManifest(manifest.ManifestJson, manifest.CreativeBrief);
-        var workflowPath = ResolveWorkflowPath(manifest, adapterId, referenceRows.Any(item => item.HasImage), currentFrameEdit);
+        var workflowPath = ResolveWorkflowPath(manifest.CompositionAssetId is not null, adapterId, referenceRows.Any(item => item.HasImage), currentFrameEdit);
         var workflow = ResolveWorkflow(workflowPath);
         var validation = workflow is null ? null : workflows.Validate(workflow);
-        var workflowCapacity = workflowPath is null
-            ? 0
-            : GenerationReferenceDispatchPlanner.CountComfyVisualSlots(await File.ReadAllTextAsync(workflowPath, cancellationToken));
-        var maxReferences = GenerationReferenceDispatchPlanner.CapacityForAdapter(adapterId, workflowCapacity);
-        var dispatchPlan = GenerationReferenceDispatchPlanner.Plan(
-            referenceRows.Select(item => (item.Binding, item.HasImage)).ToArray(),
-            maxReferences,
-            currentFrameEdit);
-        var references = dispatchPlan.Select(item => new GenerationPreflightReference(
-            item.Binding.Id,
-            item.Binding.Name,
-            item.Binding.Category,
-            item.Binding.Version,
-            item.HasApprovedImage,
-            item.WillBindVisually,
-            item.Detail)).ToArray();
+        var (maxReferences, references) = await PlanReferencesAsync(adapterId, workflowPath, referenceRows, currentFrameEdit, cancellationToken);
 
         var checks = new List<GenerationPreflightCheck>();
+        var frozenEngine = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson);
+        if (frozenEngine is not null)
+            AddCheck(checks, string.Equals(frozenEngine, adapter.Id, StringComparison.OrdinalIgnoreCase),
+                "Prepared for this engine", $"This render from blockout was frozen for {frozenEngine}.");
         AddCheck(checks, adapter.Routes.Contains(Enum.Parse<GenerationRoute>(manifest.Route)) && adapter.Purposes.Contains(Enum.Parse<GenerationPurpose>(manifest.Purpose)),
             "Adapter supports this packet", $"{adapter.Name} declares {manifest.Route} / {manifest.Purpose} support.");
         AddCheck(checks, adapter.CanDispatch, "Provider is ready", adapter.Detail);
@@ -114,14 +103,47 @@ public sealed class GenerationPreflightService(
         return RepositoryResult<GenerationPreflightSummary>.Ok(summary);
     }
 
-    private string? ResolveWorkflowPath(GenerationManifestRecord manifest, string adapterId, bool hasVisualReferences, bool currentFrameEdit)
+    /// <summary>
+    /// What a render whose composition is a scene still would bind visually on
+    /// one engine, before any packet is prepared: the same workflow choice,
+    /// capacity, and planner as <see cref="InspectAsync"/>.
+    /// </summary>
+    internal async Task<(int MaxReferences, GenerationPreflightReference[] References)> PlanCompositionReferencesAsync(
+        string adapterId, IReadOnlyList<(AuthorityBinding Binding, bool HasImage)> referenceRows, CancellationToken cancellationToken)
+    {
+        var workflowPath = ResolveWorkflowPath(true, adapterId, referenceRows.Any(item => item.HasImage), false);
+        return await PlanReferencesAsync(adapterId, workflowPath, referenceRows, false, cancellationToken);
+    }
+
+    private static async Task<(int MaxReferences, GenerationPreflightReference[] References)> PlanReferencesAsync(
+        string adapterId, string? workflowPath, IReadOnlyList<(AuthorityBinding Binding, bool HasImage)> referenceRows, bool currentFrameEdit, CancellationToken cancellationToken)
+    {
+        var workflowCapacity = workflowPath is null
+            ? 0
+            : GenerationReferenceDispatchPlanner.CountComfyVisualSlots(await File.ReadAllTextAsync(workflowPath, cancellationToken));
+        var maxReferences = GenerationReferenceDispatchPlanner.CapacityForAdapter(adapterId, workflowCapacity);
+        var dispatchPlan = GenerationReferenceDispatchPlanner.Plan(
+            referenceRows.Select(item => (item.Binding, item.HasImage)).ToArray(),
+            maxReferences,
+            currentFrameEdit);
+        return (maxReferences, dispatchPlan.Select(item => new GenerationPreflightReference(
+            item.Binding.Id,
+            item.Binding.Name,
+            item.Binding.Category,
+            item.Binding.Version,
+            item.HasApprovedImage,
+            item.WillBindVisually,
+            item.Detail)).ToArray());
+    }
+
+    private string? ResolveWorkflowPath(bool hasComposition, string adapterId, bool hasVisualReferences, bool currentFrameEdit)
     {
         if (adapterId.Equals(ComfyUiGenerationAdapter.AdapterId, StringComparison.OrdinalIgnoreCase))
         {
             if (currentFrameEdit)
                 return ComfyUi.ResolveWorkflowPath(configuration["Integrations:ComfyUi:ExternalCurrentFrameWorkflowPath"]
                     ?? configuration["Integrations:ComfyUi:ExternalWorkflowPath"]);
-            if (manifest.CompositionAssetId is not null)
+            if (hasComposition)
                 return ComfyUi.ResolveWorkflowPath(configuration["Integrations:ComfyUi:ExternalWorkflowPath"]);
             if (hasVisualReferences
                 && ComfyUi.ResolveWorkflowPath(configuration["Integrations:ComfyUi:ExternalReferenceWorkflowPath"]) is { } referencePath)

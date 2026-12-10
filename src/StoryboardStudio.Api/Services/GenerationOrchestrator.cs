@@ -119,6 +119,10 @@ public sealed class GenerationOrchestrator(
             return RepositoryResult<JobSummary>.Conflict($"This manifest is already {manifest.State.ToLowerInvariant()} and cannot be dispatched again.");
         if (!adapters.TryGetValue(request.AdapterId, out var adapter))
             return RepositoryResult<JobSummary>.Invalid("The selected generation adapter is not installed.");
+        // A render from blockout freezes the engine the artist chose.
+        var frozenEngine = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson);
+        if (frozenEngine is not null && !string.Equals(frozenEngine, adapter.Describe().Id, StringComparison.OrdinalIgnoreCase))
+            return RepositoryResult<JobSummary>.Invalid("This render from blockout was prepared for another engine. Prepare it again for the engine you chose.");
         var descriptor = adapter.Describe();
         var route = Enum.Parse<GenerationRoute>(manifest.Route);
         var purpose = Enum.Parse<GenerationPurpose>(manifest.Purpose);
@@ -583,6 +587,7 @@ public sealed class GenerationOrchestrator(
         var constraints = packet.Constraints;
         var currentFrameEdit = GenerationReferenceDispatchPlanner.IsCurrentFrameManifest(manifest.ManifestJson, packet.CreativeBrief);
         var markupEdit = GenerationReferenceDispatchPlanner.IsMarkupEditManifest(manifest.ManifestJson, packet.CreativeBrief);
+        var sceneBlockout = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson) is not null;
         var prompt = new StringBuilder(currentFrameEdit
             ? BuildCurrentFrameDeltaPrompt(packet.CreativeBrief, bindings)
             : packet.CreativeBrief.Trim());
@@ -604,6 +609,10 @@ public sealed class GenerationOrchestrator(
         else if (currentFrameEdit)
         {
             prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE CURRENT GENERATED FRAME, NOT THE ORIGINAL SKETCH. Treat it as the visual base for an image edit. Preserve composition, identity, wardrobe, lighting, environment, and all unmentioned details unless the requested change requires otherwise.");
+        }
+        else if (composition is not null && sceneBlockout)
+        {
+            prompt.Append("\n\n").Append(SceneBlockoutWording.Composition);
         }
         else if (composition is not null && packet.Purpose == GenerationPurpose.Video.ToString())
         {
@@ -644,7 +653,7 @@ public sealed class GenerationOrchestrator(
             }
         }
         catch (JsonException ex) { throw new GenerationDispatchException("The frozen manifest payload cannot be read.", false, null, ex); }
-        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace);
+        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace, sceneBlockout);
     }
 
     private async Task<ResolvedGenerationManifest> ResolveFrozenManifestAsync(

@@ -63,7 +63,7 @@ function interpolateCamera(start: SceneCameraSummary, end: SceneCameraSummary, r
  * is refused by the service and surfaced here, so newer work is never silently
  * overwritten.
  */
-export default function SceneWorkspace({ studio, onToast, proposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered }: {
+export default function SceneWorkspace({ studio, onToast, proposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered, initialSceneId }: {
   studio: StudioSnapshot
   onToast: (message: string) => void
   /** Bumped when a browser agent stages a scene proposal. */
@@ -76,6 +76,8 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
   onDirectorView?: (view: DirectorSceneView | undefined) => void
   onShotRendered?: (shotId: string) => void
   onTakeRendered?: (shotId: string) => void
+  /** The scene to open first, such as the one a shot's still came from; otherwise the first listed. */
+  initialSceneId?: string
 }) {
   const [list, setList] = useState<SceneListItem[]>([])
   const [scene, setScene] = useState<SceneSummary>()
@@ -173,7 +175,8 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
         setModels(assets.filter(asset => asset.kind === 'Model' && !asset.isArchived))
         setReferences(assets.filter(asset => asset.kind === 'Image' && !asset.isArchived))
         if (scenes.length > 0 && ticket === openSequence.current) {
-          const opened = await studioApi.scene(scenes[0].id)
+          const first = scenes.find(item => item.id === initialSceneId) ?? scenes[0]
+          const opened = await studioApi.scene(first.id)
           if (live && ticket === openSequence.current) {
             setScene(opened); setDirty(false); await loadDirection(opened.id); await loadProvenance(opened)
           }
@@ -183,7 +186,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
       } finally { if (live) setLoading(false) }
     })()
     return () => { live = false }
-  }, [loadDirection, loadProvenance])
+  }, [loadDirection, loadProvenance, initialSceneId])
 
   const open = async (sceneId: string) => {
     setError(undefined)

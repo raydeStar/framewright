@@ -457,14 +457,14 @@ function CameraGuide({ value, disabled, onChange }: { value: string; disabled: b
   </div>
 }
 
-export function ShotWorkspace({ studio, shot, comments, references, tool, setTool, directorMode, onDirectorMode, onOpenSetup, setupRevision, onDisplayedRevision, onAddComment, onMoveComment, onResolveReferencePin, onRatify, onOpenReview, onOpenAssets, onEdit, onShotSaved, onShotContractSaved, onCandidatesChanged, onJobQueued, onAskCodex, codexBusy, generationBusy, activeJob, implementationRequest, onImplementationConsumed, sketchLaunch, onSketchLaunchConsumed }: {
+export function ShotWorkspace({ studio, shot, comments, references, tool, setTool, directorMode, onDirectorMode, onOpenSetup, setupRevision, onDisplayedRevision, onAddComment, onMoveComment, onResolveReferencePin, onRatify, onOpenReview, onOpenAssets, onOpenScene, onEdit, onShotSaved, onShotContractSaved, onCandidatesChanged, onJobQueued, onAskCodex, codexBusy, generationBusy, activeJob, implementationRequest, onImplementationConsumed, sketchLaunch, onSketchLaunchConsumed }: {
   studio: StudioSnapshot; shot: ShotSummary; comments: CommentSummary[]; references: ReferenceSummary[];
   tool: 'select' | 'draw' | 'comment'; setTool: (tool: 'select' | 'draw' | 'comment') => void;
   directorMode: boolean; onDirectorMode: (directorMode: boolean) => void;
   /** Opens Production setup; `setupRevision` changes whenever setup state may have. */
   onOpenSetup: () => void; setupRevision: unknown;
   onDisplayedRevision: (revision: { shotId: string; version: number; archived: boolean }) => void;
-  onAddComment: (x: number, y: number, reference?: ReferenceSummary) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveReferencePin: (id: string) => void; onRatify: () => void; onOpenReview: (candidateId?: string) => void; onOpenAssets: () => void; onEdit: () => void; onShotSaved: (shot: ShotSummary) => void; onShotContractSaved: (shot: ShotSummary, message: string) => void; onCandidatesChanged: (message: string) => Promise<void>; onJobQueued: () => void; onAskCodex: () => void; codexBusy: boolean; generationBusy: boolean; activeJob?: JobSummary; implementationRequest?: { id: number; direction: string }; onImplementationConsumed: () => void; sketchLaunch?: { id: number; prompt?: string; route?: 'fast' | 'precision'; underlayAssetId?: string }; onSketchLaunchConsumed: () => void
+  onAddComment: (x: number, y: number, reference?: ReferenceSummary) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveReferencePin: (id: string) => void; onRatify: () => void; onOpenReview: (candidateId?: string) => void; onOpenAssets: () => void; onOpenScene?: (sceneId: string) => void; onEdit: () => void; onShotSaved: (shot: ShotSummary) => void; onShotContractSaved: (shot: ShotSummary, message: string) => void; onCandidatesChanged: (message: string) => Promise<void>; onJobQueued: () => void; onAskCodex: () => void; codexBusy: boolean; generationBusy: boolean; activeJob?: JobSummary; implementationRequest?: { id: number; direction: string }; onImplementationConsumed: () => void; sketchLaunch?: { id: number; prompt?: string; route?: 'fast' | 'precision'; underlayAssetId?: string }; onSketchLaunchConsumed: () => void
 }) {
   const [tab, setTab] = useState<'intent' | 'refs' | 'rules' | 'media'>('intent')
   const [canvasMode, setCanvasMode] = useState<'frame' | 'sketch'>('frame')
@@ -800,7 +800,7 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
           {intentError && <p className="form-error" role="alert">{intentError}</p>}
           <div className={`intent-edit-actions ${intentDirty ? 'visible' : ''}`} aria-live="polite"><span>{archivedPreview ? 'Archived contract is read-only' : intentDirty ? 'Unsaved intent changes' : 'Intent is saved'}</span><button className="secondary compact" onClick={resetIntent} disabled={!intentDirty || intentSaving || archivedPreview}>Reset</button><button className="primary compact" onClick={() => void saveIntent()} disabled={!intentDirty || intentSaving || generationBusy || archivedPreview}>{intentSaving ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}{intentSaving ? 'Saving…' : 'Save intent'}</button></div>
           <button className="codex-note" onClick={onAskCodex} disabled={codexBusy || archivedPreview}><Sparkles size={17} /><span><strong>{codexBusy ? 'Codex is reviewing…' : archivedPreview ? 'Promote before refining' : 'Ask Codex to refine the shot'}</strong><small>{archivedPreview ? 'Codex actions apply only to the live working head' : 'Directing, pacing, camera language'}</small></span><ArrowRight size={16} /></button>
-          <BlockoutContract shotId={shot.id} shotVersion={shot.version} references={studio.references} />
+          <BlockoutContract shotId={shot.id} shotVersion={shot.version} references={studio.references} onQueued={onJobQueued} onOpenScene={onOpenScene} />
         </>}
         {tab === 'refs' && <>
           {archivedPreview && <ArchivedContractNotice version={displayedVersion} />}

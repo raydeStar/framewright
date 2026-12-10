@@ -1,5 +1,61 @@
 # Framewright implementation handoff
 
+## Render from blockout (2026-12-10)
+
+- `POST /api/scene-stills/{bindingId}/render-from-blockout` with
+  `{expectedShotVersion, adapterId}` freezes a Draft manifest from one scene
+  still (`SceneBlockoutRenderService`). It only prepares; the ordinary
+  preflight and dispatch start the engine, and the ordinary import adds the
+  result as an unratified working candidate. The engines are the three that
+  Regenerate from feedback offers (decision D4): `comfyui-fast-draft`,
+  `openai-gpt-image`, and `codex-imagegen`.
+- The manifest goes through `StudioRepository.PrepareManifestAsync` with a
+  `SceneBlockoutSource`. In that path:
+  - The composition is the binding's still, and it is never a current-frame
+    edit.
+  - The sketch is not an input.
+  - The blocking contract is the one `SceneBlockingService` derives from the
+    frozen snapshot.
+  - The still's cast comes first in source order: each framed person's
+    character, then what it wears. The shot's own references follow.
+  - Comment pins are not carried.
+  - A `sceneBlockout` object freezes the binding, snapshot hash, scene and
+    version, still asset, cast, and the chosen engine.
+
+  Every other manifest serialises exactly as before, so existing hashes are
+  unchanged. The engine is part of the hash, so a second engine on the same
+  still is a second manifest, while identical inputs still give back the
+  first.
+- The orchestrator refuses to dispatch a blockout manifest to any engine but
+  the one it was frozen for, and preflight shows that as a blocking check.
+- For a blockout manifest, the orchestrator adds `SceneBlockoutWording`:
+  - `Composition` to the prompt, in place of the sketch's "rough blocking
+    guide".
+  - `IsSceneBlockout` to the adapter context. GPT Image and Codex then label
+    image 1 a **3D blocking guide**, not the current visual base, and
+    ComfyUI's synthesis contract uses the blockout base rule.
+- The engines bind references in the planner's usual order: style, then
+  characters, then clothing, within each engine's capacity. "Cast-first" is
+  the manifest's source order, which decides the order within a category.
+  References past an engine's capacity travel as text with the planner's
+  reason.
+- `GET /api/scene-stills/{bindingId}/render-plan` reports, without preparing
+  anything:
+  - each engine's readiness and its reference capacity;
+  - which references would go as images and which as text, through the same
+    planner and workflow choice as preflight
+    (`GenerationPreflightService.PlanCompositionReferencesAsync`);
+  - the scene's current version, so a still older than its scene is
+    reported.
+- In the shot inspector, **What the generator will be told** now ends with an
+  engine choice, what the chosen engine would receive, why an unavailable
+  engine cannot start, and **Render from blockout with …**. A still older
+  than its scene says so, and **Open the scene to render a new still** opens
+  that scene: `SceneWorkspace` takes an `initialSceneId`. Rendering never
+  mixes the newer scene with the older still.
+- The artist's look and judgement (V) and live canaries (L) are still owed;
+  see [blockout-to-frame.md](goals/blockout-to-frame.md).
+
 ## Blocking contract from a scene still (2026-12-10)
 
 - `GET /api/scene-stills/{bindingId}/blocking` says where each object of a
@@ -32,8 +88,8 @@
 - `GET /api/shots/{shotId}/scene-stills` lists a shot's stills, newest first.
   The shot inspector's Intent tab shows **What the generator will be told**
   for the newest, with a choice when there are several: one line per object,
-  what was left out, and the exact words. Nothing renders from it yet; that is
-  B03 ([blockout-to-frame.md](goals/blockout-to-frame.md)).
+  what was left out, and the exact words. Render from blockout (above) uses
+  it.
 
 ## Cast stand-ins (2026-12-10)
 

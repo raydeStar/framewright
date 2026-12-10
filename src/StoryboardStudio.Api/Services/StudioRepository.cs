@@ -1354,7 +1354,18 @@ public sealed class StudioRepository(
         return RepositoryResult<ShotSummary>.Ok(MapShot(shot, 0));
     }
 
-    public async Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, CancellationToken cancellationToken)
+    public Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, CancellationToken cancellationToken)
+        => PrepareManifestAsync(shotId, request, null, cancellationToken);
+
+    /// <summary>
+    /// Freezes a generation packet. With a scene blockout, the composition is
+    /// the scene still and always a blocking guide, never the current frame to
+    /// edit; the blocking contract is the scene's; the still's cast authorities
+    /// come before the shot's own; and the binding and the chosen engine are
+    /// frozen with it, so each engine gets its own manifest while identical
+    /// inputs still resolve to the same one. The sketch is not an input.
+    /// </summary>
+    internal async Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, SceneBlockoutSource? blockout, CancellationToken cancellationToken)
     {
         var project = await db.Projects.AsNoTracking().SingleAsync(x => x.Id == projectScope.ProjectId, cancellationToken);
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
@@ -1364,7 +1375,7 @@ public sealed class StudioRepository(
             return RepositoryResult<GenerationManifestSummary>.Conflict($"The shot changed from version {request.ExpectedShotVersion} to {shot.Version}. Refresh before preparing a manifest.");
         }
 
-        var sketch = await db.SketchDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ShotId == shotId, cancellationToken);
+        var sketch = blockout is not null ? null : await db.SketchDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ShotId == shotId, cancellationToken);
         if (sketch is null && request.ExpectedSketchRevision != 0)
             return RepositoryResult<GenerationManifestSummary>.Conflict("The composition sketch is no longer available. Refresh before preparing a manifest.");
         if (sketch is not null && sketch.Revision != request.ExpectedSketchRevision)
@@ -1404,6 +1415,8 @@ public sealed class StudioRepository(
             compositionAsset = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == compositionAssetId && x.Kind == AssetKind.Image.ToString(), cancellationToken);
             if (compositionAsset is null) return RepositoryResult<GenerationManifestSummary>.Conflict(request.CompositionAssetId is null ? "The saved composition asset is unavailable. Save the sketch again before preparing a manifest." : "The annotation guide is not an available image asset. Recreate it before preparing this change.");
         }
+        if (blockout is not null && (compositionAsset is null || compositionAsset.Id != blockout.StillAssetId || request.VideoEndpointRole is not null || request.MarkupRevision is not null))
+            return RepositoryResult<GenerationManifestSummary>.Invalid("A render from blockout uses the scene still as its only composition.");
 
         var endpointRole = request.VideoEndpointRole?.Trim();
         if (endpointRole is not null && !string.Equals(endpointRole, "LastFrame", StringComparison.Ordinal))
@@ -1430,7 +1443,7 @@ public sealed class StudioRepository(
         // sketch—own composition and pose. Re-appending blocker directions here
         // can contradict a requested edit (for example, "look down" versus an
         // original "facing front" sketch object) and quietly erase the change.
-        var isCurrentFrameEdit = compositionAsset is not null
+        var isCurrentFrameEdit = blockout is null && compositionAsset is not null
             && (compositionAsset.Id == shot.CurrentAssetId
                 || request.MarkupRevision is not null
                 || endpointRole is not null);
@@ -1438,24 +1451,35 @@ public sealed class StudioRepository(
         var gateError = ValidatePurposeGate(shot, request.Purpose);
         if (gateError is not null) return RepositoryResult<GenerationManifestSummary>.Conflict(gateError);
 
-        var referenceIds = (JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [])
+        var castReferenceIds = blockout?.CastReferenceIds ?? [];
+        var referenceIds = castReferenceIds
+            .Concat(JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [])
             .Where(referenceId => !string.IsNullOrWhiteSpace(referenceId))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var referenceRecords = await db.References.AsNoTracking().Where(x => referenceIds.Contains(x.Id)).ToListAsync(cancellationToken);
         var referenceById = referenceRecords.ToDictionary(reference => reference.Id, StringComparer.OrdinalIgnoreCase);
+        var missingCast = castReferenceIds.Where(id => !referenceById.ContainsKey(id)).ToArray();
+        if (missingCast.Length > 0)
+            return RepositoryResult<GenerationManifestSummary>.Conflict($"The still's cast names an authority this project no longer holds: {string.Join(", ", missingCast)}. Recast the stand-in and render the still again.");
         var missingReferences = referenceIds.Where(id => !referenceById.ContainsKey(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (missingReferences.Length > 0)
             return RepositoryResult<GenerationManifestSummary>.Conflict($"The shot's references are incomplete: {string.Join(", ", missingReferences)}.");
         var sketchContent = sketch is null
             ? new SketchContent([], [], [])
             : NormalizeSketch(JsonSerializer.Deserialize<SketchContent>(sketch.ContentJson, CanonicalJson) ?? new SketchContent([], [], []));
-        if (!isCurrentFrameEdit)
+        if (blockout is not null)
+        {
+            if (blockout.Contract.Length > 0) creativeBrief += "\n\n" + blockout.Contract;
+        }
+        else if (!isCurrentFrameEdit)
         {
             var blockingContract = BuildBlockingContract(sketchContent.Objects ?? [], referenceRecords);
             if (blockingContract.Length > 0) creativeBrief += "\n\n" + blockingContract;
         }
-        var referencePins = await db.Comments.AsNoTracking()
+        // Reference pins belong to a generated frame. A blockout's placement
+        // comes from its scene, so none are carried into it.
+        var referencePins = blockout is not null ? [] : await db.Comments.AsNoTracking()
             .Where(x => x.ShotId == shotId && x.Version == shot.Version && x.State == "Open" && x.ReferenceId != null)
             .ToListAsync(cancellationToken);
         referencePins = referencePins.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList();
@@ -1575,7 +1599,25 @@ public sealed class StudioRepository(
                 null,
                 frozenAuthorityInputs)
         };
-        var manifestJson = JsonSerializer.Serialize(manifestPayload, CanonicalJson);
+        string manifestJson;
+        if (blockout is null) manifestJson = JsonSerializer.Serialize(manifestPayload, CanonicalJson);
+        else
+        {
+            // Lineage and the chosen engine are frozen inputs of a blockout
+            // render, so a second engine on the same still is its own packet.
+            var node = JsonSerializer.SerializeToNode(manifestPayload, CanonicalJson)!.AsObject();
+            node["sceneBlockout"] = JsonSerializer.SerializeToNode(new
+            {
+                blockout.BindingId,
+                blockout.SnapshotHash,
+                blockout.SceneId,
+                blockout.SceneVersion,
+                blockout.StillAssetId,
+                blockout.AdapterId,
+                blockout.CastReferenceIds,
+            }, CanonicalJson);
+            manifestJson = node.ToJsonString(CanonicalJson);
+        }
         var manifestHash = Hash(manifestJson);
         var existingManifest = await db.GenerationManifests.AsNoTracking().SingleOrDefaultAsync(x => x.ManifestHash == manifestHash, cancellationToken);
         if (existingManifest is not null) return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(existingManifest));
@@ -1602,7 +1644,7 @@ public sealed class StudioRepository(
             CreatedAt = createdAt
         };
         db.GenerationManifests.Add(record);
-        AddAudit("GenerationManifestPrepared", "Shot", shotId.ToString(), new { record.Id, record.Route, record.Purpose, record.ManifestHash, record.ProviderCallMade, request.MarkupRevision });
+        AddAudit("GenerationManifestPrepared", "Shot", shotId.ToString(), new { record.Id, record.Route, record.Purpose, record.ManifestHash, record.ProviderCallMade, request.MarkupRevision, sceneBindingId = blockout?.BindingId, engine = blockout?.AdapterId });
         await db.SaveChangesAsync(cancellationToken);
         return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(record));
     }
@@ -2435,3 +2477,12 @@ public sealed record RepositoryResult<T>(T? Value, RepositoryResultKind Kind, st
     internal static RepositoryResult<T> Conflict(string error) => new(default, RepositoryResultKind.Conflict, error);
     internal static RepositoryResult<T> Unavailable(string error) => new(default, RepositoryResultKind.Unavailable, error);
 }
+
+/// <summary>
+/// The frozen facts of a render from a scene still: which still, which saved
+/// scene it shows, the blocking contract derived from it, its cast in contract
+/// order, and the engine the artist chose.
+/// </summary>
+internal sealed record SceneBlockoutSource(
+    Guid BindingId, string SnapshotHash, Guid SceneId, int SceneVersion, Guid StillAssetId,
+    string Contract, IReadOnlyList<string> CastReferenceIds, string AdapterId);

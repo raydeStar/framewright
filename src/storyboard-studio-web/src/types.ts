@@ -243,6 +243,16 @@ export interface SceneBlockingContractSummary {
   objects: SceneBlockingObjectSummary[]; omitted: { instanceId: string; name: string; reason: string }[]
   grounds: string[]; contract: string
 }
+/** One engine a render from blockout can use, and the reference images it would receive. Reading it prepares nothing. */
+export interface SceneBlockoutEngineSummary {
+  adapterId: string; name: string; canDispatch: boolean; detail: string
+  maxReferenceImages: number; references: GenerationPreflightReference[]
+}
+/** What Render from blockout would use for one scene still. A currentSceneVersion above sceneVersion means the scene was saved after the still; null means the scene is gone. */
+export interface SceneBlockoutRenderPlanSummary {
+  bindingId: string; shotId: string; sceneId: string; sceneVersion: number; currentSceneVersion?: number | null
+  engines: SceneBlockoutEngineSummary[]
+}
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {
   jobId: string; manifestId: string; bindingId: string

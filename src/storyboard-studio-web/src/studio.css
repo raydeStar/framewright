@@ -652,6 +652,20 @@ h1, h2, h3, p { text-wrap: pretty; }
 .blockout-objects small { font-size: var(--text-xs); color: var(--quiet); font-variant-numeric: tabular-nums; }
 .blockout-text summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
 .blockout-text pre { margin: 4px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-sunken); color: var(--text); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.blockout-render { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.blockout-engines { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.blockout-engines button { flex: 1 1 128px; min-width: 0; min-height: 52px; display: grid; align-content: center; justify-items: start; gap: 2px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-0); color: var(--text); text-align: left; cursor: pointer; }
+.blockout-engines button strong { font-size: var(--text-sm); overflow-wrap: anywhere; }
+.blockout-engines button small { color: var(--quiet); font-size: var(--text-xs); }
+.blockout-engines button.selected { border-color: var(--accent-line); background: var(--accent-bg); box-shadow: inset 3px 0 var(--accent); }
+.blockout-engines button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.blockout-engine-load, .blockout-unavailable, .blockout-queued { margin: 0; color: var(--text); font-size: var(--text-xs); line-height: 1.5; }
+.blockout-unavailable { color: var(--muted); }
+.blockout-text-only { display: grid; gap: 4px; margin: 0; padding: 0 0 0 16px; color: var(--muted); font-size: var(--text-xs); line-height: 1.45; }
+.blockout-stale { display: grid; gap: 8px; padding: 9px 10px; border: 1px solid var(--accent-line); border-radius: 7px; background: var(--accent-bg); }
+.blockout-stale p { margin: 0; color: var(--text); font-size: var(--text-xs); line-height: 1.5; }
+.blockout-stale button, .blockout-render-action { min-height: 44px; max-width: 100%; justify-self: start; white-space: normal; text-align: left; }
+.blockout-render-action { padding-block: 8px; }
 .active-job-note { grid-column: 1 / -1; min-height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border-radius: 5px; background: var(--accent-bg); color: var(--accent-strong); font-size: var(--text-xs); }
 .workflow-badge { grid-column: 1 / -1; min-height: 44px; display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid var(--accent-line); border-radius: 7px; background: linear-gradient(105deg, var(--accent-bg), transparent); color: var(--accent-strong); }
 .workflow-badge > span { display: grid; min-width: 0; gap: 1px; }.workflow-badge small { color: var(--quiet); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: .06em; }.workflow-badge strong { overflow: hidden; color: var(--text); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }.workflow-badge em { padding: 3px 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-strong); font-size: var(--text-2xs); font-style: normal; white-space: nowrap; }.workflow-badge.running { box-shadow: inset 3px 0 var(--accent); }

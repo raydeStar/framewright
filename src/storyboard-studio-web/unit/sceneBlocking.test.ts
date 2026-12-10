@@ -5,8 +5,8 @@ import { Box3, Euler, MeshBasicMaterial, Object3D, PerspectiveCamera, Vector3 } 
 import { buildMannequin } from '../src/components/sceneMannequin.ts'
 import { PERSON_POSES } from '../src/scenePoses.ts'
 import { orbitCameraPosition } from '../src/sceneFraming.ts'
-import { describeBlockingObject, describePlacement } from '../src/sceneBlocking.ts'
-import type { ReferenceSummary, SceneBlockingObjectSummary } from '../src/types.ts'
+import { describeBlockingObject, describeEngineLoad, describeExistingRender, describePlacement, describeStillAge, pickEngine } from '../src/sceneBlocking.ts'
+import type { GenerationPreflightReference, ReferenceSummary, SceneBlockingObjectSummary, SceneBlockoutEngineSummary } from '../src/types.ts'
 
 /**
  * The service describes a scene still to the generator from its frozen
@@ -92,4 +92,50 @@ test('cards, models, and objects that move or pass behind the camera say so', ()
   assert.equal(describeBlockingObject(object({ kind: 'Model', cropped: ['left', 'top', 'camera'], movesDuringShot: true }), []),
     'Library model · cut off at the left and top · partly behind the camera · moves in the shot (described where it was saved)')
   assert.equal(describePlacement(object({ centreAcross: 0.504, centreDown: 0.5148, width: 0.0576, height: 0.4241 })), '50% across, 51% down, 6% × 42% of the frame')
+})
+
+const reference = (name: string, willBindVisually: boolean, detail = 'Approved image is bound to a visual reference slot.', hasApprovedImage = true): GenerationPreflightReference =>
+  ({ id: name.toLowerCase(), name, category: 'Character', version: 1, hasApprovedImage, willBindVisually, detail })
+const engine = (overrides: Partial<SceneBlockoutEngineSummary>): SceneBlockoutEngineSummary =>
+  ({ adapterId: 'comfyui-fast-draft', name: 'ComfyUI fast draft', canDispatch: true, detail: 'Ready.', maxReferenceImages: 2, references: [], ...overrides })
+
+test('an engine says how many reference images it gets and which go as words', () => {
+  const full = 'Text canon travels; all 2 visual reference slots are already assigned.'
+  const comfy = engine({ references: [reference('Painterly look', true), reference('Pilot', true), reference('Navigator', false, full), reference('Harbour', false, 'Text canon only; this approved version has no image.', false)] })
+  assert.deepEqual(describeEngineLoad(comfy), {
+    summary: 'ComfyUI fast draft receives the still and 2 reference images (room for 2): Painterly look, Pilot.',
+    textOnly: [`Navigator: ${full}`, 'Harbour: Text canon only; this approved version has no image.'],
+  })
+  assert.equal(describeEngineLoad(engine({ name: 'GPT Image', maxReferenceImages: 8, references: [reference('Pilot', true)] })).summary,
+    'GPT Image receives the still and 1 reference image (room for 8): Pilot.')
+  assert.equal(describeEngineLoad(engine({ maxReferenceImages: 0, references: [reference('Pilot', false, 'Text canon travels; this provider route has no visual reference socket.')] })).summary,
+    'ComfyUI fast draft receives the still and no reference images (room for 0); every reference goes as words.')
+  assert.deepEqual(describeEngineLoad(engine({})), { summary: 'ComfyUI fast draft receives the still. This shot has no references.', textOnly: [] })
+})
+
+test('a still older than its scene says so, and a current one says nothing', () => {
+  const plan = { bindingId: 'b', shotId: 's', sceneId: 'c', sceneVersion: 3, engines: [] }
+  assert.equal(describeStillAge({ ...plan, currentSceneVersion: 3 }), undefined)
+  assert.match(describeStillAge({ ...plan, currentSceneVersion: 5 }) ?? '', /^This still is older than the scene: it shows version 3, and the scene is now at version 5\. Rendering uses the still as it is\./)
+  assert.match(describeStillAge({ ...plan, currentSceneVersion: null }) ?? '', /no longer exists/)
+})
+
+test('the engine offered first is the chosen one, else the first ready one', () => {
+  const engines = [engine({ adapterId: 'comfyui-fast-draft', canDispatch: false }), engine({ adapterId: 'openai-gpt-image' }), engine({ adapterId: 'codex-imagegen' })]
+  assert.equal(pickEngine(engines)?.adapterId, 'openai-gpt-image')
+  assert.equal(pickEngine(engines, 'comfyui-fast-draft')?.adapterId, 'comfyui-fast-draft')
+  assert.equal(pickEngine(engines, 'gone')?.adapterId, 'openai-gpt-image')
+  assert.equal(pickEngine(engines.map(item => ({ ...item, canDispatch: false })))?.adapterId, 'comfyui-fast-draft')
+  assert.equal(pickEngine([]), undefined)
+})
+
+test('an identical render says what became of the first, and a failed one points at Retry', () => {
+  assert.equal(describeExistingRender('Prepared', 'OpenAI GPT Image'), undefined)
+  assert.match(describeExistingRender('Dispatched', 'OpenAI GPT Image') ?? '', /already running with OpenAI GPT Image/)
+  assert.match(describeExistingRender('Completed', 'Codex ImageGen') ?? '', /already finished with Codex ImageGen.*version stack/)
+  for (const state of ['Failed', 'Cancelled'] as const) {
+    const said = describeExistingRender(state, 'ComfyUI fast draft') ?? ''
+    assert.match(said, /ComfyUI fast draft\. Retry it from the jobs list, or choose another engine\.$/)
+    assert.doesNotMatch(said, /running|arrives/)
+  }
 })

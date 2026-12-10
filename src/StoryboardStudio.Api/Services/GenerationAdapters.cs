@@ -43,7 +43,8 @@ public sealed record GenerationExecutionContext(
     int? VideoFramesPerSecond = null,
     int? VideoFrameCount = null,
     GenerationAttentionReporter? Attention = null,
-    string? DeliveryColorSpace = null)
+    string? DeliveryColorSpace = null,
+    bool IsSceneBlockout = false)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, null, cancellationToken) ?? Task.CompletedTask;
@@ -91,6 +92,22 @@ internal sealed record ReferenceDispatchDecision(
 /// execution. A provider may have fewer visual sockets than the frozen packet,
 /// but it may never make that decision by reparsing prompt prose.
 /// </summary>
+/// <summary>
+/// How every engine is told that the composition is a 3D blockout: a guide
+/// for camera and placement whose stand-ins are replaced, never artwork to
+/// keep. One wording for all engines, so they cannot drift apart.
+/// </summary>
+internal static class SceneBlockoutWording
+{
+    internal const string ImageOne = "- IMAGE 1: 3D BLOCKING GUIDE. Keep its camera, framing, horizon, and where each stand-in stands, how it is posed and turned, and how large it is. Its mannequins, blocks, and cards are placeholders: replace each with the subject the blocking contract names, except a card kept as the background plate. Never keep their plain colours, surfaces, or shapes; the approved Style authority sets the look.";
+
+    internal const string ComfyUiBaseRule = "- IMAGE 1 is a 3D blocking guide and the sole camera and layout base. Replace each mannequin, block, and card with the subject the blocking contract names, at its position, scale, pose, and facing; keep a card marked as the background plate. Never keep the stand-ins' plain colours, surfaces, or shapes.";
+
+    internal const string CodexIntroduction = "The first attached image is a 3D blocking guide: keep its camera and layout, and replace every stand-in with the subject the packet names. Apply the labeled authorities exactly where the packet directs.";
+
+    internal const string Composition = "THE COMPOSITION IMAGE IS A 3D BLOCKING RENDER OF THIS SHOT, NOT ARTWORK TO PRESERVE. Its plain mannequins, blocks, and cards mark only where each subject stands, how it is posed and turned, and how large it sits in frame, through the exact shot camera. Replace every stand-in with a fully realized character or subject in the project's approved visual language, as the blocking contract assigns, while preserving camera, lens, horizon, framing, position, pose, facing, and scale. Keep only a card the contract marks as the background plate. No mannequin, plain block, flat card, grid, or untextured placeholder surface may remain. Authority images and locked constraints control identity and world truth.";
+}
+
 internal static class GenerationReferenceDispatchPlanner
 {
     internal static IReadOnlyList<(AuthorityBinding Binding, AssetRecord Asset, string Path, ReferenceDispatchDecision Decision)> PlanImages(
@@ -174,6 +191,22 @@ internal static class GenerationReferenceDispatchPlanner
         // carry the structured boolean and never depend on this prose.
         return legacyCreativeBrief.Contains("\n\nCURRENT FRAME EDIT:", StringComparison.Ordinal)
             || legacyCreativeBrief.Contains("\n\nFRAME EDIT GUIDE:", StringComparison.Ordinal);
+    }
+
+    /// <summary>The engine a render from blockout was frozen for, or null for any other packet.</summary>
+    internal static string? SceneBlockoutAdapter(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            if (document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("adapterId", out var adapter)
+                && adapter.ValueKind == JsonValueKind.String)
+                return adapter.GetString();
+        }
+        catch (JsonException) { }
+        return null;
     }
 
     internal static bool IsMarkupEditManifest(string manifestJson, string legacyCreativeBrief)
@@ -575,7 +608,9 @@ public sealed class OpenAiImageGenerationAdapter(IHttpClientFactory clients, ICo
         using var form = new MultipartFormDataContent();
         var imageMap = new List<string>();
         if (context.CompositionPath is not null && context.Composition is not null)
-            imageMap.Add("- IMAGE 1: CURRENT VISUAL BASE. Preserve composition, cast, camera, and unmentioned content; approved Style authority overrides conflicting rendering style.");
+            imageMap.Add(context.IsSceneBlockout
+                ? SceneBlockoutWording.ImageOne
+                : "- IMAGE 1: CURRENT VISUAL BASE. Preserve composition, cast, camera, and unmentioned content; approved Style authority overrides conflicting rendering style.");
         foreach (var reference in visualReferences)
         {
             var number = imageMap.Count + 1;
@@ -887,6 +922,8 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
             && (reference.Binding.Placements?.Count ?? 0) > 1);
         var baseFrameRule = context.CompositionPath is null
             ? "- Compose a new frame from the brief; attached authorities supply evidence only."
+            : context.IsSceneBlockout
+                ? SceneBlockoutWording.ComfyUiBaseRule
             : hasRepeatedAnchors
                 ? "- IMAGE 1 is the sole composition and camera base. Preserve every explicit subject slot in that layout. Repeated spatial anchors deliberately require separate members of the same approved role; apply the authority consistently to each anchored member."
                 : "- IMAGE 1 is the sole composition and camera base. Edit the existing people in that frame; an attached identity portrait does not by itself request an extra person.";

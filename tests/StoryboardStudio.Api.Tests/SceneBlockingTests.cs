@@ -294,7 +294,7 @@ public sealed class SceneBlockingTests
         finally { if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true); }
     }
 
-    private static SaveSceneInstanceRequest Instance(string name, double[] position, double[] rotation, ScenePlaceholderSummary placeholder) =>
+    internal static SaveSceneInstanceRequest Instance(string name, double[] position, double[] rotation, ScenePlaceholderSummary placeholder) =>
         new(Guid.NewGuid(), null, name, position, rotation, [1, 1, 1], placeholder);
 
     private static async Task<(int Jobs, int Manifests, int Candidates, int Bindings)> CountWorkAsync(StudioApiFactory factory)
@@ -313,7 +313,7 @@ public sealed class SceneBlockingTests
         return (await response.Content.ReadFromJsonAsync<ReferenceSummary>())!.Id;
     }
 
-    private static async Task<HttpResponseMessage> RenderStillAsync(HttpClient client, Guid sceneId, Guid shotId,
+    internal static async Task<HttpResponseMessage> RenderStillAsync(HttpClient client, Guid sceneId, Guid shotId,
         int expectedSceneVersion, int expectedShotVersion, SceneCameraSummary camera, double endTime, byte[] png)
     {
         using var content = new MultipartFormDataContent();
@@ -332,7 +332,7 @@ public sealed class SceneBlockingTests
         return await client.SendAsync(request);
     }
 
-    private static byte[] PngHeader(int width, int height)
+    internal static byte[] PngHeader(int width, int height)
     {
         var bytes = new byte[25];
         new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }.CopyTo(bytes, 0);

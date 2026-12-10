@@ -220,6 +220,32 @@ public sealed record SceneBlockingContractSummary(
     SceneBlockingObjectSummary[] Objects, SceneBlockingOmissionSummary[] Omitted, string[] Grounds, string Contract);
 
 /// <summary>
+/// Render a finished draft from one scene still with the chosen engine.
+/// ExpectedShotVersion is the shot version the artist saw; a later draft made
+/// from the same still does not make the still stale.
+/// </summary>
+public sealed record RenderFromBlockoutRequest(int ExpectedShotVersion, string AdapterId);
+
+/// <summary>
+/// One engine a render from blockout can use, and what it would receive: how
+/// many reference images, and which authorities travel as images or as text
+/// only. Reading it prepares nothing.
+/// </summary>
+public sealed record SceneBlockoutEngineSummary(
+    string AdapterId, string Name, bool CanDispatch, string Detail,
+    int MaxReferenceImages, GenerationPreflightReference[] References);
+
+/// <summary>
+/// What Render from blockout would use for one scene still, engine by
+/// engine. CurrentSceneVersion is the scene's saved version now: newer than
+/// SceneVersion means the still is older than the scene, and null means the
+/// scene is gone. The still itself never changes.
+/// </summary>
+public sealed record SceneBlockoutRenderPlanSummary(
+    Guid BindingId, Guid ShotId, Guid SceneId, int SceneVersion, int? CurrentSceneVersion,
+    SceneBlockoutEngineSummary[] Engines);
+
+/// <summary>
 /// Starts a deterministic animated take from one accepted scene still. The
 /// binding is the immutable authority: it identifies the saved scene, shot,
 /// camera, timing, delivery format, and still the artist already approved.
