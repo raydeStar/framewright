@@ -22,6 +22,7 @@ public sealed class SceneBlockoutCastTests
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private static readonly SceneCameraSummary Camera = new(0.9, 0.42, 6, [0, 0.5, 0], 38);
     private static readonly SceneEnvironmentSummary Lighting = new(2.2, 0.8, 0.9, 1.4);
+    private static readonly string[] CastCategories = ["Character", "Wardrobe", "Role"];
 
     [Fact]
     public async Task APlannedCastBuildsLikeTheSameCastPlacedByHandThroughARestartAndAPackage()
@@ -135,7 +136,7 @@ public sealed class SceneBlockoutCastTests
                         .Select(x => (x.GetProperty("id").GetString(), x.GetProperty("name").GetString(), x.GetProperty("category").GetString())).ToArray();
                     Assert.Contains((pilot, "Pilot", "Character"), offered);
                     Assert.Contains((jacket, "Flight jacket", "Wardrobe"), offered);
-                    Assert.All(offered, x => Assert.Contains(x.Item3, new[] { "Character", "Wardrobe", "Role" }));
+                    Assert.All(offered, x => Assert.Contains(x.Item3, CastCategories));
 
                     var selected = built.Instances.Single(x => x.Name == "Pilot").Id;
                     using var selectedContext = await client.GetFromJsonAsync<JsonDocument>(
