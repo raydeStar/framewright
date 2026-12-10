@@ -247,6 +247,7 @@ public sealed class CodexImageGenerationAdapter(ICodexRuntime runtime, IConfigur
 
     private static string ReferenceRole(string category) => category.ToLowerInvariant() switch
     {
+        "continuity" => SceneBlockoutWording.ContinuityRole,
         "style" => "Apply this exemplar's rendering language globally across the whole frame; do not depict its subject or copy its composition.",
         "character" or "identity" => "Use only for the exact person's identity, facial structure, hair, proportions, skin tone, and approved marks.",
         "face" => "Use only for facial identity and approved facial marks; do not inherit pose, wardrobe, crop, or background.",

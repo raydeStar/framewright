@@ -574,6 +574,73 @@ public sealed class GenerationAdapterContractTests : IDisposable
     }
 
     [Fact]
+    public async Task ComfyUIEndToMatchBindsTheStartFrameToTheFirstReferenceSocket()
+    {
+        var compositionPath = Path.Combine(root, "blockout.png");
+        var paths = new Dictionary<string, string> { ["start"] = Path.Combine(root, "start.png"), ["style"] = Path.Combine(root, "style.png"), ["pilot"] = Path.Combine(root, "pilot.png"), ["jacket"] = Path.Combine(root, "jacket.png"), ["navigator"] = Path.Combine(root, "navigator.png") };
+        await File.WriteAllBytesAsync(compositionPath, PixelPng);
+        foreach (var path in paths.Values) await File.WriteAllBytesAsync(path, PixelPng);
+        var workflowPath = Path.Combine(root, "blockout-workflow.json");
+        await File.WriteAllTextAsync(workflowPath, """
+            {
+              "1":{"class_type":"LoadImage","inputs":{"image":"{{INPUT_IMAGE}}"}},
+              "2":{"class_type":"LoadImage","inputs":{"image":"{{REFERENCE_IMAGE_1}}"}},
+              "3":{"class_type":"LoadImage","inputs":{"image":"{{REFERENCE_IMAGE_2}}"}},
+              "4":{"class_type":"TextEncodeQwenImageEditPlus","inputs":{"prompt":"{{PROMPT}}","image1":["1",0],"image2":["2",0],"image3":["3",0]}},
+              "5":{"class_type":"KSampler","inputs":{"seed":"{{SEED}}"}}
+            }
+            """);
+        var uploadCount = 0;
+        string? submittedWorkflow = null;
+        var handler = new FakeHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/queue") return Json("{\"queue_running\":[],\"queue_pending\":[]}");
+            if (path == "/upload/image") return Json($$"""{"name":"uploaded-{{++uploadCount}}.png","subfolder":"","type":"input"}""");
+            if (path == "/prompt") { submittedWorkflow = await request.Content!.ReadAsStringAsync(); return Json("{\"prompt_id\":\"end-to-match\"}"); }
+            if (path.StartsWith("/history/", StringComparison.Ordinal)) return Json("{\"end-to-match\":{\"outputs\":{\"9\":{\"images\":[{\"filename\":\"candidate.png\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}");
+            if (path == "/view") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(PixelPng) { Headers = { ContentType = new("image/png") } } };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        var adapter = new ComfyUiGenerationAdapter(new FakeFactory(handler), Configuration(new Dictionary<string, string?>
+        {
+            ["Integrations:ComfyUi:SubmissionEnabled"] = "true",
+            ["Integrations:ComfyUi:Endpoint"] = "http://127.0.0.1:8188",
+            ["Integrations:ComfyUi:ExternalWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:ExternalTextWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:PollIntervalMilliseconds"] = "1"
+        }));
+        static AssetRecord Asset(string name) => new() { Id = Guid.NewGuid(), ProjectId = StudioDefaults.ProjectId, Kind = "Image", OriginalFileName = name, MimeType = "image/png", Bytes = PixelPng.Length, Width = 1, Height = 1, ContentHash = new string('c', 64), StoragePath = name, CreatedAt = DateTimeOffset.UtcNow };
+        // Dispatch puts the start draft ahead of every authority; the planner
+        // keeps it first, ahead of the approved look.
+        var context = Context(compositionPath) with
+        {
+            Prompt = "Render the end of the shot from its blockout, to match its start.",
+            IsSceneBlockout = true,
+            ReferenceImages =
+            [
+                (SceneBlockoutContinuity.Binding(Guid.NewGuid(), 4), Asset("start.png"), paths["start"]),
+                (new("pilot", "Pilot", "Character", 1, SourceOrder: 0), Asset("pilot.png"), paths["pilot"]),
+                (new("jacket", "Flight jacket", "Wardrobe", 1, SourceOrder: 1), Asset("jacket.png"), paths["jacket"]),
+                (new("navigator", "Navigator", "Character", 1, SourceOrder: 2), Asset("navigator.png"), paths["navigator"]),
+                (new("look", "Painterly look", "Style", 1, SourceOrder: 3), Asset("style.png"), paths["style"]),
+            ]
+        };
+
+        await using var output = (await adapter.ExecuteAsync(context, CancellationToken.None)).Content;
+
+        Assert.Equal(3, uploadCount); // the blockout plus the workflow's two reference sockets
+        Assert.NotNull(submittedWorkflow);
+        Assert.Contains("IMAGE 1 is a 3D blocking guide and the sole camera and layout base", submittedWorkflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the existing people in that frame", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("IMAGE 2: Start frame (Continuity) v4. CONTINUITY ANCHOR: the finished start frame of this same shot.", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("IMAGE 3: Painterly look (Style) v1", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Pilot (Character) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Navigator (Character) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Flight jacket (Wardrobe) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ComfyUICurrentFrameRedraftDoesNotReintroduceUnpinnedPortraitsAsExtraSubjects()
     {
         var compositionPath = Path.Combine(root, "current-frame.png");

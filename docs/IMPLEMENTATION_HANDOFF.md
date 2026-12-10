@@ -1,5 +1,38 @@
 # Framewright implementation handoff
 
+## Video from two blockout frames (2026-12-10)
+
+- **Render end to match.** On a scene still, the blocking panel's render block
+  offers **Start draft to match**: the blockout drafts of the same shot that
+  were rendered from another still of the same scene, newest first, with a
+  thumbnail of the chosen one. `GET /api/scene-stills/{bindingId}/render-plan`
+  takes `startCandidateId` and lists `startDrafts`; `render-from-blockout`
+  takes it in the body. `SceneBlockoutRenderService.PrepareAsync` refuses an
+  unknown draft, another shot's draft, a still's own candidate, a draft from
+  the same still, and one from another scene, and creates nothing.
+- The start draft is a frozen continuity anchor in the manifest
+  (`sceneBlockout.continuityAnchor`, with the picture's asset id and hash),
+  bound first through `SceneBlockoutContinuity` (category `Continuity`, source
+  order -1) ahead of the look and the cast. Every engine words it as
+  `SceneBlockoutWording.ContinuityRole`, and the brief gains `EndToMatch` once.
+  `GenerationOrchestrator` resolves the anchor by hash at dispatch;
+  `GenerationPreflightService` lists it first and blocks a changed picture.
+  A packet without an anchor is byte-for-byte B03's.
+- **Use blockout pair.** `GET /api/shots/{shotId}/blockout-pairs` lists every
+  end draft with its start, newest first, with a motion brief.
+  `SceneBlockoutMotion.Brief` writes it from the two stills' frozen B02
+  contracts and cameras: subjects crossing the frame (by thirds), coming
+  closer or moving away, changing pose, turning, leaving, or entering; the
+  camera's truck, boom, push-in, pull-back, pan, tilt, arc, crane, or zoom;
+  or a held shot. Generate video shows the pair; **Use blockout pair** fills
+  both frames and the brief, unticks the endpoint check, and writes nothing.
+- A video take's version carries the shot's current picture as its asset, as
+  before; the clip is the job's output asset.
+- The real-app check ran against a stand-in ComfyUI whose H3 answer is an
+  ffmpeg cross-fade between the two uploaded frames at the workflow's size,
+  rate, and length, stamped STAND-IN.
+- Not done: the live canary and the artist's judgement.
+
 ## Joint-level posing of the person stand-in (2026-12-10)
 
 - A person stand-in keeps its preset as a name (`PlaceholderPose`). A custom

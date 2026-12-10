@@ -227,9 +227,28 @@ public sealed record SceneBlockingContractSummary(
 /// <summary>
 /// Render a finished draft from one scene still with the chosen engine.
 /// ExpectedShotVersion is the shot version the artist saw; a later draft made
-/// from the same still does not make the still stale.
+/// from the same still does not make the still stale. StartCandidateId makes
+/// it an end to match: a finished draft of this shot, rendered from another
+/// still of the same scene, is attached first as the continuity anchor.
 /// </summary>
-public sealed record RenderFromBlockoutRequest(int ExpectedShotVersion, string AdapterId);
+public sealed record RenderFromBlockoutRequest(int ExpectedShotVersion, string AdapterId, Guid? StartCandidateId = null);
+
+/// <summary>
+/// A finished draft of this shot rendered from another still of the same
+/// scene, which an end render from this still can match.
+/// </summary>
+public sealed record SceneBlockoutStartDraftSummary(Guid CandidateId, int Version, Guid BindingId, double StillTime, Guid AssetId, string AssetUrl);
+
+/// <summary>
+/// A start draft and the end draft rendered to match it, with a motion brief
+/// worked out from the two stills' frozen scenes and cameras: which stand-ins
+/// moved, from where to where in frame, and how the camera changed. Reading
+/// it saves nothing; the brief is plain words the artist may edit.
+/// </summary>
+public sealed record SceneBlockoutPairSummary(
+    Guid StartCandidateId, int StartVersion, Guid StartBindingId, double StartStillTime,
+    Guid EndCandidateId, int EndVersion, Guid EndBindingId, double EndStillTime,
+    string MotionBrief);
 
 /// <summary>
 /// One engine a render from blockout can use, and what it would receive: how
@@ -248,7 +267,11 @@ public sealed record SceneBlockoutEngineSummary(
 /// </summary>
 public sealed record SceneBlockoutRenderPlanSummary(
     Guid BindingId, Guid ShotId, Guid SceneId, int SceneVersion, int? CurrentSceneVersion,
-    SceneBlockoutEngineSummary[] Engines);
+    SceneBlockoutEngineSummary[] Engines,
+    // Finished drafts from this scene's other stills that this still can be
+    // rendered to match, newest first; and the one the engines' lists assume.
+    SceneBlockoutStartDraftSummary[]? StartDrafts = null,
+    Guid? StartCandidateId = null);
 
 /// <summary>
 /// Starts a deterministic animated take from one accepted scene still. The

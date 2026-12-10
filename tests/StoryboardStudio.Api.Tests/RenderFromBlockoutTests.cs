@@ -21,7 +21,7 @@ namespace StoryboardStudio.Api.Tests;
 public sealed class RenderFromBlockoutTests
 {
     private static readonly byte[] PixelPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
-    private static readonly JsonSerializerOptions WebJson = CreateWebJson();
+    internal static readonly JsonSerializerOptions WebJson = CreateWebJson();
     private const string Gpt = "openai-gpt-image";
     private const string Codex = "codex-imagegen";
     private const string Comfy = "comfyui-fast-draft";
@@ -252,7 +252,7 @@ public sealed class RenderFromBlockoutTests
         finally { if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true); }
     }
 
-    private static StudioApiFactory Factory(string dataRoot, StandInProviders provider) => new(dataRoot, deleteDataRoot: false,
+    internal static StudioApiFactory Factory(string dataRoot, StandInProviders provider) => new(dataRoot, deleteDataRoot: false,
         configureServices: services =>
         {
             services.RemoveAll<IProviderCredentialStore>();
@@ -268,13 +268,13 @@ public sealed class RenderFromBlockoutTests
             ["Integrations:Codex:NonInteractiveImageEnabled"] = "true",
         });
 
-    private static Task<HttpResponseMessage> RenderAsync(HttpClient client, Guid bindingId, int shotVersion, string adapterId)
-        => client.PostAsJsonAsync($"/api/scene-stills/{bindingId}/render-from-blockout", new RenderFromBlockoutRequest(shotVersion, adapterId));
+    internal static Task<HttpResponseMessage> RenderAsync(HttpClient client, Guid bindingId, int shotVersion, string adapterId, Guid? startCandidateId = null)
+        => client.PostAsJsonAsync($"/api/scene-stills/{bindingId}/render-from-blockout", new RenderFromBlockoutRequest(shotVersion, adapterId, startCandidateId));
 
-    private static async Task<ShotSummary> ShotAsync(HttpClient client, Guid shotId)
+    internal static async Task<ShotSummary> ShotAsync(HttpClient client, Guid shotId)
         => (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!.Shots.Single(x => x.Id == shotId);
 
-    private static async Task<string> AuthorityAsync(HttpClient client, string name, string category)
+    internal static async Task<string> AuthorityAsync(HttpClient client, string name, string category)
     {
         var image = await AssetUploads.ImageAsync(client, $"{name}.png");
         var response = await client.PostAsJsonAsync("/api/references", new CreateReferenceRequest(
@@ -283,7 +283,7 @@ public sealed class RenderFromBlockoutTests
         return (await response.Content.ReadFromJsonAsync<ReferenceSummary>())!.Id;
     }
 
-    private static async Task<JobSummary> WaitAsync(HttpClient client, Guid jobId)
+    internal static async Task<JobSummary> WaitAsync(HttpClient client, Guid jobId)
     {
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(30);
         while (true)
@@ -294,7 +294,7 @@ public sealed class RenderFromBlockoutTests
         }
     }
 
-    private static async Task<(int Jobs, int Manifests, int Candidates)> CountWorkAsync(StudioApiFactory factory)
+    internal static async Task<(int Jobs, int Manifests, int Candidates)> CountWorkAsync(StudioApiFactory factory)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
@@ -302,7 +302,7 @@ public sealed class RenderFromBlockoutTests
             await db.CandidateVersions.IgnoreQueryFilters().CountAsync());
     }
 
-    private static async Task<List<CandidateVersionRecord>> CandidatesAsync(StudioApiFactory factory, Guid shotId)
+    internal static async Task<List<CandidateVersionRecord>> CandidatesAsync(StudioApiFactory factory, Guid shotId)
     {
         using var scope = factory.Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<StudioDbContext>().CandidateVersions.IgnoreQueryFilters().AsNoTracking()
@@ -316,7 +316,7 @@ public sealed class RenderFromBlockoutTests
             .SingleAsync(x => x.Id == bindingId);
     }
 
-    private static async Task<JsonNode> ManifestJsonAsync(StudioApiFactory factory, Guid manifestId)
+    internal static async Task<JsonNode> ManifestJsonAsync(StudioApiFactory factory, Guid manifestId)
     {
         using var scope = factory.Services.CreateScope();
         var manifest = await scope.ServiceProvider.GetRequiredService<StudioDbContext>().GenerationManifests.IgnoreQueryFilters().AsNoTracking()
@@ -331,7 +331,7 @@ public sealed class RenderFromBlockoutTests
         return count;
     }
 
-    private static void InOrder(string text, params string[] values)
+    internal static void InOrder(string text, params string[] values)
     {
         var at = -1;
         foreach (var value in values)
@@ -350,7 +350,7 @@ public sealed class RenderFromBlockoutTests
     }
 
     /// <summary>The provider ends of GPT Image and Codex ImageGen; they record what they were sent.</summary>
-    private sealed class StandInProviders : ICodexRuntime
+    internal sealed class StandInProviders : ICodexRuntime
     {
         private int answers;
         public List<string> GptRequests { get; } = [];

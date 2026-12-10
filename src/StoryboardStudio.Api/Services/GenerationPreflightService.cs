@@ -37,6 +37,9 @@ public sealed class GenerationPreflightService(
                 item => item.ReferenceId == binding.Id && item.Version == binding.Version, cancellationToken);
             referenceRows.Add((binding, version?.ImageAssetId is not null));
         }
+        // An end to match binds its start draft before every authority.
+        var anchor = SceneBlockoutContinuity.Read(manifest.ManifestJson);
+        if (anchor is not null) referenceRows.Insert(0, (anchor.Binding, true));
 
         var currentFrameEdit = GenerationReferenceDispatchPlanner.IsCurrentFrameManifest(manifest.ManifestJson, manifest.CreativeBrief);
         var workflowPath = ResolveWorkflowPath(manifest.CompositionAssetId is not null, adapterId, referenceRows.Any(item => item.HasImage), currentFrameEdit);
@@ -49,6 +52,12 @@ public sealed class GenerationPreflightService(
         if (frozenEngine is not null)
             AddCheck(checks, string.Equals(frozenEngine, adapter.Id, StringComparison.OrdinalIgnoreCase),
                 "Prepared for this engine", $"This render from blockout was frozen for {frozenEngine}.");
+        if (anchor is not null)
+        {
+            var start = await db.Assets.AsNoTracking().SingleOrDefaultAsync(item => item.Id == anchor.Image.Id, cancellationToken);
+            AddCheck(checks, start is not null && string.Equals(start.ContentHash, anchor.Image.ContentHash, StringComparison.OrdinalIgnoreCase),
+                "Start frame is the one it was prepared with", $"This end frame matches start draft v{anchor.CandidateVersion}.");
+        }
         AddCheck(checks, adapter.Routes.Contains(Enum.Parse<GenerationRoute>(manifest.Route)) && adapter.Purposes.Contains(Enum.Parse<GenerationPurpose>(manifest.Purpose)),
             "Adapter supports this packet", $"{adapter.Name} declares {manifest.Route} / {manifest.Purpose} support.");
         AddCheck(checks, adapter.CanDispatch, "Provider is ready", adapter.Detail);

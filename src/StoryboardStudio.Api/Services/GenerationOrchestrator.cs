@@ -735,6 +735,15 @@ public sealed class GenerationOrchestrator(
             referenceImages.Add((binding, image.Asset, image.Path));
         }
 
+        // An end to match binds its start draft ahead of every authority. The
+        // hash-protected packet names it, and its picture is checked like any
+        // other frozen input.
+        if (SceneBlockoutContinuity.Read(manifest.ManifestJson) is { } anchor)
+        {
+            var image = await ResolveFrozenImageAsync(anchor.Image, $"start frame v{anchor.CandidateVersion}", manifest.ProjectId, cancellationToken);
+            referenceImages.Insert(0, (anchor.Binding, image.Asset, image.Path));
+        }
+
         return new(packet, composition, lastFrame, referenceImages, authorityCanon);
     }
 

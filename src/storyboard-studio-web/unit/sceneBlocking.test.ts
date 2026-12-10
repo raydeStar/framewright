@@ -5,8 +5,8 @@ import { Box3, Euler, MeshBasicMaterial, Object3D, PerspectiveCamera, Vector3 } 
 import { buildMannequin } from '../src/components/sceneMannequin.ts'
 import { PERSON_JOINTS, PERSON_POSES, describeCustomPose, presetTurns, type JointTurns } from '../src/scenePoses.ts'
 import { orbitCameraPosition } from '../src/sceneFraming.ts'
-import { describeBlockingObject, describeEngineLoad, describeExistingRender, describePlacement, describeStillAge, pickEngine } from '../src/sceneBlocking.ts'
-import type { GenerationPreflightReference, ReferenceSummary, SceneBlockingObjectSummary, SceneBlockoutEngineSummary } from '../src/types.ts'
+import { blockoutPairEndpoints, describeBlockingObject, describeBlockoutPair, describeEngineLoad, describeExistingRender, describePlacement, describeStartDraft, describeStillAge, pickEngine } from '../src/sceneBlocking.ts'
+import type { GenerationPreflightReference, ReferenceSummary, SceneBlockingObjectSummary, SceneBlockoutEngineSummary, SceneBlockoutPairSummary } from '../src/types.ts'
 
 /**
  * The service describes a scene still to the generator from its frozen
@@ -163,4 +163,20 @@ test('an identical render says what became of the first, and a failed one points
     assert.match(said, /ComfyUI fast draft\. Retry it from the jobs list, or choose another engine\.$/)
     assert.doesNotMatch(said, /running|arrives/)
   }
+})
+
+test('a blockout pair fills in both ends and its brief, and a current start is the current frame', () => {
+  const pair: SceneBlockoutPairSummary = {
+    startCandidateId: 'start', startVersion: 4, startBindingId: 'still-a', startStillTime: 0,
+    endCandidateId: 'end', endVersion: 6, endBindingId: 'still-b', endStillTime: 3.5,
+    motionBrief: 'One continuous take from the start frame to the end frame. The camera pushes in.',
+  }
+  assert.equal(describeBlockoutPair(pair), 'Draft v4 → v6 · stills at 0.00 s and 3.50 s')
+  assert.deepEqual(blockoutPairEndpoints(pair, [{ id: 'start', isCurrent: false }, { id: 'end', isCurrent: true }]),
+    { firstFrameCandidateId: 'start', lastFrameCandidateId: 'end', motionBrief: pair.motionBrief })
+  // Reverted to the start draft: the start picker calls it the current frame.
+  assert.deepEqual(blockoutPairEndpoints(pair, [{ id: 'start', isCurrent: true }, { id: 'end', isCurrent: false }]),
+    { firstFrameCandidateId: undefined, lastFrameCandidateId: 'end', motionBrief: pair.motionBrief })
+  assert.equal(describeStartDraft({ candidateId: 'start', version: 4, bindingId: 'still-a', stillTime: 0, assetId: 'a', assetUrl: '/a' }),
+    'Draft v4 · from the still at 0.00 s')
 })

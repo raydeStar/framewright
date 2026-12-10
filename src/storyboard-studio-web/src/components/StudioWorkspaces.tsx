@@ -4,6 +4,7 @@ import { studioApi } from '../api'
 import { canvasToPngBlob } from '../canvasExport'
 import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
+import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
 import BlockoutContract from './BlockoutContract'
 import CameraMoveEndpoints from './CameraMoveEndpoints'
 import FilmExportDialog from './FilmExportDialog'
@@ -11,7 +12,7 @@ import Artwork from './Artwork'
 import ConfirmDialog from './ConfirmDialog'
 import Dialog from './Dialog'
 import MusicCompositionWorkspace from './MusicCompositionWorkspace'
-import type { AssetPlacementSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus } from '../types'
+import type { AssetPlacementSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
 
 const SketchWorkspace = lazy(() => import('./SketchWorkspace'))
 
@@ -1360,7 +1361,11 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
   const [selectedAdapter, setSelectedAdapter] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [pairs, setPairs] = useState<SceneBlockoutPairSummary[]>([])
+  const [pairIndex, setPairIndex] = useState(0)
   useEffect(() => {
+    // A shot with no blockout pair, or a pair that cannot be read, simply offers none.
+    void studioApi.blockoutPairs(shot.id).then(setPairs, () => setPairs([]))
     void Promise.all([studioApi.generationAdapters(), studioApi.candidates(shot.id)])
       .then(([items, versions]) => {
         const compatible = items.filter(item => item.purposes.includes('Video'))
@@ -1391,6 +1396,20 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
     setManifest(undefined)
     setPreflight(undefined)
   }
+  // Pairs whose two drafts are both still image versions of this shot.
+  const usablePairs = pairs.filter(pair => [pair.startCandidateId, pair.endCandidateId].every(id => candidates.some(item => item.id === id)))
+  const pair = usablePairs[Math.min(pairIndex, usablePairs.length - 1)]
+  // Fills in the form only; the endpoint check stays for the artist to tick.
+  const useBlockoutPair = () => {
+    if (!pair) return
+    const filled = blockoutPairEndpoints(pair, candidates)
+    setFirstFrameCandidateId(filled.firstFrameCandidateId)
+    setLastFrameCandidateId(filled.lastFrameCandidateId)
+    setBrief(filled.motionBrief)
+    setConfirmed(false)
+    setManifest(undefined)
+    setPreflight(undefined)
+  }
   const prepare = async () => { setBusy(true); setError(undefined); try { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); const prepared = await studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }); setManifest(prepared); if (selectedAdapter) setPreflight(await studioApi.generationPreflight(prepared.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
   // After a blocked check (a model file ComfyUI lacks, say) the artist fixes
   // it outside Framewright and asks again; the frozen packet is unchanged.
@@ -1406,6 +1425,13 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
       <div className="video-endpoint-intro"><Film size={17} /><span><strong>MiniMax H3 · {qualityProfile.label} · {Math.max(1, Math.round(shot.durationFrames / project.framesPerSecond))} seconds</strong><small>{qualityProfile.detail} Any selected image revision can start the shot; an ending frame remains optional.</small></span></div>
       <div className="project-format-banner"><LockKeyhole size={16} /><span><strong>Project delivery · {project.deliveryWidth} × {project.deliveryHeight}</strong><small>{project.aspectRatio} · {project.framesPerSecond}fps · every Max take uses this exact canvas</small></span></div>
       <div className="video-quality-picker" role="radiogroup" aria-label="Video quality pass">{(Object.keys(VIDEO_QUALITY_PROFILES) as Exclude<VideoQuality, 'Max'>[]).map(value => { const item = VIDEO_QUALITY_PROFILES[value]; const canvas = videoProxyCanvas(project.deliveryWidth, project.deliveryHeight, value); return <button type="button" role="radio" aria-checked={quality === value} className={quality === value ? 'selected' : ''} key={value} onClick={() => { setQuality(value); setManifest(undefined) }}><span><strong>{value}</strong><small>{canvas.width} × {canvas.height}{value === 'High' ? ` → ${project.deliveryWidth} × ${project.deliveryHeight}` : ' proxy'}</small></span><em>{item.cost}</em></button> })}</div>
+      {pair && <div className="video-blockout-pair" data-testid="video-blockout-pair">
+        <span><strong>Blockout pair · {describeBlockoutPair(pair)}</strong><small>A start draft and the end rendered to match it. Using it fills in both frames and a brief of what moved between their stills; you review both before anything is prepared.</small></span>
+        <button type="button" className="secondary compact" onClick={useBlockoutPair}>Use blockout pair</button>
+        {usablePairs.length > 1 && <select aria-label="Blockout pair" value={usablePairs.indexOf(pair)} onChange={event => setPairIndex(Number(event.target.value))}>
+          {usablePairs.map((item, index) => <option key={item.endCandidateId} value={index}>{describeBlockoutPair(item)}</option>)}
+        </select>}
+      </div>}
       <div className="video-anchor-row">
         <div className="video-anchor-card">
           <span>START FRAME · REQUIRED</span>

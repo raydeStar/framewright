@@ -1471,6 +1471,7 @@ public sealed class StudioRepository(
         if (blockout is not null)
         {
             if (blockout.Contract.Length > 0) creativeBrief += "\n\n" + blockout.Contract;
+            if (blockout.Anchor is not null) creativeBrief += "\n\n" + SceneBlockoutWording.EndToMatch;
         }
         else if (!isCurrentFrameEdit)
         {
@@ -1616,6 +1617,16 @@ public sealed class StudioRepository(
                 blockout.AdapterId,
                 blockout.CastReferenceIds,
             }, CanonicalJson);
+            // An end to match also freezes the start draft it matches, by
+            // asset and hash, so dispatch can prove it is the same picture.
+            if (blockout.Anchor is { } anchor)
+                node["sceneBlockout"]!["continuityAnchor"] = JsonSerializer.SerializeToNode(new
+                {
+                    anchor.CandidateId,
+                    anchor.CandidateVersion,
+                    anchor.StartBindingId,
+                    Image = GenerationFrozenInputContract.Capture(anchor.Asset),
+                }, CanonicalJson);
             manifestJson = node.ToJsonString(CanonicalJson);
         }
         var manifestHash = Hash(manifestJson);
@@ -1644,7 +1655,7 @@ public sealed class StudioRepository(
             CreatedAt = createdAt
         };
         db.GenerationManifests.Add(record);
-        AddAudit("GenerationManifestPrepared", "Shot", shotId.ToString(), new { record.Id, record.Route, record.Purpose, record.ManifestHash, record.ProviderCallMade, request.MarkupRevision, sceneBindingId = blockout?.BindingId, engine = blockout?.AdapterId });
+        AddAudit("GenerationManifestPrepared", "Shot", shotId.ToString(), new { record.Id, record.Route, record.Purpose, record.ManifestHash, record.ProviderCallMade, request.MarkupRevision, sceneBindingId = blockout?.BindingId, engine = blockout?.AdapterId, startCandidate = blockout?.Anchor?.CandidateId });
         await db.SaveChangesAsync(cancellationToken);
         return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(record));
     }
@@ -2485,4 +2496,8 @@ public sealed record RepositoryResult<T>(T? Value, RepositoryResultKind Kind, st
 /// </summary>
 internal sealed record SceneBlockoutSource(
     Guid BindingId, string SnapshotHash, Guid SceneId, int SceneVersion, Guid StillAssetId,
-    string Contract, IReadOnlyList<string> CastReferenceIds, string AdapterId);
+    string Contract, IReadOnlyList<string> CastReferenceIds, string AdapterId,
+    SceneBlockoutAnchorSource? Anchor = null);
+
+/// <summary>The finished start draft an end render from blockout matches, and the still it came from.</summary>
+internal sealed record SceneBlockoutAnchorSource(Guid CandidateId, int CandidateVersion, Guid StartBindingId, AssetRecord Asset);

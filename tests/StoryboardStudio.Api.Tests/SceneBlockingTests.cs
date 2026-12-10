@@ -357,7 +357,7 @@ public sealed class SceneBlockingTests
     }
 
     internal static async Task<HttpResponseMessage> RenderStillAsync(HttpClient client, Guid sceneId, Guid shotId,
-        int expectedSceneVersion, int expectedShotVersion, SceneCameraSummary camera, double endTime, byte[] png)
+        int expectedSceneVersion, int expectedShotVersion, SceneCameraSummary camera, double endTime, byte[] png, double stillTime = 0)
     {
         using var content = new MultipartFormDataContent();
         var file = new ByteArrayContent(png);
@@ -368,7 +368,7 @@ public sealed class SceneBlockingTests
         content.Add(new StringContent(expectedShotVersion.ToString(CultureInfo.InvariantCulture)), "expectedShotVersion");
         content.Add(new StringContent("0"), "startTime");
         content.Add(new StringContent(endTime.ToString(CultureInfo.InvariantCulture)), "endTime");
-        content.Add(new StringContent("0"), "stillTime");
+        content.Add(new StringContent(stillTime.ToString(CultureInfo.InvariantCulture)), "stillTime");
         content.Add(new StringContent(JsonSerializer.Serialize(camera)), "camera");
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/scenes/{sceneId}/shot-stills") { Content = content };
         request.Headers.Add("X-Storyboard-Studio", "1");

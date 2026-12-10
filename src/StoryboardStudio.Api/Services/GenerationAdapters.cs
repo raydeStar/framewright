@@ -106,6 +106,71 @@ internal static class SceneBlockoutWording
     internal const string CodexIntroduction = "The first attached image is a 3D blocking guide: keep its camera and layout, and replace every stand-in with the subject the packet names. Apply the labeled authorities exactly where the packet directs.";
 
     internal const string Composition = "THE COMPOSITION IMAGE IS A 3D BLOCKING RENDER OF THIS SHOT, NOT ARTWORK TO PRESERVE. Its plain mannequins, blocks, and cards mark only where each subject stands, how it is posed and turned, and how large it sits in frame, through the exact shot camera. Replace every stand-in with a fully realized character or subject in the project's approved visual language, as the blocking contract assigns, while preserving camera, lens, horizon, framing, position, pose, facing, and scale. Keep only a card the contract marks as the background plate. No mannequin, plain block, flat card, grid, or untextured placeholder surface may remain. Authority images and locked constraints control identity and world truth.";
+
+    /// <summary>How each engine labels the start draft an end render matches.</summary>
+    internal const string ContinuityRole = "CONTINUITY ANCHOR: the finished start frame of this same shot. Match its people's faces, hair, and build, their clothing, the place, the light, the colour, and the rendering exactly. Change only what the blocking guide moved: where each subject now stands, how it is posed and turned, and the camera. Never paste it, blend it, or return it unchanged.";
+
+    /// <summary>Frozen into an end render's brief, so every engine is told the same.</summary>
+    internal const string EndToMatch = "END FRAME CONTINUITY CONTRACT:\n"
+        + "- This frame is a later moment of the same shot as the attached start frame, its continuity anchor.\n"
+        + "- Keep everything the start frame establishes: each person's identity and clothing, the place, the light, the colour, and the rendering.\n"
+        + "- The 3D blocking guide alone decides where each subject now stands, how it is posed and turned, and the camera. Follow it wherever it differs from the start frame.\n"
+        + "- One clean frame: never a split screen, a pair, a montage, an overlay, or the start frame returned unchanged.";
+}
+
+/// <summary>
+/// The start draft an end render from blockout matches. It is frozen in the
+/// manifest's sceneBlockout object, checked against its content hash at
+/// dispatch like every other input, and bound ahead of every authority as the
+/// first visual reference, under its own Continuity category.
+/// </summary>
+internal static class SceneBlockoutContinuity
+{
+    internal const string Category = "Continuity";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    internal static AuthorityBinding Binding(Guid candidateId, int version) =>
+        new($"continuity-{candidateId:N}", "Start frame", Category, version, SourceOrder: -1);
+
+    internal static bool Is(AuthorityBinding binding) => binding.Category.Equals(Category, StringComparison.OrdinalIgnoreCase);
+
+    internal sealed record Anchor(Guid CandidateId, int CandidateVersion, Guid StartBindingId, FrozenGenerationImageInput Image)
+    {
+        public AuthorityBinding Binding => SceneBlockoutContinuity.Binding(CandidateId, CandidateVersion);
+    }
+
+    /// <summary>The scene still a render from blockout was frozen from, or null for any other packet.</summary>
+    internal static Guid? SourceBinding(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("bindingId", out var binding)
+                && binding.TryGetGuid(out var id)
+                ? id
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The start draft a manifest was frozen to match, or null for any other packet.</summary>
+    internal static Anchor? Read(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("continuityAnchor", out var anchor)
+                && anchor.ValueKind == JsonValueKind.Object
+                ? anchor.Deserialize<Anchor>(Json)
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
 }
 
 internal static class GenerationReferenceDispatchPlanner
@@ -132,7 +197,8 @@ internal static class GenerationReferenceDispatchPlanner
     {
         visualCapacity = Math.Max(0, visualCapacity);
         var ordered = references
-            .OrderBy(item => IsStyle(item.Binding) ? 0 : item.Binding.IsPinned ? 1 : 2)
+            // An end render's start frame comes first, so it always has a socket.
+            .OrderBy(item => SceneBlockoutContinuity.Is(item.Binding) ? -1 : IsStyle(item.Binding) ? 0 : item.Binding.IsPinned ? 1 : 2)
             .ThenBy(item => CategoryPriority(item.Binding.Category))
             .ThenBy(item => item.Binding.SourceOrder)
             .ThenBy(item => item.Binding.Id, StringComparer.Ordinal)
@@ -716,6 +782,7 @@ public sealed class OpenAiImageGenerationAdapter(IHttpClientFactory clients, ICo
 
     private static string OpenAiReferenceRole(string category) => category.ToLowerInvariant() switch
     {
+        "continuity" => SceneBlockoutWording.ContinuityRole,
         "style" => "Apply this exemplar's rendering language globally; do not depict its subject or copy its composition.",
         "character" or "identity" => "Use for the exact person's identity, facial structure, hair, proportions, skin tone, and approved marks only.",
         "face" => "Use only for facial identity and approved facial marks; do not inherit pose, wardrobe, crop, or background.",
@@ -949,6 +1016,7 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
 
     private static string ReferenceRole(string category) => category.ToLowerInvariant() switch
     {
+        "continuity" => SceneBlockoutWording.ContinuityRole,
         "character" or "identity" => "Use this exact approved identity, facial structure, hair, proportions, skin tone, and distinctive marks for the assigned character. Preserve small marks on the specified anatomical side; do not borrow clothing from this image unless separately approved.",
         "face" => "Use only the approved facial identity and facial marks. Do not inherit pose, wardrobe, crop, or background.",
         "wardrobe" or "outfit" => "Use this exact approved clothing silhouette, materials, colors, accessories, and anatomical-side placement for the assigned character. Do not replace or reinterpret the character's separately approved face.",

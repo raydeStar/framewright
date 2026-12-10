@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { studioApi } from '../api'
-import { describeBlockingObject, describeEngineLoad, describeExistingRender, describePlacement, describeSceneStill, describeStillAge, pickEngine } from '../sceneBlocking'
+import { describeBlockingObject, describeEngineLoad, describeExistingRender, describePlacement, describeSceneStill, describeStartDraft, describeStillAge, pickEngine } from '../sceneBlocking'
 import type { ReferenceSummary, SceneBlockingContractSummary, SceneBlockoutRenderPlanSummary, SceneShotBindingSummary } from '../types'
 
 /**
@@ -9,7 +9,10 @@ import type { ReferenceSummary, SceneBlockingContractSummary, SceneBlockoutRende
  * works the words out from the still's frozen scene and camera, so they only
  * read: changing them means changing the scene and rendering a new still. The
  * engine choice shows what each engine would receive before anything is
- * prepared. It shows nothing for a shot with no scene still.
+ * prepared. When a draft of this shot came from another still of the same
+ * scene, the still can be rendered as an end to match it: that draft goes
+ * first, ahead of every reference. It shows nothing for a shot with no scene
+ * still.
  */
 export default function BlockoutContract({ shotId, shotVersion, references, onQueued, onOpenScene }: {
   shotId: string; shotVersion: number; references: readonly ReferenceSummary[]
@@ -22,6 +25,9 @@ export default function BlockoutContract({ shotId, shotVersion, references, onQu
   const [contract, setContract] = useState<SceneBlockingContractSummary>()
   const [plan, setPlan] = useState<SceneBlockoutRenderPlanSummary>()
   const [chosenEngine, setChosenEngine] = useState<string>()
+  // A start draft to match, chosen for the still shown; none by default.
+  const [match, setMatch] = useState<{ bindingId: string; candidateId: string }>()
+  const startId = match && match.bindingId === selectedId ? match.candidateId : undefined
   const [rendering, setRendering] = useState(false)
   const [queued, setQueued] = useState<string>()
   const [renderError, setRenderError] = useState<string>()
@@ -49,15 +55,17 @@ export default function BlockoutContract({ shotId, shotVersion, references, onQu
   useEffect(() => {
     if (!selectedId) { setPlan(undefined); return }
     let current = true
-    studioApi.sceneStillRenderPlan(selectedId)
+    studioApi.sceneStillRenderPlan(selectedId, startId)
       .then(result => { if (current) setPlan(result) })
       .catch(reason => { if (current) { setPlan(undefined); setRenderError(reason instanceof Error ? reason.message : 'The engines could not be checked.') } })
     return () => { current = false }
-  }, [selectedId, shotVersion])
+  }, [selectedId, shotVersion, startId])
 
   if (stills.length === 0 && !error) return null
   const shown = contract?.bindingId === selectedId ? contract : undefined
-  const shownPlan = plan?.bindingId === selectedId ? plan : undefined
+  const shownPlan = plan?.bindingId === selectedId && (plan.startCandidateId ?? undefined) === startId ? plan : undefined
+  const startDrafts = shownPlan?.startDrafts ?? []
+  const start = startDrafts.find(item => item.candidateId === startId)
   const engine = shownPlan ? pickEngine(shownPlan.engines, chosenEngine) : undefined
   const load = engine ? describeEngineLoad(engine) : undefined
   const age = shownPlan ? describeStillAge(shownPlan) : undefined
@@ -66,14 +74,14 @@ export default function BlockoutContract({ shotId, shotVersion, references, onQu
     if (!selectedId || !engine) return
     setRendering(true); setRenderError(undefined); setQueued(undefined)
     try {
-      const prepared = await studioApi.renderFromBlockout(selectedId, { expectedShotVersion: shotVersion, adapterId: engine.adapterId })
+      const prepared = await studioApi.renderFromBlockout(selectedId, { expectedShotVersion: shotVersion, adapterId: engine.adapterId, startCandidateId: startId })
       const existing = describeExistingRender(prepared.state, engine.name)
       if (existing) throw new Error(existing)
       const proof = await studioApi.generationPreflight(prepared.id, engine.adapterId)
       if (!proof.ready)
         throw new Error(proof.checks.filter(check => check.state === 'Block').map(check => check.detail).join(' ') || `${engine.name} did not pass its checks.`)
       await studioApi.dispatchManifest(prepared.id, prepared.manifestHash, engine.adapterId)
-      setQueued(engine.name)
+      setQueued(start ? `${engine.name} to match draft v${start.version}` : engine.name)
       onQueued()
     } catch (reason) {
       setRenderError(reason instanceof Error ? reason.message : 'The render could not be started.')
@@ -111,6 +119,17 @@ export default function BlockoutContract({ shotId, shotVersion, references, onQu
         <p>{age}</p>
         {onOpenScene && shownPlan.currentSceneVersion != null && <button type="button" className="secondary compact" onClick={() => onOpenScene(shownPlan.sceneId)}>Open the scene to render a new still</button>}
       </div>}
+      {startDrafts.length > 0 && <div className="blockout-match" data-testid="blockout-match">
+        <label>End to match<select aria-label="Start draft to match" value={startId ?? ''}
+          onChange={event => { setMatch(event.target.value && selectedId ? { bindingId: selectedId, candidateId: event.target.value } : undefined); setQueued(undefined); setRenderError(undefined) }}>
+          <option value="">None: render this still on its own</option>
+          {startDrafts.map(item => <option key={item.candidateId} value={item.candidateId}>{describeStartDraft(item)}</option>)}
+        </select></label>
+        {start && <img src={start.assetUrl} alt={`Start draft v${start.version}`} />}
+        <p className="inspector-footnote">{start
+          ? `Draft v${start.version} goes first, ahead of every reference, so the end keeps its people, clothing, place, and light. This still decides where everyone stands and where the camera is.`
+          : 'A draft from another still of this scene can be the start of a move: render this still to match it, then make a video from the pair.'}</p>
+      </div>}
       <div className="blockout-engines" role="radiogroup" aria-label="Render engine">
         {shownPlan.engines.map(item => <button type="button" role="radio" key={item.adapterId} aria-checked={item.adapterId === engine.adapterId}
           className={item.adapterId === engine.adapterId ? 'selected' : ''}
@@ -124,9 +143,9 @@ export default function BlockoutContract({ shotId, shotVersion, references, onQu
       </ul>}
       {!engine.canDispatch && <p className="blockout-unavailable" role="note"><strong>{engine.name} is unavailable.</strong> {engine.detail}</p>}
       <button type="button" className="primary compact blockout-render-action" disabled={rendering || !engine.canDispatch} onClick={() => void render()}>
-        {rendering ? 'Starting…' : `Render from blockout with ${engine.name}`}
+        {rendering ? 'Starting…' : start ? `Render end to match with ${engine.name}` : `Render from blockout with ${engine.name}`}
       </button>
-      {queued && <p className="blockout-queued" role="status">Started with {queued}. The draft arrives as a new working version; this still and the earlier versions stay in history.</p>}
+      {queued && <p className="blockout-queued" role="status">Started with {queued}. The draft arrives as a new working version; this still and the earlier versions stay in history.{start ? ' When it arrives, Generate video offers Use blockout pair.' : ''}</p>}
       {renderError && <p className="form-error" role="alert">{renderError}</p>}
     </div>}
   </section>

@@ -258,6 +258,20 @@ export interface SceneBlockoutEngineSummary {
 export interface SceneBlockoutRenderPlanSummary {
   bindingId: string; shotId: string; sceneId: string; sceneVersion: number; currentSceneVersion?: number | null
   engines: SceneBlockoutEngineSummary[]
+  /** Finished drafts from this scene's other stills that this still can be rendered to match, newest first. */
+  startDrafts?: SceneBlockoutStartDraftSummary[] | null
+  /** The start draft the engines' lists assume; it is attached first. */
+  startCandidateId?: string | null
+}
+/** A finished draft of this shot rendered from another still of the same scene. */
+export interface SceneBlockoutStartDraftSummary {
+  candidateId: string; version: number; bindingId: string; stillTime: number; assetId: string; assetUrl: string
+}
+/** A start draft and the end rendered to match it, with a brief of what moved between their stills. Reading it saves nothing. */
+export interface SceneBlockoutPairSummary {
+  startCandidateId: string; startVersion: number; startBindingId: string; startStillTime: number
+  endCandidateId: string; endVersion: number; endBindingId: string; endStillTime: number
+  motionBrief: string
 }
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {

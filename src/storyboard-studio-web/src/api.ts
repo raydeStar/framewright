@@ -1,7 +1,7 @@
 import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, AssetCollectionSummary, AssetPlacementSummary, AssetUsageSummary, AssetSummary, AudioMasteringStatus, BackupStatus, CandidateVersionSummary, CodexAssistResponse, CommentSummary, CredentialStatus, DraftWorkflowSummary, FrameMarkupSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, GenerationPurpose, GenerationRoute, ImprovedGenerationDirection, IntegrationSummary, JobSummary, LibraryAuthoritySummary, LibraryAuthorityVersionSummary, MusicCompositionDocument, MusicCompositionSummary, MusicGenerationStatus, MusicSection, PairingStatusSummary, PortableProjectImportSummary, PosePresetSummary, ProductionExportReadiness, ProjectDeletionSummary, ProjectInterviewProposal, ProjectListItem, ProjectSummary, ReferenceSummary, ReferenceVersionSummary, RuntimeReadinessSummary, ShotContinuityReport, ShotIntentSuggestion, ShotRevisionProposalSummary, ShotSummary, ShotVisualAuditSummary, SketchContent, SketchDocumentSummary, SketchJoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VisualReconciliationAction, VisualReconciliationPlan, VoiceAuditionSummary, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, WebMcpEnvelope } from './types'
 import type { CameraMove } from './cameraMove'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -194,9 +194,12 @@ export const studioApi = {
   sceneShotStills: (sceneId: string) => request<SceneShotBindingSummary[]>(`/api/scenes/${sceneId}/shot-stills`),
   shotSceneStills: (shotId: string) => request<SceneShotBindingSummary[]>(`/api/shots/${shotId}/scene-stills`),
   sceneStillBlocking: (bindingId: string) => request<SceneBlockingContractSummary>(`/api/scene-stills/${bindingId}/blocking`),
-  sceneStillRenderPlan: (bindingId: string) => request<SceneBlockoutRenderPlanSummary>(`/api/scene-stills/${bindingId}/render-plan`),
+  sceneStillRenderPlan: (bindingId: string, startCandidateId?: string) =>
+    request<SceneBlockoutRenderPlanSummary>(`/api/scene-stills/${bindingId}/render-plan${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
+  // Each end draft rendered to match a start draft, with what moved in words. Read only.
+  blockoutPairs: (shotId: string) => request<SceneBlockoutPairSummary[]>(`/api/shots/${shotId}/blockout-pairs`),
   // Freezes a manifest only; dispatchManifest is what starts the engine.
-  renderFromBlockout: (bindingId: string, body: { expectedShotVersion: number; adapterId: string }) =>
+  renderFromBlockout: (bindingId: string, body: { expectedShotVersion: number; adapterId: string; startCandidateId?: string }) =>
     request<GenerationManifestSummary>(`/api/scene-stills/${bindingId}/render-from-blockout`, { method: 'POST', body: JSON.stringify(body) }),
   renderSceneStill: async (sceneId: string, body: { shotId: string; expectedSceneVersion: number; expectedShotVersion: number; camera: SceneCameraSummary; startTime: number; endTime: number; stillTime: number; file: Blob }) => {
     const bytes = await body.file.arrayBuffer()

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { deflateSync } from 'node:zlib'
 
 /**
@@ -432,26 +432,7 @@ test('render from blockout says what each engine would receive and why it cannot
   await load.scrollIntoViewIfNeeded()
   await expect(load).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('blockout-render-engines.png') })
-  // Nothing runs past the side of the inspector, no label is wider than its
-  // own button, and every button is a whole touch target. A label that cannot
-  // wrap stays inside the inspector while spilling over its own padding, so
-  // the edge alone does not show it.
-  const expectFits = async () => {
-    const layout = await render.evaluate(element => {
-      const edge = element.getBoundingClientRect().right
-      const past = [...element.querySelectorAll('*')].filter(item => item.getBoundingClientRect().right > edge + 0.5)
-        .map(item => `${item.tagName.toLowerCase()}.${item.className} ${Math.round(item.getBoundingClientRect().right - edge)}px`)
-      const buttons = [...element.querySelectorAll('button')]
-      const cramped = buttons.filter(item => item.scrollWidth > item.clientWidth)
-        .map(item => `${item.textContent} by ${item.scrollWidth - item.clientWidth}px`)
-      const small = buttons.filter(item => item.getBoundingClientRect().height < 44)
-        .map(item => `${item.textContent} ${Math.round(item.getBoundingClientRect().height)}px`)
-      return { by: element.scrollWidth - element.clientWidth, past, cramped, small }
-    })
-    expect(layout.by, `Past the inspector edge: ${layout.past.join(', ')}`).toBeLessThanOrEqual(0)
-    expect(layout.cramped, 'Labels wider than their buttons').toEqual([])
-    expect(layout.small, 'Buttons shorter than a touch target').toEqual([])
-  }
+  const expectFits = () => expectFitsWithin(render)
   await expectFits()
 
   // GPT Image has room for eight, so every cast picture goes as an image.
@@ -482,6 +463,174 @@ test('render from blockout says what each engine would receive and why it cannot
   expect(await countWork(page, shot.id)).toEqual(work)
   verifyConsole()
 })
+
+test('an end still is rendered to match a start draft, and a blockout pair fills in a video without saving anything', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page, [/due to access control checks/, /TypeError: Load failed/])
+  const label = `${testInfo.project.name}-${Date.now().toString(36)}`
+  await page.goto('/')
+  const studio = await (await page.request.get('/api/studio')).json() as { shots: { id: string; code: string }[] }
+  const shot = studio.shots[0]
+  const pilot = await authority(page, `Pair pilot ${label}`, 'Character', await picture(page, `pair-pilot-${label}`))
+  await page.reload()
+
+  // Two ends on one set: the hero on the left, then walked across to the right.
+  const scene = await newScene(page)
+  const person = { shape: 'Person', size: [0.5, 1.75, 0.3] }
+  const opening = await saveScene(page, scene, [
+    { name: 'Hero', position: [-3, 0.875, 0], rotation: [0, 0, 0], placeholder: { ...person, pose: 'Neutral', identityMode: 'Exact character', characterReferenceId: pilot.id } },
+    { name: 'Crate', position: [0, 0.4, -1], rotation: [0, 0, 0], placeholder: { shape: 'Box', size: [0.8, 0.8, 0.8] } },
+  ])
+  const startStill = await renderStill(page, opening, shot.id)
+  const startVersion = await currentCandidate(page, shot.id)
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  const closing = await saveScene(page, opening, opening.instances.map(item => item.name === 'Hero'
+    ? { ...item, position: [3, 0.875, 0], placeholder: { ...(item.placeholder as object), pose: 'Walking' } }
+    : item))
+  const endStill = await renderStill(page, closing, shot.id)
+  const endVersion = await currentCandidate(page, shot.id)
+  const work = await countWork(page, shot.id)
+
+  // The journey server has no engine that can render, so it holds no
+  // finished draft to match. A stand-in plan offers the start still's own
+  // version as one, so the picker can be driven. BlockoutPairTests prove the
+  // service's choosing, freezing, and pairing, and the stand-in engine run
+  // proves them in the real app.
+  const offered = { candidateId: startVersion.id, version: startVersion.version, bindingId: startStill, stillTime: 0, assetId: startVersion.assetId, assetUrl: startVersion.assetUrl }
+  await page.route(`**/api/scene-stills/${endStill}/render-plan*`, async route => {
+    const url = new URL(route.request().url())
+    const response = await route.fetch({ url: `${url.origin}${url.pathname}` })
+    const plan = await response.json() as Plan
+    // GPT Image is offered as ready so the action can be pressed; the press
+    // itself is caught below and never reaches an engine.
+    const engines = plan.engines.map(item => item.adapterId === 'openai-gpt-image' ? { ...item, canDispatch: true } : item)
+    await route.fulfill({ response, json: { ...plan, engines, startDrafts: [offered], startCandidateId: url.searchParams.get('startCandidateId') } })
+  })
+  const sent: unknown[] = []
+  await page.route(`**/api/scene-stills/${endStill}/render-from-blockout`, async route => {
+    sent.push(route.request().postDataJSON())
+    // Answered as a packet that already ran, so the panel stops before any check or dispatch.
+    await route.fulfill({ json: { id: crypto.randomUUID(), manifestHash: 'stand-in', state: 'Completed' } })
+  })
+
+  await page.getByRole('button', { name: 'Shot', exact: true }).click()
+  const panel = page.getByTestId('blockout-contract')
+  await panel.getByLabel('Scene still for the blocking contract').selectOption(endStill)
+  const render = panel.getByTestId('blockout-render')
+  const match = render.getByTestId('blockout-match')
+  const picker = match.getByLabel('Start draft to match')
+  await expect(picker).toHaveValue('')
+  await expect(picker.locator('option')).toHaveText(['None: render this still on its own', `Draft v${startVersion.version} · from the still at 0.00 s`])
+  await expect(match).toContainText('render this still to match it, then make a video from the pair')
+  await expect(render.locator('.blockout-render-action')).toHaveText(/^Render from blockout with /)
+
+  // Choosing the start asks the service again with it, shows the picture,
+  // and says what goes first; the action becomes Render end to match.
+  const askedWithStart = page.waitForRequest(request => request.url().endsWith(`/api/scene-stills/${endStill}/render-plan?startCandidateId=${startVersion.id}`))
+  await picker.selectOption(startVersion.id)
+  await askedWithStart
+  const thumbnail = match.getByRole('img', { name: `Start draft v${startVersion.version}` })
+  await expect(thumbnail).toBeVisible()
+  await expect.poll(() => thumbnail.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await expect(match).toContainText(`Draft v${startVersion.version} goes first, ahead of every reference, so the end keeps its people, clothing, place, and light.`)
+  await expect(render.locator('.blockout-render-action')).toHaveText(/^Render end to match with /)
+  await match.scrollIntoViewIfNeeded()
+  await expectFitsWithin(render)
+  await page.screenshot({ path: testInfo.outputPath('blockout-end-to-match.png') })
+  // The press freezes the end with the chosen start, for the chosen engine.
+  await render.getByRole('radio', { name: /OpenAI GPT Image/ }).click()
+  await render.getByRole('button', { name: 'Render end to match with OpenAI GPT Image' }).click()
+  await expect(render.getByRole('alert')).toHaveText('This exact render already finished with OpenAI GPT Image. Its draft is in the version stack.')
+  expect(sent).toEqual([{ expectedShotVersion: expect.any(Number), adapterId: 'openai-gpt-image', startCandidateId: startVersion.id }])
+  // The start still cannot match its own draft, so it offers nothing; the
+  // end still keeps its choice until the artist clears it.
+  await panel.getByLabel('Scene still for the blocking contract').selectOption(startStill)
+  await expect(render.getByTestId('blockout-match')).toHaveCount(0)
+  await expect(render.locator('.blockout-render-action')).toHaveText(/^Render from blockout with /)
+  await panel.getByLabel('Scene still for the blocking contract').selectOption(endStill)
+  await expect(picker).toHaveValue(startVersion.id)
+  await expect(render.locator('.blockout-render-action')).toHaveText(/^Render end to match with /)
+  await picker.selectOption('')
+  await expect(render.locator('.blockout-render-action')).toHaveText(/^Render from blockout with /)
+  expect(await countWork(page, shot.id)).toEqual(work)
+
+  // With no end rendered to match, Generate video offers no pair.
+  const generate = page.getByRole('button', { name: 'Generate video from this image' })
+  await generate.click()
+  const dialog = page.getByRole('dialog', { name: `Generate ${shot.code} video` })
+  await expect(dialog.getByRole('combobox', { name: 'Start frame' })).toBeVisible()
+  await expect(dialog.getByTestId('video-blockout-pair')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  // A stand-in pair of the two versions, as the service lists one once an
+  // end has been rendered to match.
+  const brief = 'One continuous take from the start frame to the end frame. Hero moves right across the frame, from the left third to the right third, and goes from neutral to walking. The camera holds still. Everything else stays where it is.'
+  await page.route(`**/api/shots/${shot.id}/blockout-pairs`, route => route.fulfill({ json: [{
+    startCandidateId: startVersion.id, startVersion: startVersion.version, startBindingId: startStill, startStillTime: 0,
+    endCandidateId: endVersion.id, endVersion: endVersion.version, endBindingId: endStill, endStillTime: 0, motionBrief: brief,
+  }] }))
+  await generate.click()
+  const pair = dialog.getByTestId('video-blockout-pair')
+  await expect(pair).toContainText(`Blockout pair · Draft v${startVersion.version} → v${endVersion.version}`)
+  const writes: string[] = []
+  page.on('request', request => { if (request.method() !== 'GET') writes.push(`${request.method()} ${request.url()}`) })
+  await pair.getByRole('button', { name: 'Use blockout pair' }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Start frame' })).toHaveValue(startVersion.id)
+  await expect(dialog.getByRole('combobox', { name: 'End frame' })).toHaveValue(endVersion.id)
+  await expect(dialog.getByLabel('Motion and directing brief')).toHaveValue(brief)
+  // The ends still have to be checked by eye before anything is prepared.
+  const confirm = dialog.locator('.endpoint-confirm input')
+  await expect(confirm).not.toBeChecked()
+  await expect(dialog.getByRole('button', { name: 'Review Low settings' })).toBeDisabled()
+  await pair.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('blockout-pair-video.png') })
+  expect(writes, 'Filling in the pair saved something').toEqual([])
+  expect(await countWork(page, shot.id)).toEqual(work)
+
+  // Preparing is the ordinary video path, frozen from the two versions.
+  await confirm.check()
+  const preparedResponse = page.waitForResponse(response => response.url().endsWith(`/api/shots/${shot.id}/video-manifests/prepare`))
+  await dialog.getByRole('button', { name: 'Review Low settings' }).click()
+  const prepared = await (await preparedResponse).json() as { compositionAssetId: string; lastFrameAssetId: string; creativeBrief: string; purpose: string }
+  expect(prepared.purpose).toBe('Video')
+  expect([prepared.compositionAssetId, prepared.lastFrameAssetId]).toEqual([startVersion.assetId, endVersion.assetId])
+  expect(prepared.creativeBrief).toContain(brief)
+  await expect(dialog.locator('.video-manifest-proof')).toContainText(`v${startVersion.version} → v${endVersion.version}`)
+  expect((await countWork(page, shot.id)).manifests).toBe(work.manifests + 1)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  verifyConsole()
+})
+
+async function currentCandidate(page: Page, shotId: string) {
+  const response = await page.request.get(`/api/shots/${shotId}/candidates`)
+  expect(response.ok()).toBe(true)
+  const current = (await response.json() as { id: string; version: number; isCurrent: boolean; assetId: string; assetUrl: string }[]).find(item => item.isCurrent)
+  expect(current).toBeTruthy()
+  return current!
+}
+
+/**
+ * Nothing runs past the side of the inspector, no label is wider than its own
+ * button, and every button is a whole touch target. A label that cannot wrap
+ * stays inside the inspector while spilling over its own padding, so the edge
+ * alone does not show it.
+ */
+async function expectFitsWithin(render: Locator) {
+  const layout = await render.evaluate(element => {
+    const edge = element.getBoundingClientRect().right
+    const past = [...element.querySelectorAll('*')].filter(item => item.getBoundingClientRect().right > edge + 0.5)
+      .map(item => `${item.tagName.toLowerCase()}.${item.className} ${Math.round(item.getBoundingClientRect().right - edge)}px`)
+    const buttons = [...element.querySelectorAll('button')]
+    const cramped = buttons.filter(item => item.scrollWidth > item.clientWidth)
+      .map(item => `${item.textContent} by ${item.scrollWidth - item.clientWidth}px`)
+    const small = buttons.filter(item => item.getBoundingClientRect().height < 44)
+      .map(item => `${item.textContent} ${Math.round(item.getBoundingClientRect().height)}px`)
+    return { by: element.scrollWidth - element.clientWidth, past, cramped, small }
+  })
+  expect(layout.by, `Past the inspector edge: ${layout.past.join(', ')}`).toBeLessThanOrEqual(0)
+  expect(layout.cramped, 'Labels wider than their buttons').toEqual([])
+  expect(layout.small, 'Buttons shorter than a touch target').toEqual([])
+}
 
 async function authority(page: Page, name: string, category: string, imageAssetId?: string) {
   const response = await page.request.post('/api/references', {

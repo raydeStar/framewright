@@ -1,4 +1,4 @@
-import type { GenerationManifestSummary, ReferenceSummary, SceneBlockingObjectSummary, SceneBlockoutEngineSummary, SceneBlockoutRenderPlanSummary, SceneShotBindingSummary } from './types'
+import type { GenerationManifestSummary, ReferenceSummary, SceneBlockingObjectSummary, SceneBlockoutEngineSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneBlockoutStartDraftSummary, SceneShotBindingSummary } from './types'
 import { describeCast } from './sceneCast.ts'
 
 const KIND: Record<SceneBlockingObjectSummary['kind'], string> = {
@@ -73,7 +73,6 @@ export function describeStillAge(plan: SceneBlockoutRenderPlanSummary) {
   return undefined
 }
 
-/** The engine to offer first: the one already chosen if it is still listed, else the first that is ready, else the first. */
 /** Identical inputs give back the packet already made, which never runs twice: say what became of it. */
 export function describeExistingRender(state: GenerationManifestSummary['state'], engineName: string) {
   switch (state) {
@@ -85,6 +84,32 @@ export function describeExistingRender(state: GenerationManifestSummary['state']
   }
 }
 
+/** The engine to offer first: the one already chosen if it is still listed, else the first that is ready, else the first. */
 export function pickEngine(engines: readonly SceneBlockoutEngineSummary[], chosen?: string) {
   return engines.find(item => item.adapterId === chosen) ?? engines.find(item => item.canDispatch) ?? engines[0]
+}
+
+/** One start draft as the end-to-match picker lists it. */
+export function describeStartDraft(draft: SceneBlockoutStartDraftSummary) {
+  return `Draft v${draft.version} · from the still at ${draft.stillTime.toFixed(2)} s`
+}
+
+/** One blockout pair as Generate video lists it. */
+export function describeBlockoutPair(pair: SceneBlockoutPairSummary) {
+  return `Draft v${pair.startVersion} → v${pair.endVersion} · stills at ${pair.startStillTime.toFixed(2)} s and ${pair.endStillTime.toFixed(2)} s`
+}
+
+/**
+ * What Use blockout pair fills in: the two drafts as the video's ends and the
+ * pair's brief. A start draft that is the shot's current version is offered
+ * as the current frame, the way the start picker lists it. It only fills in
+ * the form; nothing is saved until the video is prepared.
+ */
+export function blockoutPairEndpoints(pair: SceneBlockoutPairSummary, candidates: readonly { id: string; isCurrent: boolean }[]) {
+  const start = candidates.find(item => item.id === pair.startCandidateId)
+  return {
+    firstFrameCandidateId: start?.isCurrent ? undefined : pair.startCandidateId,
+    lastFrameCandidateId: pair.endCandidateId,
+    motionBrief: pair.motionBrief,
+  }
 }

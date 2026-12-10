@@ -699,10 +699,16 @@ app.MapGet("/api/shots/{shotId:guid}/scene-stills", async (
 app.MapGet("/api/scene-stills/{bindingId:guid}/blocking", async Task<IResult> (
     Guid bindingId, SceneBlockingService blocking, CancellationToken cancellationToken)
     => ToHttpResult(await blocking.DeriveAsync(bindingId, cancellationToken)));
-// What each engine would receive from this still. Read only.
+// What each engine would receive from this still, and the drafts from the
+// scene's other stills it can be rendered to match. Read only.
 app.MapGet("/api/scene-stills/{bindingId:guid}/render-plan", async Task<IResult> (
-    Guid bindingId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
-    => ToHttpResult(await blockout.PlanAsync(bindingId, cancellationToken)));
+    Guid bindingId, Guid? startCandidateId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PlanAsync(bindingId, cancellationToken, startCandidateId)));
+// Each end draft rendered to match a start draft, with the motion between
+// their stills in words. Read only: a video is prepared separately.
+app.MapGet("/api/shots/{shotId:guid}/blockout-pairs", async Task<IResult> (
+    Guid shotId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PairsAsync(shotId, cancellationToken)));
 // Freezes a render from blockout for one engine. Nothing is sent to a
 // provider until the manifest is dispatched.
 app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Task<IResult> (
