@@ -1,5 +1,40 @@
 # Framewright implementation handoff
 
+## Blocking contract from a scene still (2026-12-10)
+
+- `GET /api/scene-stills/{bindingId}/blocking` says where each object of a
+  scene still sits in the frame and what a render from it is told
+  (`SceneBlockingService`). It reads only the binding's frozen snapshot, so a
+  later scene edit never reaches an older still, and it starts no job,
+  manifest, or candidate. Another project's still is not found.
+- `SceneFraming` is the service's copy of the viewport's geometry: the orbit
+  camera, three.js's XYZ turns, near-plane cutting, and each pose's measured
+  bounds. `fixtures/scene-blocking/projection.json` holds both sides to the
+  same numbers: `unit/sceneBlocking.test.ts` checks it against three.js and
+  the figure the viewport draws, and `SceneBlockingTests` checks the service
+  against it. Change the viewport camera or the figure and both fail until the
+  fixture and `SceneFraming` agree again.
+- Each object gets its framed centre and size, the frame edges that cut it,
+  and "camera" when part of it is behind the lens. A person also gets its
+  pose, a Sketch facing from its turn relative to the camera (the viewer's
+  left and right), whether the whole figure is in frame, and its cast. A
+  prone figure's facing is where its head points. Floors are listed as the
+  ground. Objects behind the camera or beside the frame are left out with the
+  reason. A library model is framed by its profile bounds; one whose model is
+  gone is left out. An object that moves is described at its saved place,
+  and the text says to follow the picture where they differ.
+- The contract text keeps the Sketch contract's shape, and its identity and
+  clothing words come from `BlockingCast.IdentityDirection` and
+  `ClothingDirection`, which Sketch now uses too.
+  `SketchBlockingContractTests` pins Sketch's text byte for byte. Names come
+  from the project's authorities when it is read; B03 freezes them into the
+  manifest.
+- `GET /api/shots/{shotId}/scene-stills` lists a shot's stills, newest first.
+  The shot inspector's Intent tab shows **What the generator will be told**
+  for the newest, with a choice when there are several: one line per object,
+  what was left out, and the exact words. Nothing renders from it yet; that is
+  B03 ([blockout-to-frame.md](goals/blockout-to-frame.md)).
+
 ## Cast stand-ins (2026-12-10)
 
 - A person stand-in can be cast with the Sketch blocker's vocabulary:
@@ -20,9 +55,8 @@
   a card.
 - Schema: `20261210-stand-in-cast-v28` adds four nullable `SceneInstances`
   columns, with a pre-migration backup.
-- Casting changes nothing a render does yet. Goal milestone B02 turns it into
-  the blocking contract a render from the blockout is told
-  ([blockout-to-frame.md](goals/blockout-to-frame.md)).
+- Casting changes nothing a render does yet. B02 turns it into the blocking
+  contract a render from the blockout is told (see above).
 
 ## Working packages carry authorities (2026-12-10)
 

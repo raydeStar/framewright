@@ -640,6 +640,18 @@ h1, h2, h3, p { text-wrap: pretty; }
 .archived-preview-note { display: flex; gap: 9px; align-items: flex-start; padding: 8px 9px; border: 1px solid var(--accent-line); border-radius: 7px; background: var(--accent-bg); color: var(--accent-strong); }
 .archived-preview-note > svg { flex: none; margin-top: 1px; }.archived-preview-note span { display: grid; gap: 3px; }.archived-preview-note strong { font-size: var(--text-xs); }.archived-preview-note small { color: var(--muted); font-size: var(--text-2xs); line-height: 1.4; }
 .inspector-footnote { margin: 12px 0 0; color: var(--quiet); font-size: var(--text-xs); line-height: 1.45; }
+/* What a render from a scene still is told: read-only, so it reads as notes, not controls. */
+.blockout-contract { margin-top: 18px; }
+.blockout-contract select { min-height: 44px; width: 100%; border: 1px solid var(--line-control); border-radius: 6px; padding: 0 9px; background: var(--surface-0); color: var(--text); font-size: var(--text-sm); }
+.blockout-source, .blockout-left-out { margin: 0 0 10px; color: var(--quiet); font-size: var(--text-xs); line-height: 1.45; }
+.blockout-objects { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; counter-reset: blockout; }
+.blockout-objects li { display: grid; gap: 2px; padding: 8px 10px 8px 34px; position: relative; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-0); counter-increment: blockout; }
+.blockout-objects li::before { content: counter(blockout); position: absolute; left: 10px; top: 8px; color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.blockout-objects strong { font-size: var(--text-sm); color: var(--text); }
+.blockout-objects span { font-size: var(--text-xs); color: var(--text); line-height: 1.45; }
+.blockout-objects small { font-size: var(--text-xs); color: var(--quiet); font-variant-numeric: tabular-nums; }
+.blockout-text summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
+.blockout-text pre { margin: 4px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-sunken); color: var(--text); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .active-job-note { grid-column: 1 / -1; min-height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border-radius: 5px; background: var(--accent-bg); color: var(--accent-strong); font-size: var(--text-xs); }
 .workflow-badge { grid-column: 1 / -1; min-height: 44px; display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid var(--accent-line); border-radius: 7px; background: linear-gradient(105deg, var(--accent-bg), transparent); color: var(--accent-strong); }
 .workflow-badge > span { display: grid; min-width: 0; gap: 1px; }.workflow-badge small { color: var(--quiet); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: .06em; }.workflow-badge strong { overflow: hidden; color: var(--text); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }.workflow-badge em { padding: 3px 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-strong); font-size: var(--text-2xs); font-style: normal; white-space: nowrap; }.workflow-badge.running { box-shadow: inset 3px 0 var(--accent); }

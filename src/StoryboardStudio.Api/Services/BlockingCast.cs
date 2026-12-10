@@ -30,4 +30,21 @@ internal static class BlockingCast
             return $"An exact-character {figure} requires a character authority.";
         return null;
     }
+
+    /// <summary>
+    /// What the generator is told about who a figure is. An exact character
+    /// whose authority is not known falls back to a distinct original person
+    /// rather than an invented face.
+    /// </summary>
+    internal static string IdentityDirection(string? identityMode, string? characterName) => identityMode switch
+    {
+        ExactCharacter when characterName is not null => $"preserve the exact identity from {characterName}",
+        Anonymous => "keep the face unreadable or anonymous",
+        _ => "create a distinct original person; do not copy a face from wardrobe, role, pose, or style references"
+    };
+
+    /// <summary>What the generator is told a figure wears: an appearance authority lends everything but the face.</summary>
+    internal static string ClothingDirection(string? wardrobeName) => wardrobeName is null
+        ? "use wardrobe described by the shot"
+        : $"use {wardrobeName} for clothing, equipment, insignia, and demeanor only";
 }

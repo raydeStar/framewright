@@ -4,7 +4,7 @@
 **Created:** 2026-12-10
 **Branch:** `feat/blockout-to-frame`, from `main` at `7ab2317`.
 **Overall status:** IN_PROGRESS. The artist accepted this plan and D1-D4 on 2026-12-10.
-**Active milestone:** B02.
+**Active milestone:** B03.
 
 > Deliver small, working increments. Prove each increment's agreed contract
 > before dependent work advances. Defer breadth and polish, not correctness that
@@ -196,10 +196,15 @@ visible through the frozen shot camera gets:
 
 Stand-ins outside the frame are left out. Partly visible ones are marked.
 Cards carry their D3 choice. The text reuses the `BLOCKING OBJECT CONTRACT`
-builder, with its wording adjusted for grey 3D stand-ins rather than stick
+builder, with its wording adjusted for 3D stand-ins rather than stick
 figures. The shot inspector shows the derived contract read-only under "What
-the generator will be told", together with how many reference images the
-selected engine will receive and which go as text only.
+the generator will be told".
+
+*Scope adjustment (2026-12-10, during B02):* the stand-ins are plain coloured
+mannequins and blocks, not grey, so the wording says not to keep their
+colours. How many reference images the selected engine will receive, and which
+go as text only, moves to B03: the engine is chosen there, and B02 has no
+engine to count for.
 
 **Prove:**
 - Projection fixtures: a figure dead centre, one at each frame edge, one
@@ -240,7 +245,10 @@ the scene and offers **Render still for review** first. It never mixes the new
 scene with the old still.
 
 Identical frozen inputs resolve to the existing manifest, as everywhere else.
-When an engine is unavailable, it shows as unavailable with the reason. The
+When an engine is unavailable, it shows as unavailable with the reason. Beside
+the engine choice, "What the generator will be told" shows how many reference
+images that engine will receive and which go as text only (moved here from
+B02). The
 manual path through Sketch and Regenerate from feedback keeps working.
 
 **Prove:**
@@ -450,7 +458,7 @@ route an ordinary choice.
 | --- | --- | --- |
 | B00 | VERIFIED | Branch `feat/blockout-to-frame` from `main` `7ab2317`, before any B01 change. Frontend `check`: typecheck, lint, format and 90/90 unit tests pass. Backend: 443/443. Journeys: `e2e/scenes.spec.ts` and `e2e/scene-setup.spec.ts`, 40/40 on desktop Chromium and iPad-sized WebKit. The working tree also held unrelated uncommitted edits to the Codex image adapter, Codex runtime, model generation service, and the web `package.json` (line endings only); they are not part of this goal and were never staged. The licence wording is present in `scene-setup-kit.md` and `docs/IMPLEMENTATION_HANDOFF.md`. |
 | B01 | VERIFIED | Schema: migration `20261210-stand-in-cast-v28` adds nullable `SceneInstances.PlaceholderIdentityMode`, `PlaceholderCharacterReferenceId`, `PlaceholderWardrobeReferenceId`, and `PlaceholderCardRole`. `BlockingCast.Validate` is now the one identity rule for Sketch blockers and scene stand-ins. Only non-default values are stored, and switching away from Exact character drops the character. D: `SceneStandInCastTests` (a cast person, an anonymous person, an uncast person, a Replace card, a Plate card, and a box survive a restart and a working-package import; the uncast person, the plate card, and the box describe with exactly their pre-cast JSON keys; ten refusals each leave the scene at its version: exact character with no character, unknown identity mode, unknown character id, another project's character, unknown appearance id, an over-long id, cast on a box, an appearance on a card, a card role on a person, an unknown card role), `SchemaMigrationTests.StandInCastV28UpgradesAWorkstationWhoseStandInsCannotBeCast` (old-schema upgrade with a pre-migration backup; existing people and cards come back uncast and kept), `unit/sceneCast.test.ts` (7). Package prerequisite: the import silently dropped every authority (export key `authorities`, import key `references`), so a cast could not survive a package. Fixed in `5d60a6d` with `PortableProjectTests.AWorkingPackageCarriesTheProjectsAuthoritiesWithTheirHistoryAndPictures`, which failed on the old import. Sabotage, each caught then restored: skipping the project check on cast authorities (refusal test), keeping a character on a non-exact figure in the service (round-trip test) and in the browser (unit test), and a migration that forgets one column (migration test). A: `e2e/scene-setup.spec.ts` cast journey on desktop Chromium and iPad-sized WebKit casts an exact character with an appearance, sees the service refuse an exact character with no character (version unchanged), makes a second figure anonymous, marks a card Replace, saves, reloads to the same controls, then uncasts the figure and keeps its costume. Screenshots `scene-cast.png` and `scene-cast-controls.png`. Backend 447/447. Frontend `check` passes with 97/97 unit tests. `e2e/scenes.spec.ts` plus `e2e/scene-setup.spec.ts`: 42/42 on desktop and tablet. The unrelated uncommitted edits noted in B00 were still in the working tree. Agent read context does not report the cast yet; that is B04. |
-| B02 | NOT_STARTED | |
+| B02 | VERIFIED | `GET /api/scene-stills/{bindingId}/blocking` (`SceneBlockingService`) derives the contract from the binding's frozen snapshot only, and `GET /api/shots/{shotId}/scene-stills` lists a shot's stills, newest first. Geometry: `SceneFraming` mirrors the viewport: the orbit camera (now one function, `orbitCameraPosition` in `sceneFraming.ts`, which the viewport uses), three.js's XYZ turns, near-plane cutting, and each pose's measured bounds. Shared fixture `fixtures/scene-blocking/projection.json`: nine pose extents and seven cases of eight corners (a centred figure, a turned seated figure, a box over the left edge, a box turned on three axes and stretched, an angled card, a box straddling the camera, a box behind it). Stated tolerance: 1e-5, scaled by the value, because six-decimal rounding grows for corners near the lens. `unit/sceneBlocking.test.ts` holds the fixture to three.js and `buildMannequin`; `SceneBlockingTests` holds the service to the fixture. D: a figure across each of the four frame edges is cut by that edge only; ten turns cover all six facing sectors; a figure tipped face up or down has no facing; a wall running past the lens reaches the frame edge; an object beside the frame is left out; the text states crops, motion, and a prone figure's head, and never invents a missing character. The API journey (two cast people, a Replace card, a Plate card, a library model, a crate behind the camera, a floor) returns byte-identical JSON twice, after a later scene edit, and after a restart; reading creates no job, manifest, candidate, or binding; an unknown id and another project's still are not found. `SketchBlockingContractTests` pinned Sketch's contract text before its identity and clothing words moved into `BlockingCast`, and passes after. Sabotage, each caught then restored: Euler order reversed; facing left and right swapped; the part behind the lens not marked; the near-plane cut skipped (missed at first, so `AWallRunningPastTheLensReachesTheFrameEdge` was added, which then caught it); Sketch's clothing words changed; another project's still readable; a plate card treated as replaced; in the browser, the orbit camera's yaw term changed. A: `e2e/blockout-to-frame.spec.ts` on desktop Chromium and iPad-sized WebKit stages two cast people and a crate, renders a still in the Scene workspace, and finds **What the generator will be told** in the shot inspector with the service's exact words. It moves the hero and renders again; the panel follows the newer still and the older still keeps its words. After a reload, no job, manifest, or candidate has appeared. Screenshots `blockout-contract-screen.png`, `blockout-contract-objects.png`, and `blockout-contract-words.png`; on a tablet the panel scrolls into the inspector drawer. Backend 468/468. Frontend `check` passes with 101/101 unit tests. `e2e/scenes.spec.ts`, `e2e/scene-setup.spec.ts`, and `e2e/blockout-to-frame.spec.ts`: 44/44 on desktop and tablet. The scope adjustment is recorded under B02 above. Limits: an object with a clip or motion is described at its saved placement, not where the still shows it at the still time, and the text says to follow the composition where they differ. Authority names are read when the contract is read; B03 freezes them into the manifest. A library model is framed by its stored profile, so a deleted model is left out. Agents cannot read the contract yet. The unrelated uncommitted edits noted in B00 were still in the working tree. |
 | B03 | NOT_STARTED | |
 | B04 | NOT_STARTED | |
 | B05 | NOT_STARTED | Needs install consent for the matting model and node pack. |
@@ -461,4 +469,5 @@ route an ordinary choice.
 
 ### Next action
 
-B02: a blocking contract derived from a scene still's frozen snapshot.
+B03: **Render from blockout** freezes a manifest from a scene still, with the D4
+engine choice and its reference capacity, and adds an unratified draft.

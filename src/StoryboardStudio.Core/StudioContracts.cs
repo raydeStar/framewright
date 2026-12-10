@@ -187,6 +187,39 @@ public sealed record SceneShotBindingSummary(
     string SnapshotHash, Guid StillAssetId, string StillAssetUrl, DateTimeOffset CreatedAt);
 
 /// <summary>
+/// One object as a scene still shows it, derived by the service from the
+/// still's frozen snapshot. Position and size are fractions of the frame (0,0
+/// top left) and describe the part the frame shows. <see cref="Cropped"/> names
+/// the frame edges the object crosses, and "camera" when part of it is behind
+/// the lens. Kind is the stand-in shape, or "Model" for a library model.
+/// </summary>
+public sealed record SceneBlockingObjectSummary(
+    Guid InstanceId, string Name, string Kind,
+    double CentreAcross, double CentreDown, double Width, double Height,
+    string[] Cropped,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Pose = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Facing = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FullBody = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
+    bool MovesDuringShot = false);
+
+/// <summary>An object of the saved scene that the still does not show, and why.</summary>
+public sealed record SceneBlockingOmissionSummary(Guid InstanceId, string Name, string Reason);
+
+/// <summary>
+/// What a render from this scene still would tell the generator about its
+/// objects: the frame-placed objects, the ones left out, the floor stand-ins,
+/// and the contract text. Derived from the binding's frozen snapshot only, so
+/// later scene edits never reach an older still; deriving it starts no work.
+/// </summary>
+public sealed record SceneBlockingContractSummary(
+    Guid BindingId, Guid SceneId, string SceneName, int SceneVersion, string ShotCode, string SnapshotHash,
+    SceneBlockingObjectSummary[] Objects, SceneBlockingOmissionSummary[] Omitted, string[] Grounds, string Contract);
+
+/// <summary>
 /// Starts a deterministic animated take from one accepted scene still. The
 /// binding is the immutable authority: it identifies the saved scene, shot,
 /// camera, timing, delivery format, and still the artist already approved.

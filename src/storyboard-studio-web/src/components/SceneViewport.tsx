@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { settleTransform, type HandleMode, type SceneInstanceTransform } from '../sceneTransforms'
 import { buildMannequin } from './sceneMannequin'
-import { frameGuide, framedFieldOfView } from '../sceneFraming'
+import { frameGuide, framedFieldOfView, orbitCameraPosition } from '../sceneFraming'
 import { ACESFilmicToneMapping, NoToneMapping, PCFShadowMap, PointLight } from 'three'
 import { sharpenTextures } from './textureQuality'
 // A skinned mesh cannot be cloned with Object3D.clone: the copies would share
@@ -208,15 +208,12 @@ export default function SceneViewport({ instances, camera, environment, selected
     // view exactly, so the stage's widened framing never reaches a still.
     let capturing = false
     const place = () => {
-      const { yaw, pitch, distance, target } = view.current
+      const { target } = view.current
       perspective.fov = capturing || !framingAspect.current
         ? view.current.fieldOfView
         : framedFieldOfView(view.current.fieldOfView, framingAspect.current, perspective.aspect)
       perspective.updateProjectionMatrix()
-      perspective.position.set(
-        target[0] + distance * Math.cos(pitch) * Math.sin(yaw),
-        target[1] + distance * Math.sin(pitch),
-        target[2] + distance * Math.cos(pitch) * Math.cos(yaw))
+      perspective.position.set(...orbitCameraPosition(view.current))
       perspective.lookAt(target[0], target[1], target[2])
       draw()
     }

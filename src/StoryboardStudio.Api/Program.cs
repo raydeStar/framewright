@@ -77,6 +77,7 @@ builder.Services.AddScoped<SceneDirectionService>();
 builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
 builder.Services.AddScoped<SceneShotService>();
+builder.Services.AddScoped<SceneBlockingService>();
 builder.Services.AddScoped<SceneRenderService>();
 builder.Services.AddSingleton<ISceneVideoEncoder, FfmpegSceneVideoEncoder>();
 // Blender is optional and found lazily, the first time the compiler is asked
@@ -689,6 +690,14 @@ app.MapPut("/api/scenes/{sceneId:guid}", async Task<IResult> (Guid sceneId, Save
 app.MapGet("/api/scenes/{sceneId:guid}/shot-stills", async (
     Guid sceneId, SceneShotService sceneShots, CancellationToken cancellationToken)
     => Results.Ok(await sceneShots.ListAsync(sceneId, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/scene-stills", async (
+    Guid shotId, SceneShotService sceneShots, CancellationToken cancellationToken)
+    => Results.Ok(await sceneShots.ListForShotAsync(shotId, cancellationToken)));
+// What a render from one scene still would be told about its objects. Read
+// only: it is derived from the still's frozen snapshot and starts no work.
+app.MapGet("/api/scene-stills/{bindingId:guid}/blocking", async Task<IResult> (
+    Guid bindingId, SceneBlockingService blocking, CancellationToken cancellationToken)
+    => ToHttpResult(await blocking.DeriveAsync(bindingId, cancellationToken)));
 app.MapPost("/api/scenes/{sceneId:guid}/shot-stills", async Task<IResult> (
     Guid sceneId, HttpContext context, SceneShotService sceneShots, CancellationToken cancellationToken) =>
 {

@@ -1,5 +1,5 @@
 import { Box3, BoxGeometry, CapsuleGeometry, Group, Mesh, SphereGeometry, type BufferGeometry, type Material } from 'three'
-import { PERSON_MODEL_HEIGHT, poseAngles, type PersonJoint } from '../scenePoses'
+import { PERSON_MODEL_HEIGHT, poseAngles, type PersonJoint } from '../scenePoses.ts'
 
 /**
  * A simple posable figure for blocking: capsules on a joint tree, posed from a

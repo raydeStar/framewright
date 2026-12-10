@@ -2315,13 +2315,8 @@ public sealed class StudioRepository(
 
             var character = item.CharacterReferenceId is not null && authorityNames.TryGetValue(item.CharacterReferenceId, out var characterName) ? characterName : null;
             var wardrobe = item.WardrobeReferenceId is not null && authorityNames.TryGetValue(item.WardrobeReferenceId, out var wardrobeName) ? wardrobeName : null;
-            var identity = item.IdentityMode switch
-            {
-                "Exact character" when character is not null => $"preserve the exact identity from {character}",
-                "Anonymous" => "keep the face unreadable or anonymous",
-                _ => "create a distinct original person; do not copy a face from wardrobe, role, pose, or style references"
-            };
-            var clothing = wardrobe is null ? "use wardrobe described by the shot" : $"use {wardrobe} for clothing, equipment, insignia, and demeanor only";
+            var identity = BlockingCast.IdentityDirection(item.IdentityMode, character);
+            var clothing = BlockingCast.ClothingDirection(wardrobe);
             var visibility = item.FullBody ? "REQUIRED: keep the entire figure visible from head to toe with no cropped limbs" : "the figure may be cropped only as implied by the blocker";
             return $"- Human {index + 1}{(item.Label.Length > 0 ? $" '{item.Label}'" : string.Empty)}: {position}; {item.Pose.ToLowerInvariant()} pose; facing {item.Facing.ToLowerInvariant()}; {item.Build.ToLowerInvariant()} build; {identity}; {clothing}; {visibility}. Match the articulated silhouette and limb directions in the composition guide.";
         });

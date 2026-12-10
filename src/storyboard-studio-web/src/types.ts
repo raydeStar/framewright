@@ -224,6 +224,25 @@ export interface SceneShotBindingSummary {
   deliveryWidth: number; deliveryHeight: number; framesPerSecond: number; colorSpace: string
   snapshotHash: string; stillAssetId: string; stillAssetUrl: string; createdAt: string
 }
+/**
+ * One object as a scene still shows it, worked out by the service from the
+ * still's frozen snapshot. Placement and size are fractions of the frame
+ * (0,0 top left) for the part the frame shows; cropped names the frame edges
+ * it crosses, and 'camera' when part of it is behind the lens.
+ */
+export interface SceneBlockingObjectSummary {
+  instanceId: string; name: string; kind: ScenePlaceholderSummary['shape'] | 'Model'
+  centreAcross: number; centreDown: number; width: number; height: number; cropped: string[]
+  pose?: string; facing?: string | null; fullBody?: boolean
+  identityMode?: string; characterReferenceId?: string; wardrobeReferenceId?: string; cardRole?: string
+  movesDuringShot: boolean
+}
+/** What a render from one scene still would tell the generator about its objects. Read-only. */
+export interface SceneBlockingContractSummary {
+  bindingId: string; sceneId: string; sceneName: string; sceneVersion: number; shotCode: string; snapshotHash: string
+  objects: SceneBlockingObjectSummary[]; omitted: { instanceId: string; name: string; reason: string }[]
+  grounds: string[]; contract: string
+}
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {
   jobId: string; manifestId: string; bindingId: string

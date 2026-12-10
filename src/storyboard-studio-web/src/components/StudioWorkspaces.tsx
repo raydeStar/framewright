@@ -4,6 +4,7 @@ import { studioApi } from '../api'
 import { canvasToPngBlob } from '../canvasExport'
 import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
+import BlockoutContract from './BlockoutContract'
 import CameraMoveEndpoints from './CameraMoveEndpoints'
 import FilmExportDialog from './FilmExportDialog'
 import Artwork from './Artwork'
@@ -799,6 +800,7 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
           {intentError && <p className="form-error" role="alert">{intentError}</p>}
           <div className={`intent-edit-actions ${intentDirty ? 'visible' : ''}`} aria-live="polite"><span>{archivedPreview ? 'Archived contract is read-only' : intentDirty ? 'Unsaved intent changes' : 'Intent is saved'}</span><button className="secondary compact" onClick={resetIntent} disabled={!intentDirty || intentSaving || archivedPreview}>Reset</button><button className="primary compact" onClick={() => void saveIntent()} disabled={!intentDirty || intentSaving || generationBusy || archivedPreview}>{intentSaving ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}{intentSaving ? 'Saving…' : 'Save intent'}</button></div>
           <button className="codex-note" onClick={onAskCodex} disabled={codexBusy || archivedPreview}><Sparkles size={17} /><span><strong>{codexBusy ? 'Codex is reviewing…' : archivedPreview ? 'Promote before refining' : 'Ask Codex to refine the shot'}</strong><small>{archivedPreview ? 'Codex actions apply only to the live working head' : 'Directing, pacing, camera language'}</small></span><ArrowRight size={16} /></button>
+          <BlockoutContract shotId={shot.id} shotVersion={shot.version} references={studio.references} />
         </>}
         {tab === 'refs' && <>
           {archivedPreview && <ArchivedContractNotice version={displayedVersion} />}
