@@ -100,6 +100,7 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
   const [endpoint, setEndpoint] = useState('')
   const [imagesEnabled, setImagesEnabled] = useState(false)
   const [videoEnabled, setVideoEnabled] = useState(false)
+  const [cutoutEnabled, setCutoutEnabled] = useState(false)
   const [codexOneClick, setCodexOneClick] = useState(false)
   const [loadError, setLoadError] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -110,17 +111,17 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
 
   const adopt = (next: GenerationSetup) => {
     setSetup(next)
-    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled)
+    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled)
     setCodexOneClick(next.codex.oneClickImages)
   }
   useEffect(() => { studioApi.generationSetup().then(adopt).catch(reason => setLoadError(reason instanceof Error ? reason.message : 'Could not read the generation settings.')) }, [])
 
-  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || codexOneClick !== setup!.codex.oneClickImages)
+  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || codexOneClick !== setup!.codex.oneClickImages)
   const editable = Boolean(setup?.canManageHere)
   const save = async () => {
     setSaving(true); setSaveError(undefined); setSaved(false)
     try {
-      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, codexOneClickImages: codexOneClick }))
+      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, codexOneClickImages: codexOneClick }))
       setSaved(true); onChanged()
     } catch (reason) { setSaveError(reason instanceof Error ? reason.message : 'Could not save the generation settings.') }
     finally { setSaving(false) }
@@ -151,6 +152,8 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
         {lockedNote(setup?.comfyUi.locked, 'imagesEnabled')}
         <Toggle label="Make video with ComfyUI" detail="Turns an approved frame into a short video take. Needs the video workflow and models in ComfyUI." checked={videoEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'videoEnabled')} onChange={value => { setVideoEnabled(value); setSaved(false) }} />
         {lockedNote(setup?.comfyUi.locked, 'videoEnabled')}
+        <Toggle label="Cut out backgrounds with ComfyUI" detail="Adds Cut out to library pictures: a new revision with a transparent background, made when you press it. Needs birefnet.safetensors (MIT, 444 MB) in ComfyUI/models/background_removal." checked={cutoutEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'cutoutEnabled')} onChange={value => { setCutoutEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'cutoutEnabled')}
       </div>
     </IntegrationCard>}
     {codex && <IntegrationCard integration={codex}>

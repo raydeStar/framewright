@@ -22,7 +22,7 @@ public sealed record ComfyUiWorkflowReadiness(
 /// offers. The same list is what ComfyUI validates a prompt against.
 /// Read-only: it never uploads, submits, or touches the queue.
 /// </summary>
-public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfiguration configuration, WorkflowLibrary? library = null)
+public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfiguration configuration, WorkflowLibrary? library = null, GenerationSettingsStore? settings = null)
 {
     private static readonly (string Key, string Route, string Kind)[] Routes =
     [
@@ -40,7 +40,7 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
         var results = new List<ComfyUiWorkflowReadiness>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var unanswered = false;
-        foreach (var (key, route, kind) in Routes)
+        foreach (var (key, route, kind) in ConfiguredRoutes())
         {
             if (ComfyUi.ResolveWorkflowPath(configuration[key]) is not { } path || !seen.Add(path)) continue;
             // Once ComfyUI stops answering, asking again per workflow only adds waiting.
@@ -51,6 +51,15 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
             results.Add(result);
         }
         return results;
+    }
+
+    // An optional route joins the check once the artist turns it on, so an
+    // installation that never cuts anything out is not told it lacks a model.
+    private IEnumerable<(string Key, string Route, string Kind)> ConfiguredRoutes()
+    {
+        foreach (var route in Routes) yield return route;
+        if (settings?.ComfyUiCutoutEnabled ?? configuration.GetValue(GenerationSettingsStore.ComfyUiCutoutKey, false))
+            yield return (ComfyUiCutoutAdapter.WorkflowKey, ComfyUiCutoutAdapter.RouteName, "Image");
     }
 
     /// <summary>Checks one workflow file, as the preflight does for the packet it is about to send.</summary>
@@ -205,6 +214,7 @@ internal static class ComfyUiModelFolders
         ("LoraLoaderModelOnly" or "LoraLoader", "lora_name") => "loras",
         ("CheckpointLoaderSimple", "ckpt_name") => "checkpoints",
         ("UpscaleModelLoader", "model_name") => "upscale_models",
+        ("LoadBackgroundRemovalModel", "bg_removal_name") => "background_removal",
         _ => null
     };
 

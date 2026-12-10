@@ -62,6 +62,23 @@
       "maxReferenceImages": 2
     },
     {
+      "id": "cutout",
+      "name": "ComfyUI Cut Out",
+      "file": "cutout.json",
+      "kind": "Image",
+      "configKey": "Integrations:ComfyUi:CutoutWorkflowPath",
+      "summary": "Removes the background from one library picture with ComfyUI's own background removal nodes and BiRefNet, and returns the same picture with a transparent background. Off until the artist turns it on in Production setup; needs birefnet.safetensors (MIT, 444 MB) in ComfyUI/models/background_removal.",
+      "requiredPlaceholders": ["{{INPUT_IMAGE}}"],
+      "optionalPlaceholders": [],
+      "requiredNodeTypes": ["LoadImage", "LoadBackgroundRemovalModel", "RemoveBackground", "InvertMask", "JoinImageWithAlpha", "SaveImage"],
+      "requiredModels": {
+        "LoadBackgroundRemovalModel.bg_removal_name": "birefnet.safetensors"
+      },
+      "outputs": "image",
+      "capabilities": ["cutout"],
+      "maxReferenceImages": 0
+    },
+    {
       "id": "fast-draft",
       "name": "ComfyUI Image Edit",
       "file": "fast-draft.json",

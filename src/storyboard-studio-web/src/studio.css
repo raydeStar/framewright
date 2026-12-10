@@ -1054,6 +1054,18 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
 .model-from-reference button { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: var(--text); font-size: var(--text-2xs); font-weight: 650; cursor: pointer; }
 .model-from-reference button:disabled { opacity: .55; cursor: not-allowed; }
 .model-from-reference .model-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--quiet); font-size: var(--text-2xs); line-height: 1.4; }
+/* Cut out sits beside Make a 3D model and looks the same. */
+.cutout-picture { display: grid; gap: 7px; margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); }
+.cutout-picture h3 { margin: 0; font-size: var(--text-xs); }
+.cutout-picture button { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border-radius: 6px; font-size: var(--text-2xs); font-weight: 650; cursor: pointer; }
+.cutout-picture button:disabled { opacity: .55; cursor: not-allowed; }
+.cutout-picture .model-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--quiet); font-size: var(--text-2xs); line-height: 1.4; }
+.cutout-picture .cutout-import-note { display: block; }
+.cutout-missing { margin: 0; padding-left: 18px; font-size: var(--text-2xs); line-height: 1.5; }
+.cutout-missing code { font-size: inherit; }
+/* A checkerboard behind each picture in the image stage, so a transparent
+   background reads as transparent. An opaque picture covers it entirely. */
+.image-revision-canvas img, .image-compare img { background: repeating-conic-gradient(#2b3430 0 25%, #1b2120 0 50%) 0 0 / 16px 16px; }
 /* Preparing a runtime derivative, and the comparison that decides about it. */
 .model-preparation { display: grid; gap: 7px; }
 .model-preparation h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--text-xs); }

@@ -93,6 +93,15 @@ public sealed class WorkflowLibraryTests
             Assert.False(result.Valid);
             Assert.Contains(result.Problems, problem => problem.Contains("requires {{INPUT_IMAGE}}"));
             Assert.Contains(result.Problems, problem => problem.Contains("only has 0 reference placeholders"));
+
+            // A cut out works on the picture it is given, so it must be able to receive one.
+            File.WriteAllText(Path.Combine(root, "blind-cutout.json"),
+                """{"1":{"class_type":"SaveImage","inputs":{"filename_prefix":"x"}}}""");
+            var cutout = new WorkflowEntry("blind-cutout", "Blind cut out", "blind-cutout.json", "Image",
+                "Integrations:ComfyUi:CutoutWorkflowPath", "", [], [], ["SaveImage"], [], "image", ["cutout"], 0);
+            var blind = new WorkflowLibrary(root).Validate(cutout);
+            Assert.False(blind.Valid);
+            Assert.Contains(blind.Problems, problem => problem.Contains("requires {{INPUT_IMAGE}}"));
         }
         finally { Directory.Delete(root, recursive: true); }
     }

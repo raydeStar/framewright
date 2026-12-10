@@ -380,6 +380,16 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
 
   const selected = useMemo(() => scene?.instances.find(item => item.id === selectedId), [scene, selectedId])
   const reference = useMemo(() => references.find(asset => asset.id === referenceId), [references, referenceId])
+  // Revisions of one picture share its name, so a picture in a stack says
+  // which version it is and whether it is the current one: a cut out and the
+  // picture it came from are otherwise the same line.
+  const pictureLabel = useMemo(() => {
+    const stacks = new Map<string, number>()
+    for (const image of references) if (image.revisionFamilyId) stacks.set(image.revisionFamilyId, (stacks.get(image.revisionFamilyId) ?? 0) + 1)
+    return (image: AssetSummary) => image.revisionFamilyId && (stacks.get(image.revisionFamilyId) ?? 0) > 1
+      ? `${image.displayName} · v${image.revisionNumber ?? 1}${image.isCurrentRevision ? ' · current' : ''}`
+      : image.displayName
+  }, [references])
   const shot = useMemo(() => studio.shots.find(candidate => candidate.id === shotId), [shotId, studio.shots])
   const shotEnd = shot ? shotStart + shot.durationFrames / studio.project.framesPerSecond : shotStart
   const approvedBinding = useMemo(() => shotBindings.find(binding =>
@@ -705,7 +715,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                 <label>Add image card<select aria-label="Add image card" value="" disabled={busy || references.length === 0}
                   onChange={event => { const image = references.find(item => item.id === event.target.value); if (image) addImageCard(image) }}>
                   <option value="">{references.length === 0 ? 'No pictures in the library yet' : 'Choose a picture…'}</option>
-                  {references.map(image => <option key={image.id} value={image.id}>{image.displayName}</option>)}
+                  {references.map(image => <option key={image.id} value={image.id}>{pictureLabel(image)}</option>)}
                 </select></label>
               </div>
               <div className="scene-add">
@@ -724,7 +734,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
               <label>Name<input aria-label="Object name" value={selected.name} maxLength={120}
                 onChange={event => editInstance(selected.id, item => ({ ...item, name: event.target.value }))} /></label>
               <p className="model-note">{selected.placeholder?.shape === 'Card'
-                ? `Image card · ${references.find(image => image.id === selected.placeholder!.imageAssetId)?.displayName ?? 'picture not in the library list'}${selected.placeholder.imageUrl ? '' : ' · picture unavailable, shown blank'}`
+                ? `Image card · ${(() => { const image = references.find(item => item.id === selected.placeholder!.imageAssetId); return image ? pictureLabel(image) : 'picture not in the library list' })()}${selected.placeholder.imageUrl ? '' : ' · picture unavailable, shown blank'}`
                 : selected.placeholder
                 ? `${selected.placeholder.shape} stand-in · ${selected.placeholder.size.map(value => value.toFixed(2)).join(' × ')} m${selected.role ? ` · planned as ${selected.role}` : ''}`
                 : `${selected.assetName} · revision ${selected.revisionNumber}${selected.available ? '' : ' · model unavailable, shown as a placeholder'}`}

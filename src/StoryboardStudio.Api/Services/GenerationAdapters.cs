@@ -1053,7 +1053,7 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
         }
     }
 
-    private static bool TryFindImage(JsonElement history, string promptId, out (string FileName, string Subfolder, string Type) file)
+    internal static bool TryFindImage(JsonElement history, string promptId, out (string FileName, string Subfolder, string Type) file)
     {
         file = default;
         if (!history.TryGetProperty(promptId, out var entry) || !entry.TryGetProperty("outputs", out var outputs)) return false;

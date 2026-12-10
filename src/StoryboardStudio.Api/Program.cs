@@ -114,6 +114,7 @@ builder.Services.AddScoped<MusicGenerationService>();
 builder.Services.AddScoped<MusicCompositionService>();
 builder.Services.AddScoped<AudioGenerationJobService>();
 builder.Services.AddScoped<AssetImageGenerationService>();
+builder.Services.AddScoped<ImageCutoutService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -124,6 +125,7 @@ if (builder.Configuration.GetValue("Integrations:ComfyUi:LiveProgress", true))
 builder.Services.AddSingleton<IGenerationAdapter, LocalProofGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiVideoGenerationAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiCutoutAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
@@ -509,6 +511,19 @@ app.MapPost("/api/assets/generate-image", async Task<IResult> (
 {
     if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
     var result = await generation.EnqueueAsync(request, cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
+// Cut out: what it can do for this picture (asking ComfyUI's own lists, read
+// only), and the explicit click that queues it. The picture stays in its stack.
+app.MapGet("/api/assets/{assetId:guid}/cutout-readiness", async Task<IResult> (Guid assetId, ImageCutoutService cutouts, CancellationToken cancellationToken)
+    => ToHttpResult(await cutouts.ReadinessAsync(assetId, cancellationToken)));
+app.MapPost("/api/assets/{assetId:guid}/cutout", async Task<IResult> (
+    Guid assetId, ImageCutoutService cutouts, GenerationJobSignal queue, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var result = await cutouts.EnqueueAsync(assetId, cancellationToken);
     if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
     await queue.QueueAsync(result.Value.Id, cancellationToken);
     return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);

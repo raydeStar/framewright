@@ -1,5 +1,44 @@
 # Framewright implementation handoff
 
+## Cut out a picture (2026-12-10)
+
+- **Cut out** in the image inspector (`CutOutPicture.tsx`) asks
+  `GET /api/assets/{assetId}/cutout-readiness` what it can do, then queues one
+  job on an explicit click: `POST /api/assets/{assetId}/cutout` (studio header
+  required). The answer is `Ready`, `Off`, `NeedsSetup`, `Missing` (with each
+  missing file and its `models/` folder), `Unknown` (ComfyUI did not answer),
+  or `NotAPicture`. Asking only reads ComfyUI's `/object_info`; nothing is
+  uploaded until the click.
+- `ImageCutoutService` refuses a model or other non-picture (400), an unknown
+  id (404), and anything not `Ready` (409), creating nothing. A second click
+  while a cut out of the same picture is queued or running is refused too.
+- `ComfyUiCutoutAdapter` (`comfyui-cutout`, purpose `Cutout`, route FastDraft)
+  binds the picture into `workflows/cutout.json`, persists the prompt id
+  before polling, and reconnects to it after a restart. It refuses a result
+  that is not a PNG, has no alpha (colour type 4 or 6, or a `tRNS` chunk), or
+  is not the picture's size; nothing reaches Assets then. No engine picker
+  lists it, and the general image route refuses it.
+- The job runs through `AssetImageGenerationService` (kind `Cut out`): the
+  packet freezes the picture by hash as the composition and the parent, and
+  the result becomes the current revision of the same stack. The revision's
+  prompt is the lineage: "Cut out of v{n} ({hash[..12]}): background removed
+  by ComfyUI with birefnet.safetensors." The picture it came from stays in
+  the stack, unchanged.
+- The panel follows its job: when it finishes, the open stack reloads and
+  shows the new revision; when it fails, the panel says why. Import revision
+  still takes a PNG that already has transparency.
+- Settings: `Integrations:ComfyUi:CutoutEnabled` (off) and
+  `CutoutWorkflowPath`. Production setup has its own switch
+  (`GenerationSetupChange.ComfyUiCutoutEnabled`; a caller that leaves it out
+  keeps the saved value, and an environment variable or launch option locks
+  it). Once it is on, the connection test lists the Cut out workflow.
+- The image stage draws a checkerboard behind each picture, and the scene's
+  image card list labels the revisions of one picture `· v{n}` and
+  `· current`.
+- `workflows/cutout.json` is on the reviewed list in `.gitignore`.
+- Not done: installing the model (consent needed), the live canary, and the
+  artist's look at the edges.
+
 ## Video from two blockout frames (2026-12-10)
 
 - **Render end to match.** On a scene still, the blocking panel's render block

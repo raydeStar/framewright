@@ -142,6 +142,42 @@ public sealed class GenerationSetupTests
     }
 
     [Fact]
+    public void TheCutOutSwitchIsOffByDefaultKeptWhenACallerLeavesItOutAndLockedFromOutside()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-cutout-switch", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Studio:DataRoot"] = dataRoot })
+                .Build();
+            var store = new GenerationSettingsStore(configuration, new TestEnvironment(dataRoot));
+            Assert.False(store.ComfyUiCutoutEnabled);
+            Assert.Null(store.Save(new GenerationSetupChange("http://127.0.0.1:8188", false, false, false, ComfyUiCutoutEnabled: true)));
+            Assert.True(store.ComfyUiCutoutEnabled);
+            // A caller written before the switch existed does not turn it off.
+            Assert.Null(store.Save(new GenerationSetupChange("http://127.0.0.1:8188", true, false, false)));
+            Assert.True(store.ComfyUiCutoutEnabled);
+            Assert.True(new GenerationSettingsStore(configuration, new TestEnvironment(dataRoot)).Describe(true).ComfyUi.CutoutEnabled);
+            Assert.Null(store.Save(new GenerationSetupChange("http://127.0.0.1:8188", true, false, false, ComfyUiCutoutEnabled: false)));
+            Assert.False(store.ComfyUiCutoutEnabled);
+
+            var locked = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Studio:DataRoot"] = dataRoot })
+                .AddCommandLine(["--Integrations:ComfyUi:CutoutEnabled=false"])
+                .Build();
+            var fixedStore = new GenerationSettingsStore(locked, new TestEnvironment(dataRoot));
+            Assert.Null(fixedStore.Save(new GenerationSetupChange("http://127.0.0.1:8188", true, false, false, ComfyUiCutoutEnabled: true)));
+            Assert.False(fixedStore.ComfyUiCutoutEnabled);
+            Assert.Contains("cutoutEnabled", fixedStore.Describe(true).ComfyUi.Locked);
+        }
+        finally
+        {
+            Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AnUnreadableSettingsFileFailsClosed()
     {
         var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-generation-corrupt", Guid.NewGuid().ToString("N"));

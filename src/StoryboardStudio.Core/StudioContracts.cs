@@ -51,7 +51,9 @@ public enum GenerationPurpose
 {
     Draft,
     Final,
-    Video
+    Video,
+    // A library picture with its background removed; never a shot render.
+    Cutout
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
