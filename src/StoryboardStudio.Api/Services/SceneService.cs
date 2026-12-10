@@ -198,6 +198,9 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             record.PlaceholderCharacterReferenceId = cast.CharacterReferenceId;
             record.PlaceholderWardrobeReferenceId = cast.WardrobeReferenceId;
             record.PlaceholderCardRole = cast.CardRole;
+            // A custom pose is kept whole and rounded; turns that match the preset store nothing.
+            record.PlaceholderJointsJson = instance.Placeholder?.Shape == "Person"
+                ? PersonPose.ToJson(PersonPose.Normalize(instance.Placeholder.Pose, instance.Placeholder.Joints)) : null;
             record.Name = instance.Name.Trim();
             record.SortOrder = order++;
             record.PositionX = instance.Position[0]; record.PositionY = instance.Position[1]; record.PositionZ = instance.Position[2];
@@ -328,7 +331,8 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
         if (shape == "Person") return new ScenePlaceholderSummary(shape, size, row.PlaceholderPose ?? "Neutral",
             IdentityMode: row.PlaceholderIdentityMode,
             CharacterReferenceId: row.PlaceholderCharacterReferenceId,
-            WardrobeReferenceId: row.PlaceholderWardrobeReferenceId);
+            WardrobeReferenceId: row.PlaceholderWardrobeReferenceId,
+            Joints: PersonPose.FromJson(row.PlaceholderJointsJson));
         if (shape != "Card" || row.PlaceholderImageAssetId is not { } imageId) return new ScenePlaceholderSummary(shape, size);
         var image = assetRecords.FirstOrDefault(x => x.Id == imageId);
         var present = image is not null && assets.StoredFileExists(image.StoragePath);
@@ -499,6 +503,9 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             return "Only an image card is kept as a plate or replaced.";
         if (placeholder.CardRole is { } role && role is not (PlateCard or ReplaceCard))
             return $"An image card is either {PlateCard} or {ReplaceCard}.";
+        if (placeholder.Shape != "Person" && placeholder.Joints is not null)
+            return "Only a Person stand-in has joints to pose.";
+        if (PersonPose.Validate(placeholder.Joints) is { } jointsError) return jointsError;
         return null;
     }
 

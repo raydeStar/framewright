@@ -718,4 +718,77 @@ public sealed class SchemaMigrationTests
             if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task StandInJointsV30UpgradesAWorkstationWhosePeopleCannotHoldACustomPose()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-schema-joints", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        var databasePath = Path.Combine(dataRoot, "test.db");
+        var camera = new SceneCameraSummary(0.9, 0.42, 6, [0, 0.5, 0], 38);
+        var lighting = new SceneEnvironmentSummary(2.2, 0.8, 0.9, 1.4);
+        var porter = new ScenePlaceholderSummary("Person", [0.5, 1.75, 0.3], "Seated");
+
+        try
+        {
+            Guid sceneId;
+            var personId = Guid.NewGuid();
+            using (var baselineFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var baselineClient = baselineFactory.CreateClient())
+            {
+                var created = await baselineClient.PostAsJsonAsync("/api/scenes", new { name = "Before joints" });
+                created.EnsureSuccessStatusCode();
+                sceneId = (await created.Content.ReadFromJsonAsync<SceneSummary>())!.Id;
+                (await baselineClient.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(1, "Before joints", camera, lighting,
+                [
+                    new SaveSceneInstanceRequest(personId, null, "Porter", [0, 0.875, 0], [0, 0, 0], [1, 1, 1], porter),
+                ]))).EnsureSuccessStatusCode();
+            }
+
+            // Reproduce a workstation that recorded v29 and never saw v30.
+            await using (var legacy = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                await legacy.OpenAsync();
+                await using var downgrade = legacy.CreateCommand();
+                downgrade.CommandText = """
+                    DELETE FROM "SchemaMigrations" WHERE "Id" = '20261210-stand-in-joint-pose-v30';
+                    ALTER TABLE "SceneInstances" DROP COLUMN "PlaceholderJointsJson";
+                    """;
+                await downgrade.ExecuteNonQueryAsync();
+            }
+
+            using (var upgradedFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var upgradedClient = upgradedFactory.CreateClient())
+            {
+                Assert.Equal(HttpStatusCode.OK, (await upgradedClient.GetAsync("/health/ready")).StatusCode);
+                // The porter from before comes back seated, as a preset.
+                var scene = (await upgradedClient.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!;
+                var person = Assert.Single(scene.Instances, x => x.Id == personId).Placeholder!;
+                Assert.Equal("Seated", person.Pose);
+                Assert.Null(person.Joints);
+
+                // And the upgraded figure can be posed joint by joint at once.
+                var joints = PersonPose.Joints.ToDictionary(x => x, x => PersonPose.PresetTurn("Seated", x).ToArray());
+                joints["neck"] = [0, 0.6, 0];
+                var saved = await upgradedClient.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(scene.Version, scene.Name, camera, lighting,
+                [
+                    new SaveSceneInstanceRequest(personId, null, "Porter", [0, 0.875, 0], [0, 0, 0], [1, 1, 1], porter with { Joints = joints }),
+                ]));
+                Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+                var reopened = (await upgradedClient.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!;
+                Assert.Equal([0, 0.6, 0], Assert.Single(reopened.Instances).Placeholder!.Joints!["neck"]);
+            }
+
+            await using var verified = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            await verified.OpenAsync();
+            await using var ledger = verified.CreateCommand();
+            ledger.CommandText = "SELECT COUNT(*) FROM \"SchemaMigrations\" WHERE \"Id\" = '20261210-stand-in-joint-pose-v30';";
+            Assert.Equal(1L, (long)(await ledger.ExecuteScalarAsync() ?? 0L));
+            Assert.NotEmpty(Directory.EnumerateFiles(dataRoot, "*stand-in-joint-pose-v30*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
 }

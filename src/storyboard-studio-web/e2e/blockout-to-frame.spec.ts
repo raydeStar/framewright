@@ -115,6 +115,130 @@ test('an agent casts the people it plans, and the artist builds the same cast pl
 })
 
 /** The shim the scene journeys use. It proves the contract, not native host support. */
+test('a person stand-in is posed joint by joint, with a handle or from the keyboard, and the pose is saved, reopened, and told', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page, [/due to access control checks/, /TypeError: Load failed/])
+  await page.goto('/')
+  const studio = await (await page.request.get('/api/studio')).json() as { shots: { id: string }[] }
+  const shot = studio.shots[0]
+  // The inspection camera faces the figure, so each limb is in clear view.
+  const created = await newScene(page)
+  const scene = await saveScene(page, { ...created, camera: { yaw: 0, pitch: 0.1, distance: 4, target: [0, 0.9, 0], fieldOfView: 40 } }, [
+    { name: 'Signaller', position: [0, 0.875, 0], rotation: [0, 0, 0], placeholder: { shape: 'Person', size: [0.5, 1.75, 0.3], pose: 'Pointing' } },
+  ])
+  const objects = page.getByTestId('scene-objects')
+  await objects.getByRole('button', { name: /Signaller/ }).click()
+  const handles = page.getByRole('group', { name: 'Object handles' })
+  const stage = page.getByTestId('scene-stage')
+  const joints = page.getByTestId('scene-joints')
+  const words = joints.getByTestId('scene-pose-words')
+  const jointField = joints.getByLabel('Pose joint')
+  const turnField = (axis: string) => joints.getByLabel(`Joint turn ${axis}`, { exact: true })
+  const placement = page.getByTestId('scene-placement')
+  const placed = async () => Promise.all(['position X', 'position Y', 'position Z', 'rotation Y'].map(label => placement.getByLabel(label, { exact: true }).inputValue()))
+  await expect(words).toContainText('Pointing preset')
+  await expect(joints.getByRole('button', { name: 'Reset to Pointing' })).toBeDisabled()
+  const before = await placed()
+
+  // Pose is offered only for a person, and puts the handle on one of its joints.
+  await handles.getByRole('button', { name: 'Pose' }).click()
+  await expect(handles.getByRole('button', { name: 'Pose' })).toHaveAttribute('aria-pressed', 'true')
+  // Keep the handle well away from the arm about to be clicked.
+  await jointField.selectOption('rightKnee')
+  await stage.scrollIntoViewIfNeeded()
+  await expect(stage).toHaveAttribute('data-limbs', /leftShoulder/)
+  const at = async (attribute: string) => JSON.parse((await stage.getAttribute(attribute))!) as unknown
+  const box = (await stage.boundingBox())!
+  // Clicking the upper arm chooses the shoulder that turns it.
+  const limbs = await at('data-limbs') as Record<string, [number, number]>
+  await page.mouse.click(box.x + limbs.leftShoulder[0], box.y + limbs.leftShoulder[1])
+  await expect(jointField).toHaveValue('leftShoulder')
+  await expect(handles.getByRole('button', { name: 'Pose' })).toHaveAttribute('aria-pressed', 'true')
+
+  // Grab the joint's handle and turn it, as an artist would.
+  await expect.poll(async () => {
+    const [x, y] = await at('data-handle') as [number, number]
+    return Math.hypot(x - limbs.leftShoulder[0], y - limbs.leftShoulder[1]) < 60
+  }, { message: 'the handle sits at the left shoulder' }).toBe(true)
+  const [x, y] = await at('data-handle') as [number, number]
+  await page.mouse.move(box.x + x, box.y + y)
+  await page.mouse.down()
+  for (let step = 1; step <= 8; step += 1) await page.mouse.move(box.x + x + 50 * step / 8, box.y + y + 20 * step / 8)
+  await page.mouse.up()
+  await expect(words).toContainText('Custom pose from Pointing: custom pose close to pointing, with the left arm moved')
+  await expect(joints.getByRole('button', { name: 'Reset to Pointing' })).toBeEnabled()
+  await expect(objects.getByRole('button', { name: /Signaller/ })).toContainText('custom pose')
+  // Turning a joint moves no part of the object's own placement.
+  expect(await placed()).toEqual(before)
+
+  // The same turn from the keyboard: the right elbow, bent by a typed angle.
+  // The drawn forearm moves with it.
+  await jointField.selectOption('rightElbow')
+  const straight = (await at('data-limbs') as Record<string, number[]>).rightElbow
+  await turnField('X').fill('-45')
+  await turnField('X').press('Tab')
+  await expect(words).toContainText('with the left arm and right arm moved')
+  await expect.poll(async () => (await at('data-limbs') as Record<string, number[]>).rightElbow, { message: 'the forearm is drawn bent' }).not.toEqual(straight)
+  const posedLimbs = await at('data-limbs') as Record<string, number[]>
+  await page.screenshot({ path: testInfo.outputPath('posed-figure.png') })
+
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-version')).toContainText(`Version ${scene.version + 1}`)
+  const saved = await (await page.request.get(`/api/scenes/${scene.id}`)).json() as Scene & { instances: { placeholder: { pose: string; joints?: Record<string, number[]> } }[] }
+  // A handle grab never orbits: the saved inspection camera is the one staged.
+  expect(saved.camera).toEqual(scene.camera)
+  const posed = saved.instances[0].placeholder
+  expect(posed.pose).toBe('Pointing')
+  expect(Object.keys(posed.joints!)).toEqual(['body', 'spine', 'neck', 'leftShoulder', 'leftElbow', 'rightShoulder', 'rightElbow', 'leftHip', 'leftKnee', 'rightHip', 'rightKnee'])
+  expect(posed.joints!.rightElbow).toEqual([-0.7854, 0, 0])
+  expect(posed.joints!.rightShoulder).toEqual([-1.5, 0, 0])
+  expect(posed.joints!.leftShoulder).not.toEqual([0, 0, 0.12])
+
+  // Reopened, the figure holds the same pose.
+  await page.reload()
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  await expect(page.getByTestId('scene-version')).toContainText(`Version ${saved.version}`)
+  await objects.getByRole('button', { name: /Signaller/ }).click()
+  await expect(words).toContainText('with the left arm and right arm moved')
+  await jointField.selectOption('rightElbow')
+  await expect(turnField('X')).toHaveValue('-45')
+  // And it is drawn as it was posed, limb for limb.
+  await handles.getByRole('button', { name: 'Pose' }).click()
+  await expect.poll(async () => {
+    const limbs = await at('data-limbs') as Record<string, number[]> | null
+    return !!limbs && Object.entries(posedLimbs).every(([joint, [x, y]]) => Math.abs(limbs[joint][0] - x) <= 2 && Math.abs(limbs[joint][1] - y) <= 2)
+  }, { message: 'the reopened figure is drawn in the saved pose' }).toBe(true)
+
+  // A still of it is told as the nearest preset and the limbs that moved.
+  const still = await renderStill(page, saved, shot.id)
+  const told = await blocking(page, still)
+  expect(told.contract).toContain("'Signaller': ")
+  expect(told.contract).toContain('a custom pose close to pointing, with the left arm and right arm moved')
+  await page.getByRole('button', { name: 'Shot', exact: true }).click()
+  const panel = page.getByTestId('blockout-contract')
+  // A shot with one still names it; with several, the newest is chosen first.
+  const choice = panel.getByLabel('Scene still for the blocking contract')
+  if (await choice.count()) await expect(choice).toHaveValue(still)
+  await expect(panel.locator('.blockout-objects > li').first()).toContainText('custom pose close to pointing, left arm, right arm moved')
+
+  // Reset gives the preset back. Choosing a preset is a whole pose too, so it
+  // lets go of any joint turns, and the figure saves as a bare name again.
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  await objects.getByRole('button', { name: /Signaller/ }).click()
+  await joints.getByRole('button', { name: 'Reset to Pointing' }).click()
+  await expect(words).toContainText('Pointing preset')
+  await turnField('X').fill('30')
+  await turnField('X').press('Tab')
+  await expect(words).toContainText('Custom pose from Pointing')
+  await page.getByLabel('Stand-in pose').selectOption('Kneeling')
+  await expect(words).toContainText('Kneeling preset')
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-version')).toContainText(`Version ${saved.version + 1}`)
+  const reset = await (await page.request.get(`/api/scenes/${scene.id}`)).json() as { instances: { placeholder: Record<string, unknown> }[] }
+  expect(reset.instances[0].placeholder.pose).toBe('Kneeling')
+  expect(Object.keys(reset.instances[0].placeholder)).toEqual(['shape', 'size', 'pose'])
+  verifyConsole()
+})
+
 async function withWebMcp(page: Page) {
   await page.addInitScript(() => {
     const tools = new Map<string, unknown>()

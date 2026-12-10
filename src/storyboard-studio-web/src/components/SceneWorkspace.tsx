@@ -4,7 +4,7 @@ import { studioApi } from '../api'
 import SceneLightingControls from './SceneLightingControls'
 import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
-import { PERSON_POSES } from '../scenePoses'
+import { JOINT_LABELS, PERSON_JOINTS, PERSON_POSES, poseWords, resolveTurns, turnJoint, type PersonJoint } from '../scenePoses'
 import { IDENTITY_MODES, castAppearances, castCharacters, castIsIncomplete, castPerson, cardRoleOf, describeCast, identityOf, setCardRole, type CardRole, type IdentityMode } from '../sceneCast'
 import type { AssetSummary, DirectorSceneView, ModelClipSummary, ReferenceSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
 
@@ -87,6 +87,8 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
   const [scene, setScene] = useState<SceneSummary>()
   const [models, setModels] = useState<AssetSummary[]>([])
   const [selectedId, setSelectedId] = useState<string>()
+  // The joint the Pose handle and the joint fields turn on a person stand-in.
+  const [poseJoint, setPoseJoint] = useState<PersonJoint>('rightShoulder')
   const [dirty, setDirty] = useState(false)
   // Opening another scene or starting a new one replaces the one on screen.
   // With unsaved edits that used to discard them without a word.
@@ -659,6 +661,9 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                 onSelect={setSelectedId}
                 onPlaceNote={placeNote}
                 onTransform={(instanceId, transform) => editInstance(instanceId, item => ({ ...item, ...transform }))}
+                onPose={(instanceId, joints) => editInstance(instanceId, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, joints } } : item)}
+                poseJoint={poseJoint}
+                onPoseJoint={setPoseJoint}
                 onCaptureReady={capture => setCaptureStill(() => capture)}
                 onCameraChange={(camera: SceneCameraSummary) => lookThrough && shotCamera
                   ? setShotCamera(settleCamera(camera))
@@ -679,7 +684,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                     <small>{instance.placeholder?.shape === 'Card'
                       ? 'Image card'
                       : instance.placeholder
-                      ? `${instance.placeholder.shape} stand-in`
+                      ? `${instance.placeholder.shape} stand-in${instance.placeholder.joints ? ' · custom pose' : ''}`
                       : `${instance.assetName} · v${instance.revisionNumber}${instance.available ? '' : ' · unavailable'}`}
                       {describeCast(instance.placeholder, studio.references) ? ` · ${describeCast(instance.placeholder, studio.references)}` : ''}
                       {instance.clip ? ` · ${instance.clip.clipName}` : instance.motion ? ' · turns on a pivot' : ''}</small>
@@ -763,11 +768,56 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
               {selected.placeholder?.shape === 'Person' && <label>Pose<select aria-label="Stand-in pose"
                 value={selected.placeholder.pose ?? 'Neutral'}
                 onChange={event => {
+                  // A preset is the whole pose: choosing one lets go of any joint turns.
                   const pose = event.target.value
-                  editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, pose } } : item)
+                  editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, pose, joints: null } } : item)
                 }}>
                 {PERSON_POSES.map(pose => <option key={pose} value={pose}>{pose}</option>)}
               </select></label>}
+
+              {/* Joint by joint, the same turns the Pose handle in the view makes,
+                  from the keyboard or a touch screen. */}
+              {selected.placeholder?.shape === 'Person' && (() => {
+                const shape = selected.placeholder
+                const preset = shape.pose ?? 'Neutral'
+                const turn = resolveTurns(preset, shape.joints)[poseJoint]
+                const degrees = (radians: number) => Math.round(radians * 1800 / Math.PI) / 10 + 0
+                return <div className="scene-joints" data-testid="scene-joints" role="group" aria-label="Pose joints">
+                  <p className="model-note" data-testid="scene-pose-words">{shape.joints
+                    ? `Custom pose from ${preset}: ${poseWords(preset, shape.joints)}. Choosing a preset replaces it.`
+                    : `${preset} preset. Turn a joint here, or with Pose in the view, to make it your own.`}</p>
+                  <label>Joint<select aria-label="Pose joint" value={poseJoint}
+                    onChange={event => setPoseJoint(event.target.value as PersonJoint)}>
+                    {PERSON_JOINTS.map(joint => <option key={joint} value={joint}>{JOINT_LABELS[joint]}</option>)}
+                  </select></label>
+                  <div className="scene-vector">
+                    <span>Turn (degrees)</span>
+                    <div>
+                      {[0, 1, 2].map(axis => <label key={axis}>{'XYZ'[axis]}
+                        <input type="number" step={5} min={-180} max={180} aria-label={`Joint turn ${'XYZ'[axis]}`}
+                          value={degrees(turn[axis])}
+                          onChange={event => {
+                            // An emptied field is mid-edit, not a turn back to zero.
+                            if (event.target.value.trim() === '') return
+                            const value = Number(event.target.value)
+                            if (!Number.isFinite(value)) return
+                            const radians = Math.max(-180, Math.min(180, value)) * Math.PI / 180
+                            editInstance(selected.id, item => {
+                              if (item.placeholder?.shape !== 'Person') return item
+                              const next = [...resolveTurns(item.placeholder.pose, item.placeholder.joints)[poseJoint]] as [number, number, number]
+                              next[axis] = radians
+                              return { ...item, placeholder: { ...item.placeholder, joints: turnJoint(item.placeholder.pose, item.placeholder.joints, poseJoint, next) } }
+                            })
+                          }} />
+                      </label>)}
+                    </div>
+                  </div>
+                  <button type="button" className="secondary compact" disabled={!shape.joints}
+                    onClick={() => editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, joints: null } } : item)}>
+                    Reset to {preset}
+                  </button>
+                </div>
+              })()}
 
               {/* Who the figure is, with the Sketch blocker's vocabulary. Casting
                   changes only what a render from this blockout is told; the

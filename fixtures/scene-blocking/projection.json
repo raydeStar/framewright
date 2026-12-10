@@ -1,5 +1,5 @@
 {
-  "description": "Shared by unit/sceneBlocking.test.ts (checked against three.js) and SceneBlockingTests.cs (checked against SceneFraming). Person extents are the posed figure's bounds at height 1; corners are a box's eight corners in camera space and, when in front of the camera, in frame fractions (0,0 top left).",
+  "description": "Shared by unit/sceneBlocking.test.ts (checked against three.js) and SceneBlockingTests.cs (checked against SceneFraming). Person extents are the posed figure's bounds at height 1; pose turns are each preset's XYZ turn at every joint, in radians; a custom pose is a turn at every joint, its bounds at height 1 measured as the viewport rests it (lowest point on the floor, centred over the preset it started from), and the preset it is told as with the limbs that differ; corners are a box's eight corners in camera space and, when in front of the camera, in frame fractions (0,0 top left).",
   "personExtents": {
     "Neutral": [-0.179659, -0.5, -0.090354, 0.179659, 0.5, 0.090354],
     "Walking": [-0.16509, -0.5, -0.265537, 0.16509, 0.492539, 0.265537],
@@ -11,6 +11,54 @@
     "Conversation": [-0.175121, -0.5, -0.16875, 0.175121, 0.5, 0.16875],
     "Prone": [-0.190173, -0.5, -0.611704, 0.190173, -0.302578, 0.611704]
   },
+  "poseTurns": {
+    "Neutral": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0, 0, 0.12], "leftElbow": [-0.1, 0, 0], "rightShoulder": [0, 0, -0.12], "rightElbow": [-0.1, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+    "Walking": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0.3, 0, 0.08], "leftElbow": [-0.2, 0, 0], "rightShoulder": [-0.35, 0, -0.08], "rightElbow": [-0.3, 0, 0], "leftHip": [-0.4, 0, 0], "leftKnee": [0.15, 0, 0], "rightHip": [0.3, 0, 0], "rightKnee": [0.35, 0, 0] },
+    "Running": { "body": [0, 0, 0], "spine": [0.2, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0.6, 0, 0.1], "leftElbow": [-1.2, 0, 0], "rightShoulder": [-0.7, 0, -0.1], "rightElbow": [-1.4, 0, 0], "leftHip": [-0.9, 0, 0], "leftKnee": [0.5, 0, 0], "rightHip": [0.5, 0, 0], "rightKnee": [1.3, 0, 0] },
+    "Seated": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, 0, 0], "leftShoulder": [-0.25, 0, 0.1], "leftElbow": [-0.9, 0, 0], "rightShoulder": [-0.25, 0, -0.1], "rightElbow": [-0.9, 0, 0], "leftHip": [-1.5707963267948966, 0, 0.05], "leftKnee": [1.5707963267948966, 0, 0], "rightHip": [-1.5707963267948966, 0, -0.05], "rightKnee": [1.5707963267948966, 0, 0] },
+    "Kneeling": { "body": [0, 0, 0], "spine": [0.05, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0, 0, 0.12], "leftElbow": [0, 0, 0], "rightShoulder": [0, 0, -0.12], "rightElbow": [0, 0, 0], "leftHip": [-1.4, 0, 0], "leftKnee": [1.45, 0, 0], "rightHip": [0.1, 0, 0], "rightKnee": [1.5707963267948966, 0, 0] },
+    "Pointing": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, -0.15, 0], "leftShoulder": [0, 0, 0.12], "leftElbow": [0, 0, 0], "rightShoulder": [-1.5, 0, 0], "rightElbow": [0, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+    "Reaching": { "body": [0, 0, 0], "spine": [-0.05, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0, 0, 0.12], "leftElbow": [0, 0, 0], "rightShoulder": [-2.9, 0, -0.1], "rightElbow": [0, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+    "Conversation": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, 0.2, 0], "leftShoulder": [-0.15, 0, 0.12], "leftElbow": [-0.6, 0, 0], "rightShoulder": [-0.35, 0, -0.15], "rightElbow": [-1.3, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+    "Prone": { "body": [1.5707963267948966, 0, 0], "spine": [0, 0, 0], "neck": [0, 0, 0], "leftShoulder": [-2.9, 0, 0.15], "leftElbow": [0, 0, 0], "rightShoulder": [-2.9, 0, -0.15], "rightElbow": [0, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] }
+  },
+  "customPoses": [
+    {
+      "name": "pointing with the left arm raised", "pose": "Pointing",
+      "joints": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, -0.15, 0], "leftShoulder": [-1.2, 0, 0.3], "leftElbow": [0, 0, 0], "rightShoulder": [-1.5, 0, 0], "rightElbow": [0, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+      "extents": [-0.157723, -0.5, -0.224582, 0.22079, 0.5, 0.224582], "nearest": "Pointing", "changed": ["left arm"]
+    },
+    {
+      "name": "neutral with a kick and a turned head", "pose": "Neutral",
+      "joints": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, 0.6, 0], "leftShoulder": [0, 0, 0.12], "leftElbow": [-0.1, 0, 0], "rightShoulder": [0, 0, -0.12], "rightElbow": [-0.1, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [-1, 0, 0], "rightKnee": [0.3, 0, 0] },
+      "extents": [-0.179659, -0.5, -0.090354, 0.179659, 0.5, 0.456907], "nearest": "Neutral", "changed": ["head", "right leg"]
+    },
+    {
+      "name": "seated leaning back with both arms out", "pose": "Seated",
+      "joints": { "body": [0, 0, 0], "spine": [-0.4, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0, 0, 1.4], "leftElbow": [-0.9, 0, 0], "rightShoulder": [0, 0, -1.4], "rightElbow": [-0.9, 0, 0], "leftHip": [-1.5707963267948966, 0, 0.05], "leftKnee": [1.5707963267948966, 0, 0], "rightHip": [-1.5707963267948966, 0, -0.05], "rightKnee": [1.5707963267948966, 0, 0] },
+      "extents": [-0.421653, -0.5, -0.347752, 0.421653, 0.23671, 0.219347], "nearest": "Seated", "changed": ["torso", "left arm", "right arm"]
+    },
+    {
+      "name": "started neutral, moved to running but for one elbow", "pose": "Neutral",
+      "joints": { "body": [0, 0, 0], "spine": [0.2, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0.6, 0, 0.1], "leftElbow": [-0.4, 0, 0], "rightShoulder": [-0.7, 0, -0.1], "rightElbow": [-1.4, 0, 0], "leftHip": [-0.9, 0, 0], "leftKnee": [0.5, 0, 0], "rightHip": [0.5, 0, 0], "rightKnee": [1.3, 0, 0] },
+      "extents": [-0.158953, -0.5, -0.413688, 0.171804, 0.400037, 0.388699], "nearest": "Running", "changed": ["left arm"]
+    },
+    {
+      "name": "neutral tipped over sideways", "pose": "Neutral",
+      "joints": { "body": [1.2, 0, 0.2], "spine": [0, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0, 0, 0.12], "leftElbow": [-0.1, 0, 0], "rightShoulder": [0, 0, -0.12], "rightElbow": [-0.1, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+      "extents": [-0.193343, -0.5, -0.541885, 0.18638, 0.008124, 0.436494], "nearest": "Neutral", "changed": ["whole body"]
+    },
+    {
+      "name": "started walking, turned back to exactly kneeling", "pose": "Walking",
+      "joints": { "body": [0, 0, 0], "spine": [0.05, 0, 0], "neck": [0, 0, 0], "leftShoulder": [0, 0, 0.12], "leftElbow": [0, 0, 0], "rightShoulder": [0, 0, -0.12], "rightElbow": [0, 0, 0], "leftHip": [-1.4, 0, 0], "leftKnee": [1.45, 0, 0], "rightHip": [0.1, 0, 0], "rightKnee": [1.5707963267948966, 0, 0] },
+      "extents": [-0.179531, -0.5, -0.297767, 0.179362, 0.305706, 0.343546], "nearest": "Kneeling", "changed": []
+    },
+    {
+      "name": "pointing with the left arm overhead, still standing", "pose": "Pointing",
+      "joints": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, -0.15, 0], "leftShoulder": [-3, 0, 0.12], "leftElbow": [0, 0, 0], "rightShoulder": [-1.5, 0, 0], "rightElbow": [0, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+      "extents": [-0.157723, -0.5, -0.224582, 0.157723, 0.728306, 0.224582], "nearest": "Pointing", "changed": ["left arm"]
+    }
+  ],
   "cases": [
     {
       "name": "person centred",

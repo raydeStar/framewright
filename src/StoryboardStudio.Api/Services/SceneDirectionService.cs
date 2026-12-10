@@ -176,6 +176,10 @@ public sealed class SceneDirectionService(StudioDbContext db, IProjectScope proj
                         size = new[] { selected.PlaceholderSizeX, selected.PlaceholderSizeY, selected.PlaceholderSizeZ },
                         pose = selected.PlaceholderShape == "Person" ? selected.PlaceholderPose ?? "Neutral" : null,
                         imageAssetId = selected.PlaceholderShape == "Card" ? selected.PlaceholderImageAssetId : null,
+                        // A pose turned joint by joint, as the blocking contract tells it:
+                        // the preset it is closest to and the limbs that differ.
+                        customPose = selected.PlaceholderShape == "Person" && PersonPose.FromJson(selected.PlaceholderJointsJson) is { } joints
+                            ? DescribeCustomPose(joints) : null,
                     },
                     cast = DescribeCast(selected, castNames),
                     role = selected.Role,
@@ -214,6 +218,12 @@ public sealed class SceneDirectionService(StudioDbContext db, IProjectScope proj
     /// wears, by id and name, or whether a card is kept as a plate or
     /// replaced. Null for a model or a plain shape, which has no cast.
     /// </summary>
+    private static object DescribeCustomPose(IReadOnlyDictionary<string, double[]> joints)
+    {
+        var (preset, changed) = PersonPose.Describe(joints);
+        return new { closeTo = preset, moved = changed };
+    }
+
     private static object? DescribeCast(SceneInstanceRecord instance, IReadOnlyDictionary<string, string> names) => instance.PlaceholderShape switch
     {
         "Person" => new

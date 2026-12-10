@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Box3, Euler, MeshBasicMaterial, Object3D, PerspectiveCamera, Vector3 } from 'three'
 import { buildMannequin } from '../src/components/sceneMannequin.ts'
-import { PERSON_POSES } from '../src/scenePoses.ts'
+import { PERSON_JOINTS, PERSON_POSES, describeCustomPose, presetTurns, type JointTurns } from '../src/scenePoses.ts'
 import { orbitCameraPosition } from '../src/sceneFraming.ts'
 import { describeBlockingObject, describeEngineLoad, describeExistingRender, describePlacement, describeStillAge, pickEngine } from '../src/sceneBlocking.ts'
 import type { GenerationPreflightReference, ReferenceSummary, SceneBlockingObjectSummary, SceneBlockoutEngineSummary } from '../src/types.ts'
@@ -18,6 +18,8 @@ import type { GenerationPreflightReference, ReferenceSummary, SceneBlockingObjec
  */
 type Fixture = {
   personExtents: Record<string, number[]>
+  poseTurns: Record<string, JointTurns>
+  customPoses: { name: string; pose: string; joints: JointTurns; extents: number[]; nearest: string; changed: string[] }[]
   cases: {
     name: string
     camera: { yaw: number; pitch: number; distance: number; target: number[]; fieldOfView: number }
@@ -42,6 +44,26 @@ test('every pose the studio offers has extents, measured from the figure the vie
     measured.forEach((value, index) => close(value, fixture.personExtents[pose][index], `${pose} extent ${index}`))
     // Every pose rests its lowest point half its height below its origin.
     close(bounds.min.y, -0.5, `${pose} floor`)
+  }
+})
+
+test('every preset turns the joints the fixture gives the service', () => {
+  assert.deepEqual(Object.keys(fixture.poseTurns), [...PERSON_POSES])
+  for (const pose of PERSON_POSES) assert.deepEqual(fixture.poseTurns[pose], presetTurns(pose), pose)
+})
+
+test('a custom pose is measured and told as the viewport draws it', () => {
+  assert.ok(fixture.customPoses.some(item => item.nearest !== item.pose), 'a case is told as a preset other than the one it started from')
+  assert.ok(fixture.customPoses.some(item => item.changed.length === 0), 'a case matches a preset exactly')
+  for (const item of fixture.customPoses) {
+    assert.deepEqual(Object.keys(item.joints), [...PERSON_JOINTS], item.name)
+    const figure = buildMannequin(1, item.pose, new MeshBasicMaterial(), item.joints)
+    figure.updateMatrixWorld(true)
+    const bounds = new Box3().setFromObject(figure)
+    const measured = [bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z]
+    measured.forEach((value, index) => close(value, item.extents[index], `${item.name} extent ${index}`))
+    close(bounds.min.y, -0.5, `${item.name} floor`)
+    assert.deepEqual(describeCustomPose(item.joints), { preset: item.nearest, changed: item.changed }, item.name)
   }
 })
 
@@ -84,6 +106,9 @@ test('a person reads as its pose, its facing, its cast, and whether the frame ke
     'Person · prone · head toward frame right · cropped · cut off at the bottom')
   assert.equal(describeBlockingObject(object({ kind: 'Person', pose: 'Neutral', facing: null, fullBody: true, identityMode: 'Exact character', characterReferenceId: 'gone' }), [pilot]),
     'Person · neutral · a character not in this project · whole figure')
+  // A custom pose reads as the preset it is closest to and the limbs that moved.
+  assert.equal(describeBlockingObject(object({ kind: 'Person', pose: 'Pointing', poseChanges: ['head', 'left arm'], facing: 'Front', fullBody: true }), []),
+    'Person · custom pose close to pointing, head, left arm moved · facing front · whole figure')
 })
 
 test('cards, models, and objects that move or pass behind the camera say so', () => {

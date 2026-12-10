@@ -38,6 +38,7 @@ public static class StudioDatabaseInitializer
     private const string AssetReferenceMigration = "20261122-asset-reference-image-v27";
     private const string StandInCastMigration = "20261210-stand-in-cast-v28";
     private const string BlockoutCastMigration = "20261210-blockout-plan-cast-v29";
+    private const string StandInJointsMigration = "20261210-stand-in-joint-pose-v30";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -426,6 +427,22 @@ public static class StudioDatabaseInitializer
             }, cancellationToken);
         }
 
+        // A person stand-in can hold a custom pose, a turn at every joint. Every
+        // existing figure holds a preset, which its pose name already says, so
+        // the column starts empty.
+        if (!await HasMigrationAsync(db, StandInJointsMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, StandInJointsMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, StandInJointsMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneInstances", "PlaceholderJointsJson", "TEXT NULL", cancellationToken);
+            }, cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -583,6 +600,7 @@ public static class StudioDatabaseInitializer
             AssetReferenceMigration => "asset-names-the-image-it-was-made-from-and-revisions-inherit-it",
             StandInCastMigration => "person-stand-in-identity-character-and-appearance-authorities-and-card-replace-role-on-scene-instances",
             BlockoutCastMigration => "blockout-plan-person-items-carry-identity-character-and-appearance-authorities",
+            StandInJointsMigration => "person-stand-ins-store-a-custom-pose-as-a-turn-at-every-joint",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")

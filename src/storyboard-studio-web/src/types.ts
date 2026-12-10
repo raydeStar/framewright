@@ -1,3 +1,5 @@
+import type { JointTurns } from './scenePoses.ts'
+
 export type Workspace = 'board' | 'assets' | 'world' | 'authority' | 'scene' | 'shot' | 'review' | 'sequence' | 'sounds'
 export type ShotStage = 'Sketch' | 'Draft' | 'Final' | 'Video'
 export type ApprovalState = 'Working' | 'NeedsWork' | 'Ratified'
@@ -184,6 +186,8 @@ export interface ScenePlaceholderSummary {
   imageAssetId?: string | null; imageUrl?: string | null; imageContentHash?: string | null
   identityMode?: string | null; characterReferenceId?: string | null; wardrobeReferenceId?: string | null
   cardRole?: string | null
+  /** A Person's custom pose, a turn at every joint; absent for a preset, which pose names. */
+  joints?: Partial<JointTurns> | null
 }
 /** One placed object: either pinned to an exact model revision or drawn as a placeholder, never both. */
 export interface SceneInstanceSummary {
@@ -236,6 +240,8 @@ export interface SceneBlockingObjectSummary {
   pose?: string; facing?: string | null; fullBody?: boolean
   identityMode?: string; characterReferenceId?: string; wardrobeReferenceId?: string; cardRole?: string
   movesDuringShot: boolean
+  /** For a custom pose: the limbs that differ from pose, the preset it is closest to. */
+  poseChanges?: string[]
 }
 /** What a render from one scene still would tell the generator about its objects. Read-only. */
 export interface SceneBlockingContractSummary {

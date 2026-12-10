@@ -25,6 +25,49 @@ public sealed class SceneBlockingTests
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public void TheServicePosesMeasuresAndTellsEveryFixtureFigureAsTheViewportDoes()
+    {
+        using var fixture = JsonDocument.Parse(File.ReadAllText(FixturePath()));
+        static void Close(double expected, double actual, string label) =>
+            Assert.True(Math.Abs(expected - actual) < 1e-5, $"{label}: {actual} is not {expected}");
+
+        // Every preset turns every joint as the viewport's table does.
+        var turns = fixture.RootElement.GetProperty("poseTurns");
+        Assert.Equal(SceneService.SupportedPoses, turns.EnumerateObject().Select(x => x.Name));
+        foreach (var preset in turns.EnumerateObject())
+        {
+            Assert.Equal(PersonPose.Joints, preset.Value.EnumerateObject().Select(x => x.Name));
+            foreach (var joint in preset.Value.EnumerateObject())
+                Assert.Equal(joint.Value.EnumerateArray().Select(x => x.GetDouble()), PersonPose.PresetTurn(preset.Name, joint.Name));
+        }
+
+        // Measured from the parts, a preset has the bounds three.js gave it.
+        foreach (var (pose, extents) in PersonExtents)
+        {
+            var measured = PersonPose.Extents(pose, null);
+            for (var index = 0; index < 6; index++) Close(extents[index], measured[index], $"{pose} extent {index}");
+        }
+
+        var custom = fixture.RootElement.GetProperty("customPoses").EnumerateArray().ToArray();
+        Assert.Equal(7, custom.Length);
+        foreach (var item in custom)
+        {
+            var name = item.GetProperty("name").GetString()!;
+            var joints = item.GetProperty("joints").EnumerateObject()
+                .ToDictionary(x => x.Name, x => x.Value.EnumerateArray().Select(value => value.GetDouble()).ToArray(), StringComparer.Ordinal);
+            Assert.Equal(PersonPose.Joints, joints.Keys);
+            Assert.Null(PersonPose.Validate(joints));
+            var pose = item.GetProperty("pose").GetString();
+            var measured = PersonPose.Extents(pose, joints);
+            var expected = item.GetProperty("extents").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            for (var index = 0; index < 6; index++) Close(expected[index], measured[index], $"{name} extent {index}");
+            var (nearest, changed) = PersonPose.Describe(joints);
+            Assert.Equal(item.GetProperty("nearest").GetString(), nearest);
+            Assert.Equal(item.GetProperty("changed").EnumerateArray().Select(x => x.GetString()), changed);
+        }
+    }
+
+    [Fact]
     public void TheServiceFramesEveryFixtureCornerWhereTheViewportDrawsIt()
     {
         using var fixture = JsonDocument.Parse(File.ReadAllText(FixturePath()));

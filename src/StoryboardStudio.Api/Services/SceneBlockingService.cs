@@ -67,19 +67,22 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
                 continue;
             }
             var isPerson = placeholder?.Shape == "Person";
+            // A custom pose is told as the preset it is closest to and the limbs that differ.
+            var custom = isPerson && placeholder!.Joints is { } joints ? PersonPose.Describe(joints) : default((string Preset, string[] Changed)?);
             var cast = SceneService.CastColumns(placeholder);
             objects.Add(new SceneBlockingObjectSummary(
                 instance.Id, instance.Name, placeholder?.Shape ?? "Model",
                 Round(framed.CentreAcross), Round(framed.CentreDown), Round(framed.Width), Round(framed.Height),
                 [.. framed.Cropped],
-                Pose: isPerson ? KnownPose(placeholder!.Pose) : null,
+                Pose: isPerson ? custom?.Preset ?? KnownPose(placeholder!.Pose) : null,
                 Facing: isPerson ? FacingFor(camera, Vector.From(instance.Position), instance.Rotation) : null,
                 FullBody: isPerson ? framed.Cropped.Count == 0 : null,
                 IdentityMode: cast.IdentityMode,
                 CharacterReferenceId: cast.CharacterReferenceId,
                 WardrobeReferenceId: cast.WardrobeReferenceId,
                 CardRole: placeholder?.Shape == "Card" ? cast.CardRole ?? SceneService.PlateCard : null,
-                MovesDuringShot: instance.Clip is not null || instance.Motion is not null));
+                MovesDuringShot: instance.Clip is not null || instance.Motion is not null,
+                PoseChanges: custom is { Changed.Length: > 0 } posed ? posed.Changed : null));
         }
 
         var authorityNames = await db.References.AsNoTracking()
@@ -96,7 +99,7 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
         switch (placeholder.Shape)
         {
             case "Person":
-                var e = PersonExtents[KnownPose(placeholder.Pose)];
+                var e = placeholder.Joints is { } joints ? PersonPose.Extents(placeholder.Pose, joints) : PersonExtents[KnownPose(placeholder.Pose)];
                 return (new Vector(e[0], e[1], e[2]) * height, new Vector(e[3], e[4], e[5]) * height);
             case "Card":
                 return (new Vector(-width / 2, -height / 2, 0), new Vector(width / 2, height / 2, 0));
@@ -140,7 +143,7 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
             lines.Append('\n');
             lines.Append(item.Kind switch
             {
-                "Person" => $"- Human {number} '{item.Name}': {placement}; {item.Pose!.ToLowerInvariant()} pose;{FacingPhrase(item.Pose, item.Facing)} " +
+                "Person" => $"- Human {number} '{item.Name}': {placement}; {PoseWords(item)};{FacingPhrase(item.Pose, item.Facing)} " +
                     $"{BlockingCast.IdentityDirection(item.IdentityMode, Name(item.CharacterReferenceId))}; " +
                     $"{BlockingCast.ClothingDirection(Name(item.WardrobeReferenceId))}; " +
                     (item.FullBody == true
@@ -168,6 +171,14 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
         if (item.Cropped.Contains("camera")) text += "; partly behind the camera";
         return text;
     }
+
+    /// <summary>A preset by name; a custom pose as the preset it is closest to and the limbs that differ.</summary>
+    internal static string PoseWords(SceneBlockingObjectSummary item) => item.PoseChanges is { Length: > 0 } changed
+        ? $"a custom pose close to {item.Pose!.ToLowerInvariant()}, with the {JoinWords(changed)} moved"
+        : $"{item.Pose!.ToLowerInvariant()} pose";
+
+    private static string JoinWords(string[] words) =>
+        words.Length == 1 ? words[0] : $"{string.Join(", ", words[..^1])} and {words[^1]}";
 
     private static string FacingPhrase(string? pose, string? facing) => facing switch
     {

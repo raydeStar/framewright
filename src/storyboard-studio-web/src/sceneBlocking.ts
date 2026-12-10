@@ -20,7 +20,9 @@ export function describePlacement(item: SceneBlockingObjectSummary) {
 export function describeBlockingObject(item: SceneBlockingObjectSummary, references: readonly ReferenceSummary[]) {
   const parts: string[] = [KIND[item.kind] ?? item.kind]
   if (item.kind === 'Person') {
-    if (item.pose) parts.push(item.pose.toLowerCase())
+    if (item.pose) parts.push(item.poseChanges?.length
+      ? `custom pose close to ${item.pose.toLowerCase()}, ${item.poseChanges.join(', ')} moved`
+      : item.pose.toLowerCase())
     if (item.facing) parts.push(item.pose === 'Prone' ? `head ${headDirection(item.facing)}` : `facing ${item.facing.toLowerCase()}`)
     const cast = describeCast({ shape: 'Person', size: [], identityMode: item.identityMode, characterReferenceId: item.characterReferenceId, wardrobeReferenceId: item.wardrobeReferenceId }, references)
     if (cast) parts.push(cast)

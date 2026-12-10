@@ -138,7 +138,10 @@ public sealed record ScenePlaceholderSummary(string Shape, double[] Size,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityMode = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
+    // A Person's custom pose: an XYZ turn in radians for every joint. Null for a
+    // preset, which Pose names; with turns, Pose is the preset it started from.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, double[]>? Joints = null);
 
 /// <summary>
 /// One placed object. It is either pinned to an exact model revision or drawn
@@ -204,7 +207,9 @@ public sealed record SceneBlockingObjectSummary(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
-    bool MovesDuringShot = false);
+    bool MovesDuringShot = false,
+    // For a custom pose: the limbs that differ from Pose, the nearest preset.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PoseChanges = null);
 
 /// <summary>An object of the saved scene that the still does not show, and why.</summary>
 public sealed record SceneBlockingOmissionSummary(Guid InstanceId, string Name, string Reason);

@@ -844,6 +844,12 @@ public sealed class SceneInstanceRecord
     public string? PlaceholderWardrobeReferenceId { get; set; }
     /// <summary>"Replace" when a Card stands in for a subject. Null for the default background plate and every other shape.</summary>
     public string? PlaceholderCardRole { get; set; }
+    /// <summary>
+    /// A Person's custom pose as JSON: an XYZ turn in radians for every joint, in
+    /// <see cref="Services.PersonPose.Joints"/> order. Null for a preset pose,
+    /// which <see cref="PlaceholderPose"/> names on its own.
+    /// </summary>
+    public string? PlaceholderJointsJson { get; set; }
     /// <summary>What this object is for, when a blockout plan put it here.</summary>
     public string? Role { get; set; }
     /// <summary>The construction plan this object came from, so its reasoning stays inspectable.</summary>

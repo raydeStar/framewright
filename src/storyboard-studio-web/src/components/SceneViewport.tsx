@@ -3,7 +3,8 @@ import { AmbientLight, AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometr
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { settleTransform, type HandleMode, type SceneInstanceTransform } from '../sceneTransforms'
-import { buildMannequin } from './sceneMannequin'
+import { buildMannequin, mannequinJoint, poseMannequin } from './sceneMannequin'
+import { turnJoint, type JointTurns, type PersonJoint } from '../scenePoses'
 import { frameGuide, framedFieldOfView, orbitCameraPosition } from '../sceneFraming'
 import { ACESFilmicToneMapping, NoToneMapping, PCFShadowMap, PointLight } from 'three'
 import { sharpenTextures } from './textureQuality'
@@ -49,6 +50,16 @@ export interface SceneViewportProps {
    */
   onTransform?: (instanceId: string, transform: SceneInstanceTransform) => void
   /**
+   * A Pose handle drag on a person stand-in's joint: the whole custom pose, or
+   * null when every joint is back at its preset. Working state only, like
+   * onTransform.
+   */
+  onPose?: (instanceId: string, joints: JointTurns | null) => void
+  /** The joint the Pose handle turns. */
+  poseJoint?: PersonJoint
+  /** In Pose, a click on the selected figure reports the joint of the limb it hit. */
+  onPoseJoint?: (joint: PersonJoint) => void
+  /**
    * Looking through the shot camera: the stage shows the delivery-shaped frame
    * a render would take, and `camera` is the shot camera. Absent, the stage is
    * the inspection view.
@@ -60,13 +71,18 @@ export interface SceneViewportProps {
 
 type ViewportState = 'loading' | 'ready' | 'unsupported'
 
-/** Identifies one stand-in's geometry, so a resized placeholder is rebuilt. */
+/**
+ * Identifies one stand-in's geometry, so a resized placeholder is rebuilt. A
+ * custom pose is not part of it: the figure is re-posed where it stands, so a
+ * joint handle keeps hold of the joint it is turning.
+ */
 const shapeKey = (shape: ScenePlaceholderSummary) => `${shape.shape}:${shape.size.join(',')}:${shape.pose ?? ''}:${shape.imageUrl ?? ''}`
+const jointsKey = (shape: ScenePlaceholderSummary) => shape.joints ? JSON.stringify(shape.joints) : ''
 
-export default function SceneViewport({ instances, camera, environment, selectedId, noteMode, playhead, playing, onSelect, onCameraChange, onPlaceNote, onCaptureReady, onTransform, framing }: SceneViewportProps) {
+export default function SceneViewport({ instances, camera, environment, selectedId, noteMode, playhead, playing, onSelect, onCameraChange, onPlaceNote, onCaptureReady, onTransform, onPose, poseJoint, onPoseJoint, framing }: SceneViewportProps) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<ViewportState>('loading')
-  const [handleMode, setHandleMode] = useState<HandleMode>('move')
+  const [handleMode, setHandleMode] = useState<HandleMode | 'pose'>('move')
   const [snap, setSnap] = useState(false)
   const surface = useRef<{
     place: () => void
@@ -75,12 +91,16 @@ export default function SceneViewport({ instances, camera, environment, selected
     light: (environment: SceneEnvironmentSummary) => void
     pick: (clientX: number, clientY: number) => void
     frame: (instanceId?: string) => void
-    handles: (mode: HandleMode, snap: boolean, enabled: boolean) => void
+    handles: (mode: HandleMode | 'pose', snap: boolean, enabled: boolean, joint?: PersonJoint) => void
     handleDragging: () => boolean
     floorDrop: (instanceId: string) => SceneInstanceTransform | undefined
   } | undefined>(undefined)
   const transformed = useRef(onTransform)
   transformed.current = onTransform
+  const posed = useRef(onPose)
+  posed.current = onPose
+  const pickJoint = useRef(onPoseJoint)
+  pickJoint.current = onPoseJoint
   const framingAspect = useRef(framing?.aspect)
   framingAspect.current = framing?.aspect
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
@@ -141,12 +161,23 @@ export default function SceneViewport({ instances, camera, environment, selected
       renderer.render(scene, perspective)
       // Where the selected object's handle sits on screen, in stage pixels, so
       // a journey can grab it the way an artist would.
-      if (handleSelection && handles.object) {
-        const at = proxy.getWorldPosition(new Vector3()).project(perspective)
-        container.dataset.handle = JSON.stringify([
-          Math.round((at.x + 1) / 2 * container.clientWidth),
-          Math.round((1 - at.y) / 2 * container.clientHeight)])
-      } else delete container.dataset.handle
+      const onStage = (object: Object3D) => {
+        const at = object.getWorldPosition(new Vector3()).project(perspective)
+        return [Math.round((at.x + 1) / 2 * container.clientWidth), Math.round((1 - at.y) / 2 * container.clientHeight)]
+      }
+      if (handleSelection && handles.object) container.dataset.handle = JSON.stringify(onStage(handles.object))
+      else delete container.dataset.handle
+      // While posing, where each limb of the selected figure is, so a journey
+      // can click a limb to choose its joint as an artist would.
+      const figure = poseJoint && handleSelection ? placed.get(handleSelection) : undefined
+      if (figure?.userData.person) {
+        const limbs: Record<string, number[]> = {}
+        figure.traverse(node => {
+          const limb = node.children.find(child => child instanceof Mesh)
+          if (node.userData.joint && limb) limbs[node.userData.joint as string] = onStage(limb)
+        })
+        container.dataset.limbs = JSON.stringify(limbs)
+      } else delete container.dataset.limbs
     }
 
     // Handles move an invisible proxy that sits at the selected object's saved
@@ -159,7 +190,18 @@ export default function SceneViewport({ instances, camera, environment, selected
     scene.add(handleHelper)
     let handleSelection: string | undefined
     let handlesEnabled = false
+    // In Pose, the joint of the selected figure the handles turn.
+    let poseJoint: PersonJoint | undefined
     handles.addEventListener('change', () => draw())
+    // A figure is re-rested on the floor once a joint drag ends, not under the
+    // pointer mid-drag, where lifting it would move the ring being dragged.
+    handles.addEventListener('dragging-changed', event => {
+      if (event.value || !poseJoint || !handleSelection) return
+      const instance = currentInstances.find(candidate => candidate.id === handleSelection)
+      const figure = placed.get(handleSelection)
+      if (instance && figure) repose(figure, instance)
+      draw()
+    })
     // Three's centre handle scales by the ratio of the pointer's distance from
     // the object's centre, which starts near zero when the artist grabs the
     // centre, so a short drag jumped an object to fifty times its size. The
@@ -177,6 +219,14 @@ export default function SceneViewport({ instances, camera, environment, selected
     })
     handles.addEventListener('objectChange', () => {
       if (!handleSelection) return
+      if (poseJoint) {
+        const joint = handles.object
+        const instance = currentInstances.find(candidate => candidate.id === handleSelection)
+        if (!joint || instance?.placeholder?.shape !== 'Person') return
+        posed.current?.(handleSelection, turnJoint(instance.placeholder.pose, instance.placeholder.joints, poseJoint,
+          [joint.rotation.x, joint.rotation.y, joint.rotation.z]))
+        return
+      }
       if (handles.mode === 'scale' && handles.axis === 'XYZ') {
         const travel = (pointer.x - uniformStart.x) - (pointer.y - uniformStart.y)
         proxy.scale.copy(uniformStart.scale).multiplyScalar(Math.pow(2, travel / 150))
@@ -190,6 +240,16 @@ export default function SceneViewport({ instances, camera, environment, selected
       if (!handlesEnabled || !instance) {
         handleSelection = undefined
         if (handles.object) handles.detach()
+        return
+      }
+      // Posing turns one joint of the drawn figure itself; the figure's own
+      // transform is not touched.
+      if (poseJoint) {
+        const figure = placed.get(instance.id)
+        const joint = figure?.userData.person ? mannequinJoint(figure, poseJoint) : undefined
+        handleSelection = instance.id
+        if (!joint) { if (handles.object) handles.detach(); return }
+        if (handles.object !== joint) handles.attach(joint)
         return
       }
       // Mid-drag the controls own the proxy; writing the reported value back
@@ -339,9 +399,11 @@ export default function SceneViewport({ instances, camera, environment, selected
       if (shape.shape === 'Person') {
         const figure = buildMannequin(height, shape.pose, new MeshStandardMaterial({
           color: new Color(`hsl(${hue(name)}, 42%, 52%)`), roughness: 0.85, transparent: true, opacity: 0.92,
-        }))
+        }), shape.joints)
         figure.userData.placeholder = true
+        figure.userData.person = true
         figure.userData.blockout = shapeKey(shape)
+        figure.userData.joints = jointsKey(shape)
         return figure
       }
       let geometry: BufferGeometry
@@ -381,6 +443,16 @@ export default function SceneViewport({ instances, camera, environment, selected
       })
     }
 
+    // A figure whose custom pose changed is turned where it stands, unless a
+    // handle is mid-drag on it: then the handle owns the joint it turns.
+    function repose(figure: Object3D, instance: SceneInstanceSummary) {
+      const shape = instance.placeholder
+      if (!shape || shape.shape !== 'Person' || figure.userData.joints === jointsKey(shape)) return
+      if (handles.dragging && poseJoint && handleSelection === instance.id) return
+      poseMannequin(figure, shape.size[1], shape.pose, shape.joints)
+      figure.userData.joints = jointsKey(shape)
+    }
+
     const sync = (next: SceneInstanceSummary[], selected?: string) => {
       currentInstances = next
       currentSelection = selected
@@ -401,6 +473,7 @@ export default function SceneViewport({ instances, camera, environment, selected
           && existing.userData.assetId === instance.assetId
           && existing.userData.blockout === wantedBlockout) {
           applyTransform(existing, instance)
+          repose(existing, instance)
           continue
         }
         if (existing) { scene.remove(existing); releaseInstance(existing); placed.delete(instance.id) }
@@ -474,6 +547,8 @@ export default function SceneViewport({ instances, camera, environment, selected
           draw()
         })
       }
+      // A rebuilt figure has new joints; the Pose handle takes hold of the new one.
+      if (poseJoint) attachHandles()
 
       for (const [id, object] of placed) {
         const highlighted = id === selected
@@ -759,9 +834,18 @@ export default function SceneViewport({ instances, camera, environment, selected
       const hits = raycaster.intersectObjects([...placed.values()], true)
       for (const hit of hits) {
         let node: Object3D | null = hit.object
-        while (node && !node.userData.instanceId) node = node.parent
+        // The nearest joint above the part that was hit is the one that turns it.
+        let joint: PersonJoint | undefined
+        while (node && !node.userData.instanceId) {
+          joint ??= node.userData.joint as PersonJoint | undefined
+          node = node.parent
+        }
         if (!node?.userData.instanceId) continue
         const instanceId = node.userData.instanceId as string
+        if (!placing.current && poseJoint && joint && instanceId === handleSelection) {
+          pickJoint.current?.(joint)
+          return
+        }
         if (placing.current && placeNote.current) {
           // The anchor is stored in the object's own space, so it keeps meaning
           // the same spot on the model when the object is moved or rescaled.
@@ -791,10 +875,11 @@ export default function SceneViewport({ instances, camera, environment, selected
         instance.rotation, instance.scale)
     }
 
-    const setHandles = (mode: HandleMode, snapping: boolean, enabled: boolean) => {
-      handles.setMode(mode === 'move' ? 'translate' : mode)
+    const setHandles = (mode: HandleMode | 'pose', snapping: boolean, enabled: boolean, joint?: PersonJoint) => {
+      poseJoint = mode === 'pose' ? joint : undefined
+      handles.setMode(mode === 'move' ? 'translate' : mode === 'pose' ? 'rotate' : mode)
       // Moving reads naturally against the floor; turning and stretching read
-      // against the object's own axes.
+      // against the object's own axes, and a joint turns against its own.
       handles.setSpace(mode === 'move' ? 'world' : 'local')
       handles.setTranslationSnap(snapping ? 0.25 : null)
       handles.setRotationSnap(snapping ? MathUtils.degToRad(15) : null)
@@ -847,7 +932,11 @@ export default function SceneViewport({ instances, camera, environment, selected
   // Handles exist only for a selected object and never while a note is being
   // placed, when a click means "this spot", not "grab this".
   const handlesOn = !!selectedId && !noteMode && !!onTransform && state === 'ready'
-  useEffect(() => { surface.current?.handles(handleMode, snap, handlesOn) }, [handleMode, snap, handlesOn])
+  // Only a person stand-in has joints to pose. Choosing anything else shows its
+  // ordinary handles, and choosing a person again returns to Pose.
+  const posable = !!onPose && instances.find(instance => instance.id === selectedId)?.placeholder?.shape === 'Person'
+  const shownMode = handleMode === 'pose' && !posable ? 'move' : handleMode
+  useEffect(() => { surface.current?.handles(shownMode, snap, handlesOn, poseJoint ?? 'rightShoulder') }, [shownMode, snap, handlesOn, poseJoint])
   // Scrubbing and playing are the same thing: a playhead, read by every object
   // through its own settings.
   useEffect(() => { surface.current?.animate(instances, playhead ?? 0) }, [instances, playhead])
@@ -924,7 +1013,9 @@ export default function SceneViewport({ instances, camera, environment, selected
           ? 'Scene view. Placing a note: click the exact spot on an object.'
           : framing
             ? `Looking through the shot camera, ${framing.label}. Drag empty space or use the arrow keys to orbit the shot camera; the inspection camera stays where it was.`
-            : "Scene view. Drag empty space or use the arrow keys to orbit the inspection camera. Drag a selected object's handles to move, rotate, or scale it; the placement fields do the same from the keyboard."}
+            : shownMode === 'pose'
+              ? "Scene view, posing the selected figure. Click a limb to choose its joint and drag the rings to turn it; the joint fields do the same from the keyboard. Drag empty space or use the arrow keys to orbit the inspection camera."
+              : "Scene view. Drag empty space or use the arrow keys to orbit the inspection camera. Drag a selected object's handles to move, rotate, or scale it; the placement fields do the same from the keyboard."}
         tabIndex={0}
         onKeyDown={nudge}
         onPointerDown={pointerDown}
@@ -941,10 +1032,12 @@ export default function SceneViewport({ instances, camera, environment, selected
     <div className="scene-viewport-bar">
       <span data-testid="scene-object-count">{instances.length} {instances.length === 1 ? 'object' : 'objects'}</span>
       {onTransform && <div className="scene-handle-tools" role="group" aria-label="Object handles">
-        {(['move', 'rotate', 'scale'] as const).map(mode => <button type="button" key={mode} aria-pressed={handleMode === mode}
-          className={handleMode === mode ? 'active' : ''} disabled={!handlesOn} onClick={() => setHandleMode(mode)}>
+        {(['move', 'rotate', 'scale'] as const).map(mode => <button type="button" key={mode} aria-pressed={shownMode === mode}
+          className={shownMode === mode ? 'active' : ''} disabled={!handlesOn} onClick={() => setHandleMode(mode)}>
           {mode === 'move' ? 'Move' : mode === 'rotate' ? 'Rotate' : 'Scale'}
         </button>)}
+        {onPose && <button type="button" aria-pressed={shownMode === 'pose'} className={shownMode === 'pose' ? 'active' : ''}
+          disabled={!handlesOn || !posable} title="Turn the selected figure's joints" onClick={() => setHandleMode('pose')}>Pose</button>}
         <label className="scene-handle-snap"><input type="checkbox" checked={snap} disabled={!handlesOn}
           onChange={event => setSnap(event.target.checked)} />Snap</label>
         <button type="button" disabled={!handlesOn} onClick={() => {
