@@ -1001,6 +1001,12 @@ public sealed class SceneBlockoutItemRecord
     public string? PlaceholderPose { get; set; }
     /// <summary>The project image a planned Card shows; empty for every other shape.</summary>
     public Guid? PlaceholderImageAssetId { get; set; }
+    /// <summary>A planned Person's identity mode, stored as a scene's cast is: null for an uncast person and every other shape.</summary>
+    public string? PlaceholderIdentityMode { get; set; }
+    /// <summary>The character authority a planned exact-character Person carries. Null otherwise.</summary>
+    public string? PlaceholderCharacterReferenceId { get; set; }
+    /// <summary>The appearance or role authority a planned Person wears. Null when the shot's direction decides.</summary>
+    public string? PlaceholderWardrobeReferenceId { get; set; }
     public double PositionX { get; set; }
     public double PositionY { get; set; }
     public double PositionZ { get; set; }

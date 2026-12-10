@@ -4,8 +4,136 @@ import { deflateSync } from 'node:zlib'
 /**
  * Blockout to finished frame (docs/goals/blockout-to-frame.md): a blocked-out
  * scene still becomes the spatial plan for a finished frame. Every journey
- * here runs without a browser agent.
+ * here runs without a browser agent, except the one where an agent's plan
+ * casts people, which uses the same WebMCP shim as the scene journeys. The
+ * shim proves the contract, not a real host.
  */
+
+test('an agent casts the people it plans, and the artist builds the same cast placed by hand', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page, [/due to access control checks/, /TypeError: Load failed/])
+  const label = `${testInfo.project.name}-${Date.now().toString(36)}`
+  const referenceName = `hangar-read-${label}`
+  await withWebMcp(page)
+  const pilot = await authority(page, `Plan pilot ${label}`, 'Character')
+  const jacket = await authority(page, `Plan jacket ${label}`, 'Wardrobe')
+  await picture(page, referenceName)
+  await page.goto('/')
+  await newScene(page)
+  await page.getByTestId('scene-reference').getByLabel('Scene reference').selectOption({ label: referenceName })
+
+  // The context offers the project's own characters and appearances to cast from.
+  const context = await callTool(page, 'get_director_context', {})
+  const reference = context.data!.reference as { contentHash: string }
+  const offered = context.data!.castAuthorities as { id: string; category: string }[]
+  expect(offered).toContainEqual(expect.objectContaining({ id: pilot.id, category: 'Character' }))
+  expect(offered).toContainEqual(expect.objectContaining({ id: jacket.id, category: 'Wardrobe' }))
+
+  // A cast the artist could not place by hand is refused, and stages nothing.
+  const plansBefore = (await (await page.request.get('/api/scene-blockouts')).json() as unknown[]).length
+  const person = [0.5, 1.75, 0.3]
+  for (const [code, item] of [
+    ['invalid_placeholder', { role: 'Faceless', shape: 'Person', size: person, identityMode: 'Exact character' }],
+    ['cast_not_found', { role: 'Invented', shape: 'Person', size: person, identityMode: 'Exact character', characterReferenceId: `no-such-${label}` }],
+  ] as const) {
+    const refused = await callTool(page, 'propose_scene_blockout', {
+      observedReferenceHash: reference.contentHash, title: `Refused ${label}`, summary: 'A cast nobody could place.',
+      items: [item], idempotencyKey: `refused-${code}-${label}`,
+    })
+    expect(refused.ok).toBe(false)
+    expect(refused.code).toBe(code)
+  }
+  expect(await (await page.request.get('/api/scene-blockouts')).json()).toHaveLength(plansBefore)
+
+  const proposed = await callTool(page, 'propose_scene_blockout', {
+    observedReferenceHash: reference.contentHash, title: `Hangar crew ${label}`,
+    summary: 'The pilot points the way; a stranger in the same jacket waits behind.',
+    items: [
+      { role: 'Pilot', shape: 'Person', size: person, pose: 'Pointing', position: [0.8, 0.875, 0],
+        identityMode: 'Exact character', characterReferenceId: pilot.id, wardrobeReferenceId: jacket.id },
+      { role: 'Stranger', shape: 'Person', size: person, position: [-0.8, 0.875, -1], identityMode: 'Anonymous', wardrobeReferenceId: jacket.id },
+    ],
+    idempotencyKey: `hangar-crew-${label}`,
+  })
+  expect(proposed.ok, proposed.message).toBe(true)
+
+  // The review names the cast before anything is built.
+  await expect(page.getByTestId('scene-object-count')).toContainText('0 objects')
+  const plan = page.getByTestId('scene-blockouts').getByTestId('scene-blockout').filter({ hasText: `Hangar crew ${label}` })
+  await expect(plan).toContainText(`Person stand-in 0.50 × 1.75 × 0.30 m · pointing pose · ${pilot.name}, wearing ${jacket.name}`)
+  await expect(plan).toContainText(`Person stand-in 0.50 × 1.75 × 0.30 m · neutral pose · anonymous, wearing ${jacket.name}`)
+  await plan.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('blockout-plan-cast.png') })
+
+  await plan.getByRole('button', { name: 'Build blockout scene' }).click()
+  await expect(page.getByTestId('scene-object-count')).toContainText('2 objects')
+  const objects = page.getByTestId('scene-objects')
+  const placement = page.getByTestId('scene-placement')
+  await expect(objects.getByRole('button', { name: /^Pilot/ })).toContainText(`${pilot.name}, wearing ${jacket.name}`)
+
+  // The artist places the same pilot by hand.
+  await objects.getByRole('button', { name: 'Add person stand-in' }).click()
+  await placement.getByLabel('Stand-in pose').selectOption('Pointing')
+  await placement.getByLabel('Stand-in identity').selectOption('Exact character')
+  await placement.getByLabel('Stand-in character').selectOption(pilot.id)
+  await placement.getByLabel('Stand-in appearance').selectOption(jacket.id)
+  await placement.getByLabel('position X', { exact: true }).fill('2.5')
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 2')
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  await expect(page.getByTestId('scene-object-count')).toContainText('3 objects')
+  await objects.getByRole('button', { name: /^Pilot/ }).click()
+  await expect(placement.getByLabel('Stand-in identity')).toHaveValue('Exact character')
+  await expect(placement.getByLabel('Stand-in character')).toHaveValue(pilot.id)
+  await expect(placement.getByLabel('Stand-in appearance')).toHaveValue(jacket.id)
+
+  // What the plan built is the cast the artist placed, byte for byte.
+  const scenes = await (await page.request.get('/api/scenes')).json() as { id: string; name: string }[]
+  const built = scenes.find(item => item.name === `Hangar crew ${label}`)!
+  const saved = await (await page.request.get(`/api/scenes/${built.id}`)).json() as {
+    instances: { name: string; planId: string | null; placeholder: { shape: string } & Record<string, unknown> }[]
+  }
+  const planned = saved.instances.find(instance => instance.name === 'Pilot')!
+  const byHand = saved.instances.find(instance => instance.planId === null && instance.placeholder.shape === 'Person')!
+  expect(planned.planId).toBeTruthy()
+  expect(planned.placeholder).toEqual({
+    shape: 'Person', size: person, pose: 'Pointing',
+    identityMode: 'Exact character', characterReferenceId: pilot.id, wardrobeReferenceId: jacket.id,
+  })
+  expect(byHand.placeholder).toEqual(planned.placeholder)
+  expect(saved.instances.find(instance => instance.name === 'Stranger')!.placeholder).toEqual({
+    shape: 'Person', size: person, pose: 'Neutral', identityMode: 'Anonymous', wardrobeReferenceId: jacket.id,
+  })
+
+  // After the reopen the context names each stand-in's cast.
+  const reread = await callTool(page, 'get_director_context', {})
+  const cast = (reread.data!.objects as { name: string; cast: Record<string, unknown> | null }[]).find(item => item.name === 'Pilot')!.cast
+  expect(cast).toMatchObject({ identityMode: 'Exact character', characterName: pilot.name, wardrobeName: jacket.name })
+  await page.screenshot({ path: testInfo.outputPath('blockout-plan-cast-built.png') })
+  verifyConsole()
+})
+
+/** The shim the scene journeys use. It proves the contract, not native host support. */
+async function withWebMcp(page: Page) {
+  await page.addInitScript(() => {
+    const tools = new Map<string, unknown>()
+    Object.defineProperty(window, '__framewrightTools', { value: tools })
+    Object.defineProperty(document, 'modelContext', { configurable: true, value: {
+      registerTool(tool: { name: string }, options: { signal: AbortSignal }) {
+        tools.set(tool.name, tool)
+        options.signal.addEventListener('abort', () => tools.delete(tool.name), { once: true })
+      },
+    } })
+  })
+}
+
+type Envelope = { ok: boolean; code: string; message: string; data?: Record<string, unknown> }
+
+const callTool = (page: Page, name: string, input: object) => page.evaluate(({ name, input }) => {
+  const tools = (window as unknown as { __framewrightTools: Map<string, { execute: (input: object, context: object) => Promise<unknown> }> }).__framewrightTools
+  return tools.get(name)!.execute(input, {}) as Promise<unknown>
+}, { name, input }) as Promise<Envelope>
 
 const headers = { 'X-Storyboard-Studio': '1' }
 type Camera = { yaw: number; pitch: number; distance: number; target: number[]; fieldOfView: number }

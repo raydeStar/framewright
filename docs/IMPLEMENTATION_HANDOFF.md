@@ -34,6 +34,38 @@ Seen and left as they are (older design choices, not faults in this work):
 - Sounds opens with "No sound list is chosen yet" in the error style before
   any list has been chosen.
 
+## Agents can propose the cast (2026-12-10)
+
+- `propose_scene_blockout` person items take `identityMode`,
+  `characterReferenceId`, and `wardrobeReferenceId`. `SceneBlockoutService`
+  checks them with `SceneService.ValidatePlaceholder`, the rule a scene save
+  uses. It checks the named authorities against this project, as a save does,
+  and stores them through `SceneService.CastColumns`, so only non-default
+  values are kept. A cast on a box, a card, a library match, or an item with
+  no shape is refused rather than dropped. Refusals:
+  - `invalid_placeholder` for a bad cast;
+  - `cast_not_found` for an authority this project does not hold.
+
+  Either way, nothing is staged.
+- Migration `20261210-blockout-plan-cast-v29` adds the three nullable columns
+  to `SceneBlockoutItems`. Plans made before it come back uncast. A working
+  package carries the columns as it carries the rest of each plan item.
+- Build copies the cast to each person it makes. A plan whose cast names an
+  authority that has left the project builds nothing, and stays Pending.
+- The plan review in the Scene workspace names each planned person's cast in
+  the words the object list uses (`describeCast`).
+- `get_director_context` adds:
+  - a `cast` for each object: who a person is and what it wears, by id and
+    name, or whether a card is a plate or replaced; null for a model or a
+    plain shape;
+  - `castAuthorities`: the project's Character, Wardrobe, and Role
+    authorities, up to 40, to cast from.
+
+  `contextVersion` stays 1; both are additions.
+- No tool renders or generates. The registration test pins the tool list and
+  the widened item schema. Actual-host (H) evidence is still owed; the
+  journeys use the WebMCP shim.
+
 ## Render from blockout (2026-12-10)
 
 - `POST /api/scene-stills/{bindingId}/render-from-blockout` with

@@ -309,7 +309,8 @@ public sealed record ProposeSceneBlockoutItemRequest(
     string Role, Guid? MatchAssetId, string? Shape, double[]? Size,
     double[]? Position, double[]? Rotation, double[]? Scale,
     string? MotionIntent, string? Confidence, string? Note,
-    string? Pose = null, Guid? ImageAssetId = null);
+    string? Pose = null, Guid? ImageAssetId = null,
+    string? IdentityMode = null, string? CharacterReferenceId = null, string? WardrobeReferenceId = null);
 
 public sealed record ProposeSceneBlockoutRequest(
     Guid ReferenceAssetId, string ObservedReferenceHash, string Title, string Summary,

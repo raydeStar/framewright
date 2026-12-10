@@ -6,7 +6,7 @@ import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
 import { PERSON_POSES } from '../scenePoses'
 import { IDENTITY_MODES, castAppearances, castCharacters, castIsIncomplete, castPerson, cardRoleOf, describeCast, identityOf, setCardRole, type CardRole, type IdentityMode } from '../sceneCast'
-import type { AssetSummary, DirectorSceneView, ModelClipSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
+import type { AssetSummary, DirectorSceneView, ModelClipSummary, ReferenceSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
 
 // three.js loads only when a scene is actually opened.
 const SceneViewport = lazy(() => import('./SceneViewport'))
@@ -15,13 +15,17 @@ const axes = ['X', 'Y', 'Z'] as const
 
 /**
  * A planned stand-in as the artist reviews it before Build: a person names the
- * pose it will hold, and a card names the picture it will show, so nothing the
- * plan would build is left for the artist to discover afterwards.
+ * pose it will hold and whom it is cast as, and a card names the picture it
+ * will show, so nothing the plan would build is left for the artist to
+ * discover afterwards.
  */
-function describePlannedStandIn(item: SceneBlockoutItemSummary, images: readonly AssetSummary[]) {
+function describePlannedStandIn(item: SceneBlockoutItemSummary, images: readonly AssetSummary[], authorities: readonly ReferenceSummary[]) {
   const shape = item.placeholder?.shape ?? 'Box'
   const size = `${(item.placeholder?.size ?? []).map(value => value.toFixed(2)).join(' × ')} m`
-  if (shape === 'Person') return `Person stand-in ${size} · ${(item.placeholder?.pose ?? 'Neutral').toLowerCase()} pose`
+  if (shape === 'Person') {
+    const cast = describeCast(item.placeholder, authorities)
+    return `Person stand-in ${size} · ${(item.placeholder?.pose ?? 'Neutral').toLowerCase()} pose${cast ? ` · ${cast}` : ''}`
+  }
   if (shape === 'Card') {
     const picture = images.find(image => image.id === item.placeholder?.imageAssetId)?.displayName ?? 'a picture not in the library list'
     return `Image card ${size} showing ${picture}${item.placeholder?.imageUrl ? '' : ' · picture unavailable'}`
@@ -1028,7 +1032,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                     {plan.items.map(item => <li key={item.id}>
                       <span>{item.role}</span>
                       <small>
-                        {item.matchAssetName ? `matches ${item.matchAssetName}` : describePlannedStandIn(item, references)}
+                        {item.matchAssetName ? `matches ${item.matchAssetName}` : describePlannedStandIn(item, references, studio.references)}
                         {' · '}{item.confidence.toLowerCase()}
                         {item.motionIntent ? ` · ${item.motionIntent}` : ''}
                       </small>

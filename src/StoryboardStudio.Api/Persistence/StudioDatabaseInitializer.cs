@@ -37,6 +37,7 @@ public static class StudioDatabaseInitializer
     private const string SfxReviewMigration = "20261113-sfx-review-decisions-v26";
     private const string AssetReferenceMigration = "20261122-asset-reference-image-v27";
     private const string StandInCastMigration = "20261210-stand-in-cast-v28";
+    private const string BlockoutCastMigration = "20261210-blockout-plan-cast-v29";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -407,6 +408,24 @@ public static class StudioDatabaseInitializer
             }, cancellationToken);
         }
 
+        // An agent's blockout plan can cast the people it proposes, as the
+        // artist does by hand. No existing plan cast anyone, so all three
+        // columns start empty.
+        if (!await HasMigrationAsync(db, BlockoutCastMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, BlockoutCastMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, BlockoutCastMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneBlockoutItems", "PlaceholderIdentityMode", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "SceneBlockoutItems", "PlaceholderCharacterReferenceId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "SceneBlockoutItems", "PlaceholderWardrobeReferenceId", "TEXT NULL", cancellationToken);
+            }, cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -563,6 +582,7 @@ public static class StudioDatabaseInitializer
             SfxReviewMigration => "project-scoped-sound-review-decision-note-and-accepted-take-per-moss-sound-name",
             AssetReferenceMigration => "asset-names-the-image-it-was-made-from-and-revisions-inherit-it",
             StandInCastMigration => "person-stand-in-identity-character-and-appearance-authorities-and-card-replace-role-on-scene-instances",
+            BlockoutCastMigration => "blockout-plan-person-items-carry-identity-character-and-appearance-authorities",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")

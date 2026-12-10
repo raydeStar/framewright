@@ -631,4 +631,91 @@ public sealed class SchemaMigrationTests
             if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task BlockoutPlanCastV29UpgradesAWorkstationWhosePlansCannotCast()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-schema-plan-cast", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        var databasePath = Path.Combine(dataRoot, "test.db");
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        try
+        {
+            Guid planId;
+            using (var baselineFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var baselineClient = baselineFactory.CreateClient())
+            {
+                var reference = await AssetUploads.ImageAsync(baselineClient, "before-plan-cast.png");
+                var proposed = await baselineClient.PostAsJsonAsync("/api/webmcp/scene-blockouts", new
+                {
+                    referenceAssetId = reference.Id, observedReferenceHash = reference.ContentHash,
+                    title = "Before plan casting", summary = "A porter read off the reference.",
+                    items = new object[] { new { role = "Porter", shape = "Person", size = (double[])[0.5, 1.75, 0.3], pose = "Seated" } },
+                    idempotencyKey = "before-plan-cast",
+                });
+                proposed.EnsureSuccessStatusCode();
+                using var envelope = (await proposed.Content.ReadFromJsonAsync<JsonDocument>())!;
+                Assert.True(envelope.RootElement.GetProperty("ok").GetBoolean());
+                planId = envelope.RootElement.GetProperty("data").GetProperty("id").GetGuid();
+            }
+
+            // Reproduce a workstation that recorded v28 and never saw v29.
+            await using (var legacy = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                await legacy.OpenAsync();
+                await using var downgrade = legacy.CreateCommand();
+                downgrade.CommandText = """
+                    DELETE FROM "SchemaMigrations" WHERE "Id" = '20261210-blockout-plan-cast-v29';
+                    ALTER TABLE "SceneBlockoutItems" DROP COLUMN "PlaceholderIdentityMode";
+                    ALTER TABLE "SceneBlockoutItems" DROP COLUMN "PlaceholderCharacterReferenceId";
+                    ALTER TABLE "SceneBlockoutItems" DROP COLUMN "PlaceholderWardrobeReferenceId";
+                    """;
+                await downgrade.ExecuteNonQueryAsync();
+            }
+
+            using (var upgradedFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var upgradedClient = upgradedFactory.CreateClient())
+            {
+                Assert.Equal(HttpStatusCode.OK, (await upgradedClient.GetAsync("/health/ready")).StatusCode);
+                // The plan from before comes back with its porter uncast and seated.
+                var plan = (await upgradedClient.GetFromJsonAsync<SceneBlockoutPlanSummary>($"/api/scene-blockouts/{planId}", web))!;
+                var porter = Assert.Single(plan.Items).Placeholder!;
+                Assert.Equal("Seated", porter.Pose);
+                Assert.Null(porter.IdentityMode);
+                Assert.Null(porter.CharacterReferenceId);
+                Assert.Null(porter.WardrobeReferenceId);
+
+                // It still builds, and a new plan can cast at once.
+                Assert.Equal(HttpStatusCode.OK, (await upgradedClient.PostAsJsonAsync($"/api/scene-blockouts/{planId}/apply", new { sceneName = "Porter" })).StatusCode);
+                var authority = await upgradedClient.PostAsJsonAsync("/api/references", new CreateReferenceRequest(
+                    "Porter", "Character", "The harbour porter.", "Same face in every shot.", "#8ea6cc"));
+                authority.EnsureSuccessStatusCode();
+                var characterId = (await authority.Content.ReadFromJsonAsync<ReferenceSummary>())!.Id;
+                var reference = await AssetUploads.ImageAsync(upgradedClient, "after-plan-cast.png");
+                var cast = await upgradedClient.PostAsJsonAsync("/api/webmcp/scene-blockouts", new
+                {
+                    referenceAssetId = reference.Id, observedReferenceHash = reference.ContentHash,
+                    title = "After plan casting", summary = "The same porter, cast.",
+                    items = new object[] { new { role = "Porter", shape = "Person", size = (double[])[0.5, 1.75, 0.3], identityMode = "Exact character", characterReferenceId = characterId } },
+                    idempotencyKey = "after-plan-cast",
+                });
+                cast.EnsureSuccessStatusCode();
+                using var envelope = (await cast.Content.ReadFromJsonAsync<JsonDocument>())!;
+                Assert.True(envelope.RootElement.GetProperty("ok").GetBoolean(), envelope.RootElement.GetProperty("message").GetString());
+                Assert.Equal(characterId, envelope.RootElement.GetProperty("data").GetProperty("items")[0].GetProperty("placeholder").GetProperty("characterReferenceId").GetString());
+            }
+
+            await using var verified = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            await verified.OpenAsync();
+            await using var ledger = verified.CreateCommand();
+            ledger.CommandText = "SELECT COUNT(*) FROM \"SchemaMigrations\" WHERE \"Id\" = '20261210-blockout-plan-cast-v29';";
+            Assert.Equal(1L, (long)(await ledger.ExecuteScalarAsync() ?? 0L));
+            Assert.NotEmpty(Directory.EnumerateFiles(dataRoot, "*blockout-plan-cast-v29*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
 }
