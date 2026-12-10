@@ -72,11 +72,12 @@ export interface SceneViewportProps {
 type ViewportState = 'loading' | 'ready' | 'unsupported'
 
 /**
- * Identifies one stand-in's geometry, so a resized placeholder is rebuilt. A
- * custom pose is not part of it: the figure is re-posed where it stands, so a
- * joint handle keeps hold of the joint it is turning.
+ * Identifies one stand-in as drawn, so a resized, re-pictured, or renamed
+ * stand-in (its colour comes from its name) is rebuilt, and any other edit
+ * reuses it. A custom pose is not part of it: the figure is re-posed where it
+ * stands, so a joint handle keeps hold of the joint it is turning.
  */
-const shapeKey = (shape: ScenePlaceholderSummary) => `${shape.shape}:${shape.size.join(',')}:${shape.pose ?? ''}:${shape.imageUrl ?? ''}`
+const shapeKey = (shape: ScenePlaceholderSummary, name: string) => `${shape.shape}:${shape.size.join(',')}:${shape.pose ?? ''}:${shape.imageUrl ?? ''}:${name}`
 const jointsKey = (shape: ScenePlaceholderSummary) => shape.joints ? JSON.stringify(shape.joints) : ''
 
 export default function SceneViewport({ instances, camera, environment, selectedId, noteMode, playhead, playing, onSelect, onCameraChange, onPlaceNote, onCaptureReady, onTransform, onPose, poseJoint, onPoseJoint, framing }: SceneViewportProps) {
@@ -392,7 +393,7 @@ export default function SceneViewport({ instances, camera, environment, selected
       if (shape.shape === 'Card') {
         const shown = card(shape)
         shown.userData.placeholder = true
-        shown.userData.blockout = shapeKey(shape)
+        shown.userData.blockout = shapeKey(shape, name)
         return shown
       }
       // A person is a posed figure rather than one solid, at the stand-in's height.
@@ -402,7 +403,7 @@ export default function SceneViewport({ instances, camera, environment, selected
         }), shape.joints)
         figure.userData.placeholder = true
         figure.userData.person = true
-        figure.userData.blockout = shapeKey(shape)
+        figure.userData.blockout = shapeKey(shape, name)
         figure.userData.joints = jointsKey(shape)
         return figure
       }
@@ -417,7 +418,7 @@ export default function SceneViewport({ instances, camera, environment, selected
         color: new Color(`hsl(${hue(name)}, 42%, 52%)`), roughness: 0.85, transparent: true, opacity: 0.86,
       }))
       mesh.userData.placeholder = true
-      mesh.userData.blockout = shapeKey(shape)
+      mesh.userData.blockout = shapeKey(shape, name)
       return mesh
     }
 
@@ -466,9 +467,12 @@ export default function SceneViewport({ instances, camera, environment, selected
 
       for (const instance of next) {
         const existing = placed.get(instance.id)
-        const wantsPlaceholder = !instance.available
+        // A stand-in is drawn as its own placeholder geometry even though it
+        // is always available, so it is reused like a model, not rebuilt on
+        // every edit.
+        const wantsPlaceholder = !instance.available || !!instance.placeholder
         const isPlaceholder = existing?.userData.placeholder === true
-        const wantedBlockout = instance.placeholder ? shapeKey(instance.placeholder) : undefined
+        const wantedBlockout = instance.placeholder ? shapeKey(instance.placeholder, instance.name) : undefined
         if (existing && (wantsPlaceholder === isPlaceholder)
           && existing.userData.assetId === instance.assetId
           && existing.userData.blockout === wantedBlockout) {

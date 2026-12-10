@@ -226,6 +226,29 @@ test('a person stand-in is posed joint by joint, with a handle or from the keybo
   await objects.getByRole('button', { name: /Signaller/ }).click()
   await joints.getByRole('button', { name: 'Reset to Pointing' }).click()
   await expect(words).toContainText('Pointing preset')
+
+  // Tilting the whole figure about its hips lifts its feet. Mid-drag the
+  // figure is turned where it stands, so the ring stays under the pointer;
+  // it settles back onto the floor only once the drag ends.
+  await handles.getByRole('button', { name: 'Pose' }).click()
+  await jointField.selectOption('body')
+  await stage.scrollIntoViewIfNeeded()
+  const stageBox = (await stage.boundingBox())!
+  const hips = await at('data-handle') as [number, number]
+  const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await page.mouse.move(stageBox.x + hips[0], stageBox.y + hips[1])
+  await page.mouse.down()
+  for (let step = 1; step <= 6; step += 1) await page.mouse.move(stageBox.x + hips[0] + 40 * step / 6, stageBox.y + hips[1] + 30 * step / 6)
+  await frames()
+  const midDrag = await at('data-handle') as [number, number]
+  await page.mouse.up()
+  expect(Math.hypot(midDrag[0] - hips[0], midDrag[1] - hips[1]), 'the ring stays under the pointer mid-drag').toBeLessThanOrEqual(2)
+  await expect(words).toContainText('whole body')
+  await expect.poll(async () => {
+    const [x, y] = await at('data-handle') as [number, number]
+    return Math.hypot(x - hips[0], y - hips[1])
+  }, { message: 'the tilted figure settles onto the floor once the drag ends' }).toBeGreaterThan(10)
+
   await turnField('X').fill('30')
   await turnField('X').press('Tab')
   await expect(words).toContainText('Custom pose from Pointing')
