@@ -1,0 +1,464 @@
+# Goal: From blockout to finished frame
+
+**Project:** Framewright
+**Created:** 2026-12-10
+**Branch:** `feat/blockout-to-frame`, from `main` at `7ab2317`.
+**Overall status:** IN_PROGRESS. The artist accepted this plan and D1-D4 on 2026-12-10.
+**Active milestone:** B01.
+
+> Deliver small, working increments. Prove each increment's agreed contract
+> before dependent work advances. Defer breadth and polish, not correctness that
+> the next increment requires.
+
+This is an implementation goal, not a claim that these capabilities exist. It
+was drafted from a source reading of this checkout at `5999c0a` (branch
+`feat/viewer-lookdev-close-inspection`) and of `github.com/storytold/artcraft`
+at its 2026-12-10 head. No workstation, provider, or running application was
+exercised to write it.
+
+Kickoff instruction:
+
+```text
+Execute docs/goals/blockout-to-frame.md from its current evidence ledger.
+Follow the applicable AGENTS.md. Establish the current baseline first.
+Work through one dependency-ready milestone at a time. Implement, test,
+inspect the actual result, repair failures, and record evidence before advancing.
+Do not weaken acceptance criteria, invent passing evidence, or rebuild existing
+features. Ask before any download, install, provider call, or GPU job.
+```
+
+Status vocabulary and evidence labels follow
+[the Director Mode goal](director-mode-3d-scenes.md#status-and-evidence-vocabulary):
+`NOT_STARTED`, `IN_PROGRESS`, `CONTRACT_VERIFIED`, `VERIFIED`, `BLOCKED`;
+**D** deterministic, **A** actual application with real persistence, **H**
+actual agent host, **L** authorized live provider, **V** recorded human visual
+acceptance, **P** packaged runtime.
+
+## 1. Outcome
+
+An artist blocks a shot in 3D with stand-ins, says which stand-in is which
+character, and gets a finished frame that keeps the blocking: the same
+positions, poses, facing, scale, and camera, with each stand-in replaced by its
+approved character, wardrobe, and the project's look. Later milestones add
+clean cutouts for image cards and a re-shoot of an approved frame from a new
+camera angle.
+
+The finished frame is an ordinary unratified draft. It goes through the
+existing review, notes, ratification, final, and video gates unchanged.
+
+### What exists, and the gap
+
+| Piece | State today | Evidence |
+| --- | --- | --- |
+| 2D sketch blocking with cast | Shipped. A Sketch person blocker carries `IdentityMode` (Unique person, Exact character, Anonymous), `CharacterReferenceId`, and `WardrobeReferenceId`. Generation turns blockers into a positioned `BLOCKING OBJECT CONTRACT` and tells the model the composition is "a rough blocking guide, not artwork to preserve". | `blockingKitModel.ts`, `BlockingKit.tsx`, `StudioRepository.BuildBlockingContract`, `GenerationOrchestrator.cs` |
+| 3D staging | Shipped by the Scene setup kit (K01-K05): stand-ins, handles, look through the shot camera, a person stand-in with nine poses named as in Sketch, and image cards. | [scene-setup-kit.md](scene-setup-kit.md) |
+| 3D still to shot | Shipped. **Render still for review** imports the still as the shot's new current **Draft candidate** and records a `SceneShotBinding` with a frozen scene, camera, and timing snapshot. | `SceneShotService.RenderStillAsync` |
+| Gap | A 3D person stand-in has no cast. The only way forward from a scene still is **Regenerate from feedback**, which tells the model the image is "the current generated frame" and to preserve identity and wardrobe. For a still full of grey stand-ins, that is the wrong instruction. | `GenerationOrchestrator.cs` current-frame branch |
+
+### Origin of the ideas
+
+The artist reviewed ArtCraft on 2026-10-08 (the Scene setup kit) and again on
+2026-12-10. This goal takes up the ArtCraft ideas that kit deferred or did not
+cover:
+
+| ArtCraft feature | Milestone |
+| --- | --- |
+| Character identity transfer: a posed mannequin guides the final character | B01-B04 |
+| Background removal for cutouts | B05 |
+| Angles: re-shoot an image from a new camera orbit (`PageAngles`, Qwen-Image-Edit-2511 angles route) | B06 |
+| Joint-level character posing | B07 |
+| Record the scene's timeline and send it to a video model as a reference video (ArtCraft uses Seedance 2.0) | B09, on H3's own reference-to-video node |
+
+B08 is not from ArtCraft. It pins H3's first and last frames with two
+finished blockout frames, the fix that already held light and camera steady
+on hand-made shots.
+
+**Licence.** ArtCraft was relicensed to MIT OR Apache-2.0 on 2026-10-10
+(commit `8abde751`, PR #2043). Its code may now be reused with attribution.
+The exceptions are the ArtCraft name and logos and the files its `NOTICE`
+lists as third-party (game sound effects, memes, skyboxes, MMD motion data,
+Mixamo renders). Never copy those. Any ported code keeps its copyright line, and
+the port adds the MIT notice to a new `THIRD_PARTY_NOTICES.md` in the same
+commit. Prefer Framewright's own contracts over ported code. ArtCraft's
+generation runs through its hosted service, so none of its provider, credit,
+or routing code applies here.
+
+## 2. Boundaries
+
+- Manual controls come first. Every milestone has an ordinary UI path; agent
+  conveniences come after and are never required.
+- Reuse the 2D cast vocabulary, validation, and blocking contract wording. One
+  meaning of "Exact character" across Sketch and Scene, not two.
+- Explicit **Generate** remains the provider boundary. Staging, casting,
+  previewing a contract, or an agent proposal never dispatches anything.
+- A finished frame never replaces the scene still, the binding, or any
+  ratified revision. It is a new unratified candidate citing its sources.
+- No downloads, custom-node installs, provider calls, or GPU jobs without the
+  artist's agreement immediately before. B01-B04 need no new model; B05 and B06
+  do and are gated.
+- Live canaries run one model family at a time, with the voice and YuE2 workers
+  stopped first. Stacked model loads have crashed this workstation before.
+- Real-app evidence for ComfyUI routes uses the stand-in ComfyUI on a spare port
+  with an isolated data root, never the artist's ComfyUI.
+- Schema changes need an isolated old-schema migration check with a
+  pre-migration backup, a restart, and a working-package round trip.
+
+### Non-goals
+
+- Gaussian splat worlds and "image to location". ArtCraft uses World Labs'
+  hosted, paid Marble. Revisit when a local route exists.
+- Middle keyframes for H3. Its conditioning carries keyframes at frame
+  positions, but the stock node exposes only first and last, and the model's
+  tasks are named text, first-last, and reference. Untested; revisit only with
+  evidence.
+- A layered, masked 2D canvas. Pins, markup, and region notes cover current
+  needs; a mask canvas is a separate product decision.
+- ArtCraft's model aggregator, credits, or hosted API.
+
+## 3. Decisions
+
+D1-D4 were accepted by the artist as recommended on 2026-12-10. D5 is open
+until B09.
+
+| ID | Question | Decision |
+| --- | --- | --- |
+| D1 | Should **Render still for review** keep making the still the shot's current draft? | Keep it. It is verified behaviour, and the video path reads the binding's still. Add an explicit **Render from blockout** action instead. |
+| D2 | Where does a stand-in's cast live: the scene instance or the shot binding? | The scene instance. A set is staged once and shot many times with the same people in it. The binding's frozen snapshot already captures the cast at still time. |
+| D3 | Is an image card a stand-in to replace or a plate to keep? | A per-card choice, stored with the card and stated in the blocking contract. It defaults to **Keep as background plate**; the artist switches a card to **Replace** when, for example, a cutout stands in for a person. |
+| D4 | Which engines can render from a blockout? | The same three as Regenerate from feedback: the ComfyUI Qwen-Image-Edit sketch route, GPT Image edit, and Codex ImageGen. On 2026-10-30 the Qwen sketch route drifted toward flat anime, while GPT Image with the style reference attached held the painterly look. So no engine is hard-wired; capability preflight picks, and the artist chooses. |
+| D5 | May a shot's voice clip be a conditioning input for picture generation, so H3 moves the mouth to the real line? | Recommended: yes, for the B09 canary only. H3's own generated audio is discarded, and picture and sound stay separate deliverables. Revisit before any route ships it. Open until the artist answers before B09's audio run. |
+
+## 4. Milestones
+
+| ID | Observable increment | Depends on | Evidence |
+| --- | --- | --- | --- |
+| B00 | Baseline recorded; Scene setup kit licence note corrected | none | D |
+| B01 | Cast the stand-ins: a person is a unique person, an exact character, or anonymous, with an appearance/role reference; a card is kept or replaced | B00 | D, A, migration, package, desktop + tablet |
+| B02 | The service derives a blocking contract from a scene still, and the artist can read it before generating | B01 | D, A |
+| B03 | **Render from blockout** turns a scene still into a finished draft | B02 | D, A, L, V |
+| B04 | An agent's blockout plan can propose the cast | B01, K06 (`CONTRACT_VERIFIED`, so B04 is deterministic development until a host check) | D, A (shim), H |
+| B05 | **Cut out** makes a transparent revision of a picture for a card | B00 | D, A, L, V |
+| B06 | **New angle** re-shoots an approved frame from a new camera orbit | B00 | D, A, L, V |
+| B07 | Joint-level posing of the 3D person stand-in | B01 | D, A, migration, package, desktop + tablet |
+| B08 | **Video from two blockout frames**: matched start and end drafts pin H3's first and last frames | B03 | D, A, L, V |
+| B09 | **Follow blockout motion** canary: the animated blockout as an H3 reference video | B08, M17 | D, A, L, V |
+
+B05 and B06 are independent of B01-B04 and can run in either order.
+
+### B00. Baseline
+
+**Deliver:** Record the frontend check, the scene and scene-setup journeys, and
+the backend suite on the new branch. Confirm the licence wording corrected with
+this draft is present in `scene-setup-kit.md` and
+`docs/IMPLEMENTATION_HANDOFF.md`.
+
+### B01. Cast the stand-ins
+
+**Deliver:** The scene inspector shows the Sketch blocker's cast controls for
+a selected person stand-in: identity mode, character reference (Exact
+character only), and appearance/role reference. The object list and the
+placement note show who a person is cast as (the view draws no object labels).
+A selected card gets the D3 choice: Keep as background
+plate, or Replace. One migration (the next free schema version; v27 is the
+latest on this checkout) adds nullable columns on `SceneInstances` for the
+four values. Validation is shared with the Sketch blocker's rules, not copied:
+
+- Exact character requires a character reference.
+- References must exist in the active project.
+- Cast fields on anything but a person are refused, and the card choice on
+  anything but a card.
+
+**Prove:**
+- A cast person and a Replace card survive save, reload, restart, and a
+  working-package import. An import keeps each authority's id, so the cast
+  must come back unchanged and still name authorities the new project holds.
+- An uncast person, a card left on the default, and every other stand-in
+  serialise without the new fields. Their frozen snapshots must be
+  byte-identical to before, as K04 required.
+- Each refusal leaves the scene version unchanged: an exact character with no
+  reference, another project's reference, an unknown id, cast fields on a
+  box, and a card choice on a person.
+- Old-schema migration with a pre-migration backup.
+- Journeys on desktop Chromium and iPad-sized WebKit.
+
+### B02. A blocking contract from the scene
+
+**Deliver:** The scene service derives the blocking objects from a
+`SceneShotBinding`'s frozen snapshot, never from the browser. Each stand-in
+visible through the frozen shot camera gets:
+
+- framed centre and size in frame percent;
+- pose;
+- facing, snapped to the Sketch values (Front, Three-quarter left or right,
+  Profile left or right, Back) from its yaw relative to the camera;
+- full-body, meaning the whole figure is inside the frame;
+- cast.
+
+Stand-ins outside the frame are left out. Partly visible ones are marked.
+Cards carry their D3 choice. The text reuses the `BLOCKING OBJECT CONTRACT`
+builder, with its wording adjusted for grey 3D stand-ins rather than stick
+figures. The shot inspector shows the derived contract read-only under "What
+the generator will be told", together with how many reference images the
+selected engine will receive and which go as text only.
+
+**Prove:**
+- Projection fixtures: a figure dead centre, one at each frame edge, one
+  behind the camera, one partly cropped, and one turned through each facing
+  sector.
+- The server's projection agrees with the browser's `sceneFraming.ts` on a
+  shared fixture within a stated tolerance. Two implementations of one
+  geometry must not drift.
+- The same snapshot always yields byte-identical contract text.
+- Deriving the contract creates no job, manifest, or candidate.
+
+### B03. Render from blockout
+
+**Deliver:** On a shot whose current candidate came from a scene still, a
+**Render from blockout** action, with the D4 engine choice, freezes a
+manifest. The manifest holds:
+
+- **Composition:** the binding's still asset and hash.
+- **Lineage:** the binding id and snapshot hash.
+- **Blocking contract:** the B02 contract.
+- **Authorities:** every cast character and appearance reference at its exact
+  version, ordered cast-first and labelled to match the contract.
+- **Context:** world rules, the shot's authorities, and its constraints.
+
+The prompt says the composition is a 3D blocking guide whose stand-ins are
+placeholders, never artwork to keep. A completed job adds an unratified Draft
+candidate. The still, the binding, and every earlier candidate stay as
+history; none is edited.
+
+The source is a scene binding of this shot that the artist picks, defaulting
+to the latest. It is read from its frozen snapshot, so later scene edits never
+leak into an older still. The request
+carries the shot version the artist saw, and a mismatch is refused like any
+other stale edit. Later drafts made from the same binding do not make it
+stale, so the artist can try another engine on the same blockout. If the
+scene has been saved since the still, the action says the still is older than
+the scene and offers **Render still for review** first. It never mixes the new
+scene with the old still.
+
+Identical frozen inputs resolve to the existing manifest, as everywhere else.
+When an engine is unavailable, it shows as unavailable with the reason. The
+manual path through Sketch and Regenerate from feedback keeps working.
+
+**Prove:**
+- **D:** manifest contents, attachment order, and prompt labels for each
+  engine. The reference-capacity overflow is reported, not silently dropped.
+  A stale shot version is refused and creates nothing. A scene saved after
+  the still is reported. A second engine on the same binding makes a second
+  manifest. Identical inputs are deduplicated. Duplicate provider delivery
+  imports once.
+- **A:** with the stand-in ComfyUI and a fake GPT Image endpoint, on desktop
+  and tablet: stage two cast people, render the still, render from blockout,
+  and see a new draft beside the untouched scene still. Reopen it after a
+  restart.
+- **L:** one canary per engine the artist authorises, one model family at a
+  time.
+- **V:** the artist judges whether position, pose, facing, scale, and framing
+  held, and whether the cast and the painterly look are right compared with
+  the style reference. **V** is required for `VERIFIED`. Without it, the
+  milestone stays `CONTRACT_VERIFIED` and says what the artist still has to
+  look at.
+
+### B04. Agents can propose the cast
+
+**Deliver:** `propose_scene_blockout` person items accept the B01 cast fields,
+validated by the same service rule. The plan review names the cast, and Build
+copies it. The director context lists each stand-in's cast. No tool can start
+Render from blockout.
+
+**Prove:**
+- Shim-agent journey: stage, review, build, save, reopen. The planned cast
+  equals the hand-placed cast.
+- Refusals leave no plan or item behind.
+- The WebMCP registration test pins the widened schema.
+- `H` stays open until an actual host is exercised, so `CONTRACT_VERIFIED`
+  until then.
+
+### B05. Cut out a picture
+
+**Deliver:** A **Cut out** action on an image revision runs a gated matting
+route and imports a transparent PNG as a new revision with lineage: source
+revision, its hash, the route, and the model. The source is never replaced. A
+card can cite the cutout. The route is off by default and preflights through
+`/object_info`; when it isn't installed it shows as unavailable, and importing
+a PNG that already has transparency keeps working.
+
+Before asking to install anything, name the model weights, the ComfyUI node
+pack, their exact versions or hashes, and their licences. BiRefNet (MIT) is the
+first candidate. Avoid non-commercial weights such as RMBG-2.0 (CC BY-NC 4.0).
+
+**Prove:**
+- **D:** workflow library validation, lineage, and refusal of non-image
+  inputs.
+- **A:** the stand-in ComfyUI returns a transparent PNG, and K05's pixel
+  sampling shows the card's clear region unfilled.
+- **L:** one authorised canary.
+- **V:** the artist judges the edges on hair and fine detail.
+
+### B06. New angle from an approved frame
+
+**Deliver:** A **New angle** action on any image revision with a real image
+asset:
+
+- An orbit control: rotate in 45-degree steps, tilt (low, level, high, top),
+  and zoom (wide, medium, close), shown on a small sphere around the subject.
+- A target shot the artist picks, either the same shot or another, such as the
+  reverse.
+- Explicit Generate.
+
+The route is Qwen-Image-Edit-2511 plus a multiple-angles LoRA, the same pairing
+ArtCraft calls through fal. Before asking to download it, confirm the exact
+repository, file hash, licence, and prompt format. The manifest freezes the
+source asset and hash, the angle values, and the target shot's authorities.
+The output is an unratified Draft candidate on the target shot.
+
+**Prove:**
+- **D:** angle values are bounded and snapped, the manifest is frozen, the
+  workflow validates, and a stale target shot is refused.
+- **A:** the stand-in ComfyUI on desktop and tablet.
+- **L:** one authorised canary.
+- **V:** the artist judges whether identity and the painterly look survive the
+  turn.
+
+### B07. Joint-level 3D posing
+
+**Deliver:** Select a joint on a person stand-in and turn it with a handle. A
+custom pose stores per-joint turns in a nullable column, and a named preset
+stays a name. The B02 contract describes a custom pose in words, from the
+nearest preset plus the changed limbs. ArtCraft's FK helpers
+(`frontend/libs/components/pagescene/src/lib/engine/KinHelpers`) work on the
+bones of skinned rigs (`THREE.Bone`, `SkeletonHelper`), not on a primitive
+mannequin, so write the stand-in feature fresh. Posing a rigged library
+character's bones is where those helpers fit. That is a candidate follow-on,
+ported with attribution, not part of B07.
+
+**Prove:**
+- Joint edits survive save, reload, restart, migration, and a package round
+  trip.
+- A handle grab never orbits the camera.
+- Journeys on desktop and tablet. Physical stylus checks are recorded
+  separately.
+
+### B08. Video from two blockout frames
+
+H3's image-to-video node re-injects its first and last frames at every
+sampling step and never repaints them (ComfyUI `comfy_extras/nodes_minimax_h3.py`,
+`MiniMaxH3ImageToVideo`). Pinning both ends is what held light and camera
+steady on hand-made shots. Here both ends come from one set, one light, and a
+geometrically exact camera. H3 still decides how people move between the two
+frames.
+
+**Deliver:**
+- **Two ends, one set.** The artist renders a blockout still at the shot's
+  start and one at its end. The existing still-time control already allows
+  any time inside the shot range. For a camera move, the end still may use a
+  different shot-camera framing, and each still keeps its own binding and
+  camera.
+- **End to match the start.** On the end binding, **Render end to match**
+  works like B03 with one addition: the artist picks a finished start draft,
+  and that draft is attached as the first visual reference. It is labelled as
+  the continuity anchor: match its identities, wardrobe, light, and look, and
+  change only what the blockout moved. Run sequentially; never render both
+  ends blind in parallel.
+- **Video from the pair.** Prepare video offers **Use blockout pair**. It
+  pre-fills First Frame and Last Frame with the two drafts, and pre-fills a
+  motion brief derived from the two frozen snapshots: which stand-ins moved,
+  from where to where in frame, and how the camera changed. The brief is
+  plain, editable text. Nothing is saved until the artist prepares the video,
+  and the existing endpoint-compatibility confirmation still applies.
+- **No new provider route.** B03's engines make the stills and the existing H3
+  image-to-video route makes the clip.
+
+**Prove:**
+- **D:** motion-brief fixtures: a figure that crosses frame, a camera truck, a
+  push-in, and nothing moving, which must say so. The end manifest cites the
+  start draft first, by asset and hash. A start draft from another shot is
+  refused. Pre-filling writes nothing.
+- **A:** with the stand-in ComfyUI on desktop and tablet: start still and
+  draft, end still and matching draft, prepare the video from the pair, a
+  stand-in clip imports, and everything is still there after a restart.
+- **L:** one authorised canary on a real blockout pair. Run the image phase,
+  restart ComfyUI, then run H3, so only one model family is loaded at a time.
+- **V:** the artist judges whether the motion reads, whether the two ends
+  match, and whether light and look hold across the shot.
+
+### B09. Follow blockout motion (canary)
+
+ComfyUI also ships **MiniMax H3 Reference to Video**
+(`MiniMaxH3ReferenceToVideo`, same file), which Framewright does not use yet.
+It takes:
+- up to 9 reference pictures;
+- up to 3 reference videos of 2-15 s at 24 fps, trimmed to H3's 17k+5 frame
+  grid;
+- each reference video's soundtrack, and up to 3 standalone audio clips.
+
+The prompt names them `<Picture i>`, `<Video k>`, and `<Audio j>`. They are
+presented in a fixed order: pictures, then videos, each with its soundtrack's
+`<Audio j>` label just before its `<Video k>`, then standalone audio. The node
+has no keyframe inputs, so it cannot pin an exact first frame, and it needs
+H3's audio VAE as an input. Nobody knows yet whether H3 follows a reference
+video's motion closely or treats it as a loose hint. B09 finds out before
+anything is built around it.
+
+**Deliver:**
+- **The route.** A workflow `h3-video-reference.json` and its
+  `workflows/library.json` entry. The route is off by default, and its
+  preflight through `/object_info` covers the node and the audio VAE file.
+- **The option.** Prepare video shows **Follow blockout motion** only when the
+  route is enabled. Its inputs:
+  - `<Video 1>`: the shot's animated blockout take (the M17 render of the
+    bound scene range), re-encoded to 24 fps when the project rate differs, and
+    refused outside 2-15 s;
+  - `<Picture 1>`: the finished start draft;
+  - `<Picture 2>` onward: the cast's character and appearance references;
+  - optional `<Audio 1>`: the shot's voice clip, only after the artist answers
+    D5.
+- **Freezing.** The manifest freezes every input by asset and hash, in tag
+  order. The prompt is built with the same tags, for example: "Follow the
+  camera move and blocking of `<Video 1>`; the figure on the left is
+  `<Picture 2>`". Output imports like any H3 take, video only; H3's own audio
+  is discarded.
+- **Canary report.** Run one short shot three ways:
+  - B08's two-frame take, as the baseline;
+  - the reference route without audio;
+  - the reference route with the voice line.
+
+  Record each run's settings, timings, and the artist's verdict on motion
+  adherence, look, identity, and lip sync.
+
+**Prove:**
+- **D:** the tag order matches the node's fixed presentation order. A take
+  outside 2-15 s or at the wrong rate is refused or explicitly resampled,
+  never silently. The manifest is frozen. The route shows as unavailable when
+  disabled or when the audio VAE is missing.
+- **A:** the stand-in ComfyUI accepts the reference prompt, including the
+  tags, and returns a clip that imports.
+- **L:** the canary runs, each authorised immediately before, one model family
+  at a time.
+- **V:** the artist's verdict.
+
+A negative verdict is a valid result. Record it, leave the route off, and
+close B09. Only a positive verdict justifies a follow-on milestone to make the
+route an ordinary choice.
+
+## 5. Progress and evidence ledger
+
+| ID | Status | Notes |
+| --- | --- | --- |
+| B00 | VERIFIED | Branch `feat/blockout-to-frame` from `main` `7ab2317`, before any B01 change. Frontend `check`: typecheck, lint, format and 90/90 unit tests pass. Backend: 443/443. Journeys: `e2e/scenes.spec.ts` and `e2e/scene-setup.spec.ts`, 40/40 on desktop Chromium and iPad-sized WebKit. The working tree also held unrelated uncommitted edits to the Codex image adapter, Codex runtime, model generation service, and the web `package.json` (line endings only); they are not part of this goal and were never staged. The licence wording is present in `scene-setup-kit.md` and `docs/IMPLEMENTATION_HANDOFF.md`. |
+| B01 | NOT_STARTED | |
+| B02 | NOT_STARTED | |
+| B03 | NOT_STARTED | |
+| B04 | NOT_STARTED | |
+| B05 | NOT_STARTED | Needs install consent for the matting model and node pack. |
+| B06 | NOT_STARTED | Needs download consent for the angles LoRA. |
+| B07 | NOT_STARTED | |
+| B08 | NOT_STARTED | No new model. The live canary needs the artist's go-ahead. |
+| B09 | NOT_STARTED | Uses H3's installed reference node; needs D5 before the audio run and a go-ahead for each GPU run. |
+
+### Next action
+
+B01: cast the stand-ins.

@@ -17,11 +17,16 @@ inspection camera, and renders from saved versions only.
 ### Origin of the ideas
 
 The artist reviewed `github.com/storytold/artcraft` on 2026-10-08 and agreed
-with its direction of building the scene before generating. ArtCraft ships
-under a "fair source" licence that restricts use of its code to private
-purposes and forbids competing products, so **no ArtCraft code, assets, or
-text are copied here**. Only product ideas are borrowed, and every
+with its direction of building the scene before generating. At the time,
+ArtCraft shipped under a "fair source" licence that restricted use of its code
+to private purposes and forbade competing products, so **no ArtCraft code,
+assets, or text are copied here**. Only product ideas are borrowed, and every
 implementation is written against Framewright's own contracts.
+
+*Update 2026-12-10:* ArtCraft was relicensed to MIT OR Apache-2.0 on
+2026-10-10 (commit `8abde751`). This kit still contains no ArtCraft code. For
+what may now be reused, and what may not, see
+[blockout-to-frame.md](blockout-to-frame.md#origin-of-the-ideas).
 
 | ArtCraft idea | Framewright before this goal | Milestone |
 | --- | --- | --- |

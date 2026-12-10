@@ -318,7 +318,9 @@ camera. Migrations v22 and v23 add `SceneInstances.PlaceholderPose` and
 `SceneInstances.PlaceholderImageAssetId`; package import remaps the card's
 image. Non-person, non-card stand-ins serialise without the new fields, so
 their frozen snapshots are unchanged. The ideas were borrowed from ArtCraft's
-scene tools; no ArtCraft code is used, because its licence forbids that use.
+scene tools; no ArtCraft code is used. At the time its licence forbade that
+use; it has been MIT OR Apache-2.0 since 2026-10-10 (see
+[blockout-to-frame.md](goals/blockout-to-frame.md)).
 Evidence, sabotage checks, and limits are in
 [the goal ledger](goals/scene-setup-kit.md). Not covered: background removal
 and human acceptance of how the figure looks.
