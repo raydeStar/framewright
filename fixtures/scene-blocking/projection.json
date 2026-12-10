@@ -57,6 +57,11 @@
       "name": "pointing with the left arm overhead, still standing", "pose": "Pointing",
       "joints": { "body": [0, 0, 0], "spine": [0, 0, 0], "neck": [0, -0.15, 0], "leftShoulder": [-3, 0, 0.12], "leftElbow": [0, 0, 0], "rightShoulder": [-1.5, 0, 0], "rightElbow": [0, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
       "extents": [-0.157723, -0.5, -0.224582, 0.157723, 0.728306, 0.224582], "nearest": "Pointing", "changed": ["left arm"]
+    },
+    {
+      "name": "neutral twisted at the waist with both arms out", "pose": "Neutral",
+      "joints": { "body": [0, 0, 0], "spine": [0, 0.8, 0], "neck": [0, 0, 0], "leftShoulder": [0, 0, 1.4], "leftElbow": [-0.1, 0, 0], "rightShoulder": [0, 0, -1.4], "rightElbow": [-0.1, 0, 0], "leftHip": [0, 0, 0], "leftKnee": [0, 0, 0], "rightHip": [0, 0, 0], "rightKnee": [0, 0, 0] },
+      "extents": [-0.336157, -0.5, -0.352574, 0.360061, 0.5, 0.361992], "nearest": "Neutral", "changed": ["torso", "left arm", "right arm"]
     }
   ],
   "cases": [

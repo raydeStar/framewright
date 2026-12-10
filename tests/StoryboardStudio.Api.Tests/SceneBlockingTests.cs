@@ -49,7 +49,7 @@ public sealed class SceneBlockingTests
         }
 
         var custom = fixture.RootElement.GetProperty("customPoses").EnumerateArray().ToArray();
-        Assert.Equal(7, custom.Length);
+        Assert.Equal(8, custom.Length);
         foreach (var item in custom)
         {
             var name = item.GetProperty("name").GetString()!;
