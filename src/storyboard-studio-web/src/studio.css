@@ -664,8 +664,9 @@ h1, h2, h3, p { text-wrap: pretty; }
 .blockout-text-only { display: grid; gap: 4px; margin: 0; padding: 0 0 0 16px; color: var(--muted); font-size: var(--text-xs); line-height: 1.45; }
 .blockout-stale { display: grid; gap: 8px; padding: 9px 10px; border: 1px solid var(--accent-line); border-radius: 7px; background: var(--accent-bg); }
 .blockout-stale p { margin: 0; color: var(--text); font-size: var(--text-xs); line-height: 1.5; }
-.blockout-stale button, .blockout-render-action { min-height: 44px; max-width: 100%; justify-self: start; white-space: normal; text-align: left; }
-.blockout-render-action { padding-block: 8px; }
+/* Outranks .primary.compact and .secondary.compact, which would keep these long labels on one line at 36px. */
+.blockout-stale button.compact, .blockout-render button.blockout-render-action { min-height: 44px; max-width: 100%; justify-self: start; white-space: normal; text-align: left; }
+.blockout-render button.blockout-render-action { padding-block: 8px; }
 .active-job-note { grid-column: 1 / -1; min-height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border-radius: 5px; background: var(--accent-bg); color: var(--accent-strong); font-size: var(--text-xs); }
 .workflow-badge { grid-column: 1 / -1; min-height: 44px; display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid var(--accent-line); border-radius: 7px; background: linear-gradient(105deg, var(--accent-bg), transparent); color: var(--accent-strong); }
 .workflow-badge > span { display: grid; min-width: 0; gap: 1px; }.workflow-badge small { color: var(--quiet); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: .06em; }.workflow-badge strong { overflow: hidden; color: var(--text); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }.workflow-badge em { padding: 3px 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-strong); font-size: var(--text-2xs); font-style: normal; white-space: nowrap; }.workflow-badge.running { box-shadow: inset 3px 0 var(--accent); }
@@ -1195,7 +1196,8 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
   .app-main { grid-row: 1; grid-template-rows: 58px minmax(0,1fr); }
   .workspace-rail { grid-row: 2; border: 0; border-top: 1px solid var(--line); display: block; z-index: 40; }
   .brand, .rail-bottom { display: none; }
-  .workspace-rail nav { height: 58px; padding: 4px 10px; grid-template-columns: repeat(4,1fr); gap: 4px; }
+  /* One row for every workspace: a fixed four columns put the second four below the screen. */
+  .workspace-rail nav { height: 58px; padding: 4px 10px; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(56px,1fr); gap: 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .workspace-rail nav button { min-height: 48px; }
   .workspace-rail nav button.active::before { left: 28%; right: 28%; top: auto; bottom: -4px; height: 2px; width: auto; }
   .context-bar { height: 58px; padding: 0 10px; }
@@ -2172,6 +2174,8 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
    The viewport owns the space; placement stays numeric and explicit on the
    right so orbiting a camera is never mistaken for moving an object. */
 .scene-workspace{display:grid;grid-template-rows:64px minmax(0,1fr);background:var(--surface-app)}
+/* A refused save gets its own row; in the layout's row it sat under the 3D view and could not be read. */
+.scene-workspace:has(>.asset-error){grid-template-rows:64px auto minmax(0,1fr)}
 .scene-header{display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--surface-1)}
 .scene-header h1{margin:0;font-size:var(--text-xl)}
 .scene-header .eyebrow{margin:0}

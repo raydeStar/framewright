@@ -457,6 +457,14 @@ test('a person stand-in is cast as a character in costume, a card is marked for 
   await expect(objects.getByRole('button', { name: /Person 1/ })).toContainText('character not chosen')
   await page.getByTestId('scene-save').click()
   await expect(page.getByTestId('scene-error')).toContainText('requires a character authority')
+  // The refusal can be read: nothing is drawn over it. It once sat in a
+  // zero-height row under the 3D view, present to a test and hidden to a person.
+  await page.getByTestId('scene-error').scrollIntoViewIfNeeded()
+  expect(await page.getByTestId('scene-error').evaluate(element => {
+    const box = element.getBoundingClientRect()
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+    return box.height > 0 && top !== null && element.contains(top)
+  }), 'the refused save is covered').toBe(true)
   await expect(page.getByTestId('scene-version')).toContainText('Version 1')
 
   await cast.getByLabel('Stand-in character').selectOption(pilot.id)

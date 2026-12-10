@@ -921,6 +921,28 @@ test('tablet keeps the core board, shot, review, and timeline touch-usable', asy
   verifyConsole()
 })
 
+// A size check passes for a button below the bottom of the screen, and a test
+// click can land on the one pixel row still showing; a finger cannot. So each
+// workspace is clicked by pointer at the middle of where it is drawn.
+test('every workspace in the bar is on screen and answers a pointer at its own place', async ({ page }) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Shot board' })).toBeVisible()
+  const bar = page.getByRole('navigation', { name: 'Production workspaces' })
+  const labels = ['Board', 'Assets', 'Sounds', 'World', 'Scene', 'Shot', 'Review', 'Sequence']
+  await expect(bar.getByRole('button')).toHaveCount(labels.length)
+  const viewport = page.viewportSize()!
+  for (const label of labels) {
+    const item = bar.getByRole('button', { name: label, exact: true })
+    const box = (await item.boundingBox())!
+    const onScreen = box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height
+    expect(onScreen, `${label} is not wholly on screen: ${JSON.stringify(box)} in ${viewport.width} x ${viewport.height}`).toBe(true)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(item).toHaveAttribute('aria-current', 'page')
+  }
+  verifyConsole()
+})
+
 test('timeline clips and the volume slider persist real edits', async ({ page }, testInfo) => {
   const verifyConsole = failOnConsoleErrors(page)
   const suffix = testInfo.project.name === 'tablet' ? 'Tablet' : 'Desktop'

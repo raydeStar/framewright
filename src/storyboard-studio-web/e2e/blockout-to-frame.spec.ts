@@ -157,20 +157,34 @@ test('render from blockout says what each engine would receive and why it cannot
   await load.scrollIntoViewIfNeeded()
   await expect(load).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('blockout-render-engines.png') })
-  // Nothing runs past the side of the inspector.
-  const overflow = await render.evaluate(element => {
-    const edge = element.getBoundingClientRect().right
-    const past = [...element.querySelectorAll('*')].filter(item => item.getBoundingClientRect().right > edge + 0.5)
-      .map(item => `${item.tagName.toLowerCase()}.${item.className} ${Math.round(item.getBoundingClientRect().right - edge)}px`)
-    return { by: element.scrollWidth - element.clientWidth, past }
-  })
-  expect(overflow.by, `Past the inspector edge: ${overflow.past.join(', ')}`).toBeLessThanOrEqual(0)
+  // Nothing runs past the side of the inspector, no label is wider than its
+  // own button, and every button is a whole touch target. A label that cannot
+  // wrap stays inside the inspector while spilling over its own padding, so
+  // the edge alone does not show it.
+  const expectFits = async () => {
+    const layout = await render.evaluate(element => {
+      const edge = element.getBoundingClientRect().right
+      const past = [...element.querySelectorAll('*')].filter(item => item.getBoundingClientRect().right > edge + 0.5)
+        .map(item => `${item.tagName.toLowerCase()}.${item.className} ${Math.round(item.getBoundingClientRect().right - edge)}px`)
+      const buttons = [...element.querySelectorAll('button')]
+      const cramped = buttons.filter(item => item.scrollWidth > item.clientWidth)
+        .map(item => `${item.textContent} by ${item.scrollWidth - item.clientWidth}px`)
+      const small = buttons.filter(item => item.getBoundingClientRect().height < 44)
+        .map(item => `${item.textContent} ${Math.round(item.getBoundingClientRect().height)}px`)
+      return { by: element.scrollWidth - element.clientWidth, past, cramped, small }
+    })
+    expect(layout.by, `Past the inspector edge: ${layout.past.join(', ')}`).toBeLessThanOrEqual(0)
+    expect(layout.cramped, 'Labels wider than their buttons').toEqual([])
+    expect(layout.small, 'Buttons shorter than a touch target').toEqual([])
+  }
+  await expectFits()
 
   // GPT Image has room for eight, so every cast picture goes as an image.
   await engines.nth(1).click()
   await expect(engines.nth(1)).toHaveAttribute('aria-checked', 'true')
   await expect(load).toContainText('(room for 8)')
   for (const name of [pilot.name, navigator.name, jacket.name]) await expect(load).toContainText(name)
+  await expectFits()
 
   // Looking prepared nothing.
   expect(await countWork(page, shot.id)).toEqual(work)
@@ -185,6 +199,7 @@ test('render from blockout says what each engine would receive and why it cannot
   const age = render.locator('.blockout-stale')
   await expect(age).toContainText(`This still is older than the scene: it shows version ${staged.version}, and the scene is now at version ${moved.version}.`)
   await age.scrollIntoViewIfNeeded()
+  await expectFits()
   await page.screenshot({ path: testInfo.outputPath('blockout-render-older-still.png') })
   await age.getByRole('button', { name: 'Open the scene to render a new still' }).click()
   await expect(page.getByLabel('Scene name', { exact: true })).toHaveValue(moved.name)

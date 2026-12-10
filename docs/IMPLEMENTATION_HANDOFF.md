@@ -1,5 +1,39 @@
 # Framewright implementation handoff
 
+## Front-end QA fixes (2026-12-10)
+
+A hands-on pass through every workspace, on desktop and at iPad Pro 11
+portrait size, found three faults that the journeys had passed over. Each
+now has a check that failed before its fix.
+
+- **Tablet workspace bar.** Below 860 px the bar was a four-column grid
+  holding eight workspaces, so Scene, Shot, Review, and Sequence wrapped onto
+  a row below the screen. A journey's click still landed on the one pixel row
+  that showed, so nothing failed. The bar is now one row for every workspace,
+  and scrolls sideways only if the screen is too narrow for that.
+  `studio.spec.ts` "every workspace in the bar is on screen and answers a
+  pointer at its own place" clicks each workspace by pointer at the middle of
+  where it is drawn.
+- **Scene save refusals.** `.scene-workspace` had rows only for its header
+  and layout, so its error sat in a zero-height row under the 3D view. An
+  exact-character stand-in saved without a character appeared to do nothing.
+  The error now gets its own row, as the model and image workspaces already
+  do. `scene-setup.spec.ts` checks that nothing is drawn over the refusal.
+- **Render from blockout buttons.** `.primary.compact` and
+  `.secondary.compact` outranked the blockout rules, so the long labels stayed
+  on one line, spilled over their padding, and the buttons were 36 px tall.
+  The rules now outrank them. The blockout journey checks for labels wider
+  than their buttons and for buttons under 44 px, with two engines chosen and
+  with an older still.
+
+Seen and left as they are (older design choices, not faults in this work):
+
+- Workspaces replace the address rather than adding a history entry
+  (`showRoute`), so the browser's Back button leaves the studio instead of
+  stepping back a workspace.
+- Sounds opens with "No sound list is chosen yet" in the error style before
+  any list has been chosen.
+
 ## Render from blockout (2026-12-10)
 
 - `POST /api/scene-stills/{bindingId}/render-from-blockout` with
