@@ -32,7 +32,9 @@ export function describeBlockingObject(item: SceneBlockingObjectSummary, referen
   const edges = item.cropped.filter(edge => edge !== 'camera')
   if (edges.length) parts.push(`cut off at the ${edges.join(' and ')}`)
   if (item.cropped.includes('camera')) parts.push('partly behind the camera')
-  if (item.movesDuringShot) parts.push('moves in the shot (described where it was saved)')
+  if (item.movesDuringShot) parts.push(item.placedAt != null
+    ? `moves in the shot (placed where it is at ${item.placedAt.toFixed(2)} s)`
+    : 'moves in the shot (described where it was saved)')
   return parts.join(' · ')
 }
 

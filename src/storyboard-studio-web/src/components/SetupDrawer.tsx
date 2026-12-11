@@ -184,11 +184,12 @@ function WorkflowInstallCheck({ workflows }: { workflows: ComfyUiWorkflowReadine
     {workflows.map(item => <li key={item.route} className={`state-${item.state.toLowerCase()}`}>
       <span aria-hidden="true">{item.state === 'Ready' ? <Check size={14} /> : <CircleAlert size={14} />}</span>
       <div>
-        <strong>{item.route}<em>{item.state === 'Ready' ? 'Ready' : item.state === 'Missing' ? 'Missing files' : 'Not confirmed'}</em></strong>
+        <strong>{item.route}<em>{item.state === 'Ready' ? 'Ready' : item.state === 'Missing' ? 'Missing files' : item.state === 'Mismatch' ? 'Workflow needs updating' : 'Not confirmed'}</em></strong>
         <small>{item.workflow}</small>
         {item.state !== 'Ready' && <p>{item.detail}</p>}
         {item.missingModels.map(model => <code key={`${model.node}-${model.file}`} title={`Used by ${model.node}`}>models/{model.folder}/{model.file}</code>)}
         {item.missingNodes.map(node => <code key={node}>node: {node}</code>)}
+        {(item.missingInputs ?? []).map(input => <code key={input}>input: {input}</code>)}
       </div>
     </li>)}
   </ul>

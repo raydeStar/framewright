@@ -116,6 +116,9 @@ test('cards, models, and objects that move or pass behind the camera say so', ()
   assert.equal(describeBlockingObject(object({ kind: 'Card', cardRole: 'Replace' }), []), 'Image card · replaced by its subject')
   assert.equal(describeBlockingObject(object({ kind: 'Model', cropped: ['left', 'top', 'camera'], movesDuringShot: true }), []),
     'Library model · cut off at the left and top · partly behind the camera · moves in the shot (described where it was saved)')
+  // An object turning on a pivot is placed where the still's time has it.
+  assert.equal(describeBlockingObject(object({ kind: 'Box', movesDuringShot: true, placedAt: 4 }), []),
+    'Block · moves in the shot (placed where it is at 4.00 s)')
   assert.equal(describePlacement(object({ centreAcross: 0.504, centreDown: 0.5148, width: 0.0576, height: 0.4241 })), '50% across, 51% down, 6% × 42% of the frame')
 })
 

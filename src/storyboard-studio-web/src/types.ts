@@ -120,7 +120,7 @@ export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesE
 export interface ComfyUiMissingModel { file: string; node: string; folder: string }
 /** What Cut out can do for one picture, from ComfyUI's own lists. Nothing is sent to ask. */
 export interface ImageCutoutReadiness { assetId: string; canCutOut: boolean; state: 'Ready' | 'Off' | 'NeedsSetup' | 'Missing' | 'Unknown' | 'NotAPicture'; detail: string; model?: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }
-export interface ComfyUiWorkflowReadiness { route: string; workflow: string; kind: 'Image' | 'Video'; state: 'Ready' | 'Missing' | 'Unknown'; detail: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }
+export interface ComfyUiWorkflowReadiness { route: string; workflow: string; kind: 'Image' | 'Video'; state: 'Ready' | 'Missing' | 'Mismatch' | 'Unknown'; detail: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[]; /** Required inputs the workflow leaves out, as NodeType.input. */ missingInputs?: string[] | null }
 export interface ComfyUiConnectionTest { reachable: boolean; detail: string; workflows?: ComfyUiWorkflowReadiness[] }
 export interface AudioMasteringStatus { toolAvailable: boolean; clipsWithMedia: number; guideClips: number; canMix: boolean; detail: string }
 export interface PairingStatusSummary { lanEnabled: boolean; isLoopback: boolean; isPaired: boolean; workstation: string; pairingCode?: string; codeExpiresAt?: string; securityNote: string }
@@ -244,6 +244,8 @@ export interface SceneBlockingObjectSummary {
   movesDuringShot: boolean
   /** For a custom pose: the limbs that differ from pose, the preset it is closest to. */
   poseChanges?: string[]
+  /** For an object turning on a pivot: the still's time, in seconds, its placement was worked out at. */
+  placedAt?: number
 }
 /** What a render from one scene still would tell the generator about its objects. Read-only. */
 export interface SceneBlockingContractSummary {
