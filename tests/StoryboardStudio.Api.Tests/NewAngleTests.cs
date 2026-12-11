@@ -184,6 +184,8 @@ public sealed class NewAngleTests
                 var proof = (await client.GetFromJsonAsync<GenerationPreflightSummary>($"/api/manifests/{reverse.Id}/preflight?adapterId={ComfyUiNewAngleAdapter.AdapterId}", RenderFromBlockoutTests.WebJson))!;
                 Assert.True(proof.Ready, string.Join(" ", proof.Checks.Where(check => check.State != "Pass").Select(check => check.Detail)));
                 Assert.Contains(proof.Checks, check => check.Title == "ComfyUI has this workflow's nodes and models" && check.State == "Pass");
+                // GPU headroom is H3's concern; a picture route does not ask.
+                Assert.DoesNotContain(proof.Checks, check => check.Title == "ComfyUI keeps GPU memory free for H3");
 
                 var dispatched = await client.PostAsJsonAsync($"/api/manifests/{reverse.Id}/dispatch", new DispatchManifestRequest(reverse.ManifestHash, ComfyUiNewAngleAdapter.AdapterId));
                 Assert.Equal(HttpStatusCode.Accepted, dispatched.StatusCode);

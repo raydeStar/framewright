@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using StoryboardStudio.Core;
 
 namespace StoryboardStudio.Api.Services;
 
@@ -146,6 +148,29 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
         return new(route, name, kind, "Missing", $"{string.Join(", and ", parts)}.", missingNodes, missingModels, missingInputs);
     }
 
+    /// <summary>How much GPU memory ComfyUI keeps free, judged for an H3
+    /// render (<see cref="ComfyUiHeadroom"/>). Read-only: one GET of
+    /// <c>/system_stats</c>. Null when ComfyUI reports no GPU.</summary>
+    public async Task<GenerationPreflightCheck?> CheckH3HeadroomAsync(Uri endpoint, CancellationToken cancellationToken)
+    {
+        var client = clients.CreateClient("integration-probe");
+        try
+        {
+            using var response = await client.GetAsync(new Uri(endpoint, "/system_stats"), cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                var body = await ComfyUi.ReadControlJsonAsync(response.Content, "The ComfyUI system description exceeded the 5 MB safety limit.", false, null, cancellationToken);
+                using var json = JsonDocument.Parse(body);
+                return ComfyUiHeadroom.Judge(json.RootElement);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or GenerationDispatchException)
+        {
+            if (cancellationToken.IsCancellationRequested) throw;
+        }
+        return new("Review", ComfyUiHeadroom.Title, "ComfyUI did not describe its GPU, so how much memory it keeps free for H3 was not checked.");
+    }
+
     private string WorkflowName(string workflowPath)
         => library?.FindEntry(workflowPath)?.Name ?? Path.GetFileName(workflowPath);
 
@@ -240,6 +265,73 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
     // Windows names them with a backslash.
     private static bool SameFile(string offered, string wanted)
         => string.Equals(offered.Replace('\\', '/'), wanted.Replace('\\', '/'), StringComparison.Ordinal);
+}
+
+/// <summary>
+/// Whether ComfyUI leaves H3 room to work on this GPU. H3's models (about
+/// 39 GB) do not fit whole on a smaller card, so ComfyUI moves parts of them in
+/// and out and keeps some memory free for the render itself. It sizes that from
+/// the clip it makes, and H3's reference frames take more than it allows for.
+/// With ComfyUI's default margin, or 2 GB, a take can fill the card partway
+/// through; Windows then lends it system memory, and the render sits at one
+/// sampling step, the GPU busy at a fraction of its power, for many minutes.
+/// Measured on a 24 GB card (2026-12-11): with 2 GB kept free, two H3 Low takes
+/// stalled; with 4 GB, the same take rendered at ten seconds a step.
+/// </summary>
+internal static class ComfyUiHeadroom
+{
+    internal const string Title = "ComfyUI keeps GPU memory free for H3";
+    internal const double RecommendedGb = 4;
+    // H3's diffusion model, text encoder, and video VAE (the README's sizes).
+    private const double H3ModelsGb = 39;
+    // A card this large holds them whole, with room to spare.
+    private const double WholeFitGb = 48;
+
+    /// <summary>Judges ComfyUI's <c>/system_stats</c>: its first GPU's memory
+    /// and the <c>--reserve-vram</c> it was started with. Null without a GPU.</summary>
+    internal static GenerationPreflightCheck? Judge(JsonElement stats)
+    {
+        if (stats.ValueKind != JsonValueKind.Object || !stats.TryGetProperty("devices", out var devices) || devices.ValueKind != JsonValueKind.Array) return null;
+        double? total = null;
+        foreach (var device in devices.EnumerateArray())
+        {
+            if (device.ValueKind != JsonValueKind.Object) continue;
+            if (device.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "cpu") continue;
+            if (device.TryGetProperty("vram_total", out var vram) && vram.ValueKind == JsonValueKind.Number && vram.GetDouble() > 0)
+            {
+                total = vram.GetDouble() / (1024d * 1024 * 1024);
+                break;
+            }
+        }
+        if (total is not { } gigabytes) return null;
+        var card = $"{gigabytes:0} GB";
+        if (gigabytes >= WholeFitGb)
+            return new("Pass", Title, $"This {card} GPU holds H3's models (about {H3ModelsGb:0} GB) whole.");
+        var reserve = Reserve(stats);
+        if (reserve >= RecommendedGb)
+            return new("Pass", Title, $"ComfyUI keeps {reserve:0.#} GB of this {card} GPU free (--reserve-vram {reserve:0.#}), room for H3 while it moves its models (about {H3ModelsGb:0} GB) in and out.");
+        var kept = reserve is { } given ? $"only {given:0.#} GB (--reserve-vram {given:0.#})" : "its default, under 1 GB";
+        return new("Review", Title,
+            $"H3's models (about {H3ModelsGb:0} GB) don't fit whole on this {card} GPU, so ComfyUI moves parts of them in and out, and it keeps {kept} free. With so little room a take can fill the GPU partway through and sit at one sampling step for many minutes. Restart ComfyUI with --reserve-vram {RecommendedGb:0} added to its launch command; Framewright never changes or restarts ComfyUI itself.");
+    }
+
+    /// <summary>The <c>--reserve-vram</c> ComfyUI was started with, in either
+    /// spelling; the last one given wins, as ComfyUI reads it.</summary>
+    internal static double? Reserve(JsonElement stats)
+    {
+        if (!stats.TryGetProperty("system", out var system) || system.ValueKind != JsonValueKind.Object
+            || !system.TryGetProperty("argv", out var argv) || argv.ValueKind != JsonValueKind.Array) return null;
+        var arguments = argv.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).ToArray();
+        double? found = null;
+        for (var index = 0; index < arguments.Length; index++)
+        {
+            var value = arguments[index] == "--reserve-vram" && index + 1 < arguments.Length ? arguments[index + 1]
+                : arguments[index].StartsWith("--reserve-vram=", StringComparison.Ordinal) ? arguments[index]["--reserve-vram=".Length..]
+                : null;
+            if (value is not null && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number >= 0) found = number;
+        }
+        return found;
+    }
 }
 
 /// <summary>

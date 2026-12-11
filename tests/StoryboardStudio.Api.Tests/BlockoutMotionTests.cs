@@ -224,6 +224,8 @@ public sealed class BlockoutMotionTests
                 Assert.Contains(proof.Checks, check => check.Title == "Blockout take is the one it was prepared with" && check.State == "Pass"
                     && check.Detail.Contains("H3 reads the first 39", StringComparison.Ordinal));
                 Assert.Contains(proof.Checks, check => check.Title == "ComfyUI has this workflow's nodes and models" && check.State == "Pass");
+                Assert.Contains(proof.Checks, check => check.Title == "ComfyUI keeps GPU memory free for H3" && check.State == "Pass"
+                    && check.Detail.Contains("--reserve-vram 4", StringComparison.Ordinal));
                 Assert.Equal(("Sent as <Picture 2>.", "Sent as <Picture 3>.", "Travels as text only."),
                     (proof.References.Single(x => x.Id == setup.Pilot).Detail, proof.References.Single(x => x.Id == setup.Jacket).Detail, proof.References.Single(x => x.Id == setup.Look).Detail));
                 Assert.Equal([setup.Pilot, setup.Jacket], proof.References.Where(x => x.WillBindVisually).Select(x => x.Id));
@@ -917,6 +919,8 @@ public sealed class BlockoutMotionTests
     /// <summary>A loopback ComfyUI that knows the H3 reference graph and returns one video.</summary>
     private sealed class MotionComfy : IAsyncDisposable
     {
+        // How the stand-in says it was started: with the margin H3 needs.
+        private static readonly string[] StandInArgv = ["main.py", "--disable-smart-memory", "--reserve-vram", "4"];
         public static readonly byte[] Video = Movie("h3-follow-output");
         private WebApplication? app;
         private int uploads;
@@ -967,6 +971,12 @@ public sealed class BlockoutMotionTests
                 ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new Dictionary<string, object> { [model.Field] = new object[] { model.Files } } } } })
                 : node == "MiniMaxH3ReferenceToVideo" ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = reference } } })
                 : known.Contains(node) ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new { } } } }) : Results.Json(new { }));
+            // A 24 GB GPU, started with the margin H3 needs.
+            app.MapGet("/system_stats", () => Results.Json(new
+            {
+                system = new { argv = StandInArgv },
+                devices = new[] { new { name = "cuda:0 Test GPU", type = "cuda", vram_total = 24L * 1024 * 1024 * 1024 } },
+            }));
             app.MapPost("/upload/image", async (HttpRequest request) =>
             {
                 var form = await request.ReadFormAsync();

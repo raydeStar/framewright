@@ -106,6 +106,23 @@ public sealed class GenerationPreflightService(
             {
                 checks.Add(new("Review", title, "ComfyUI took too long to describe its nodes, so the installed models were not confirmed."));
             }
+
+            // H3 can fill a smaller GPU partway through a take and stall for
+            // many minutes. Say so before the render, not after: advice only,
+            // since the margin is ComfyUI's launch setting, not Framewright's.
+            if (adapter.Id.Equals(ComfyUiVideoGenerationAdapter.AdapterId, StringComparison.OrdinalIgnoreCase) || motionEngine)
+            {
+                using var headroomBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                headroomBudget.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    if (await installCheck.CheckH3HeadroomAsync(endpoint, headroomBudget.Token) is { } headroom) checks.Add(headroom);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    checks.Add(new("Review", ComfyUiHeadroom.Title, "ComfyUI took too long to describe its GPU, so how much memory it keeps free for H3 was not checked."));
+                }
+            }
         }
         if (references.Count(item => item.HasApprovedImage) > maxReferences && maxReferences > 0)
             checks.Add(new("Review", "Visual reference capacity is bounded", $"{references.Count(item => item.HasApprovedImage)} approved images are available; {maxReferences} fit this workflow. All textual canon still travels."));

@@ -182,6 +182,8 @@ Framewright sends image and video jobs to your own ComfyUI and ships no models. 
 
 The image routes need about 49 GB and H3 video about 39 GB, plus 0.6 GB for the optional follow-motion route. **Test connection** in Production setup asks ComfyUI, read-only, whether it has every node and model file each configured workflow uses, and names any missing file with the folder it belongs in. The video preflight runs the same check before a render is sent. To use other models, see the [workflow templates](workflows/README.md).
 
+**Give H3 room on a GPU under 48 GB.** H3's models don't fit whole on a smaller card, so ComfyUI moves parts of them in and out, and it keeps some GPU memory free for the render itself. Start ComfyUI with `--reserve-vram 4` added to its launch command (in the portable build, at the end of the line in `run_nvidia_gpu.bat`). With less room, an H3 take can fill the card partway through and sit at one sampling step for many minutes, the GPU busy but drawing a fraction of its usual power. On a 24 GB card, `--reserve-vram 2` stalled two H3 Low takes, and `4` rendered the same take at ten seconds a step. Before each H3 render, the video preflight reads ComfyUI's settings (read-only) and says when the margin is too small. A render that goes quiet says "no update for N min", and after ten minutes a warning explains how to recover. Framewright never changes, stops, or restarts ComfyUI itself.
+
 From a source checkout, `.\scripts\install-local.ps1 -PublishPath <extracted folder>` installs the same package under `%LOCALAPPDATA%\Framewright`. It adds Start Menu shortcuts (Framewright, Stop Framewright, and Framewright with local voice) and applies updates atomically, keeping your work.
 
 ### Run from source with Codex
