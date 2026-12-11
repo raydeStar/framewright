@@ -5,8 +5,10 @@ import { expect, test, type Page } from '@playwright/test'
  * pins ComfyUI off, so Generate video first offers no such choice and lists
  * no such engine. The engine's readiness and the server's plan are then stood
  * in at the route, so the choice, what it says H3 would receive, and the one
- * packet it prepares can be seen without a GPU or a rendered take. The
- * backend tests prove the plan, the frozen packet, and what ComfyUI is sent.
+ * packet it prepares can be seen without a GPU or a rendered take. B10: a
+ * reviewed take, stood in the same way, is promoted to Max on the engine that
+ * made it. The backend tests prove the plan, the frozen packet, the Max
+ * packet, and what ComfyUI is sent.
  */
 type ProjectRow = { id: string; name: string; isActive: boolean }
 const engineId = 'comfyui-h3-blockout-motion'
@@ -19,6 +21,32 @@ function failOnConsoleErrors(page: Page, allowed: RegExp[] = []) {
     const unexpected = errors.filter(message => !allowed.some(pattern => pattern.test(message)))
     expect(unexpected, `Browser errors: ${unexpected.join('\n')}`).toEqual([])
   }
+}
+
+/** A new active project with one shot whose current picture is a real, decodable start draft. */
+async function createShotProject(page: Page, name: string) {
+  const created = await (await page.request.post('/api/projects', { data: {
+    name, production: name, sequenceCode: 'SQ-01', sequenceName: 'Sequence 1',
+    framesPerSecond: 24, aspectRatio: '16:9', deliveryWidth: 1920, deliveryHeight: 1080,
+  } })).json()
+  await page.request.post(`/api/projects/${created.id}/activate`)
+  await page.goto('/')
+  // Drawn and uploaded by the page itself.
+  const imageId = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#28405a'; context.fillRect(0, 0, 1280, 720)
+    context.fillStyle = '#e0a050'; context.fillRect(560, 220, 160, 360)
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!), 'image/png'))
+    const form = new FormData(); form.append('file', blob, 'quay-draft.png')
+    const response = await fetch('/api/assets/images', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: form })
+    return (await response.json()).id as string
+  })
+  const shot = await (await page.request.post('/api/shots', { data: {
+    code: 'SH-090', title: 'Turn to the harbour', description: 'The pilot on the quay turns toward the harbour.', durationFrames: 48,
+    camera: 'Slow push in', action: 'Turns toward the water.', referenceIds: [], constraints: [], initialImageAssetId: imageId,
+  } })).json() as { id: string; code: string; version: number }
+  return { shot, imageId }
 }
 
 async function restoreProject(page: Page, originalId: string, createdName: string) {
@@ -34,27 +62,7 @@ test('generate video offers to follow the blockout take only once it is on, says
   const original = before.find(project => project.isActive)!
   const name = `Follow motion ${testInfo.project.name} ${Date.now()}`
   try {
-    const created = await (await page.request.post('/api/projects', { data: {
-      name, production: name, sequenceCode: 'SQ-01', sequenceName: 'Sequence 1',
-      framesPerSecond: 24, aspectRatio: '16:9', deliveryWidth: 1920, deliveryHeight: 1080,
-    } })).json()
-    await page.request.post(`/api/projects/${created.id}/activate`)
-    await page.goto('/')
-    // A real, decodable start draft, drawn and uploaded by the page itself.
-    const imageId = await page.evaluate(async () => {
-      const canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720
-      const context = canvas.getContext('2d')!
-      context.fillStyle = '#28405a'; context.fillRect(0, 0, 1280, 720)
-      context.fillStyle = '#e0a050'; context.fillRect(560, 220, 160, 360)
-      const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!), 'image/png'))
-      const form = new FormData(); form.append('file', blob, 'quay-draft.png')
-      const response = await fetch('/api/assets/images', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: form })
-      return (await response.json()).id as string
-    })
-    const shot = await (await page.request.post('/api/shots', { data: {
-      code: 'SH-090', title: 'Turn to the harbour', description: 'The pilot on the quay turns toward the harbour.', durationFrames: 48,
-      camera: 'Slow push in', action: 'Turns toward the water.', referenceIds: [], constraints: [], initialImageAssetId: imageId,
-    } })).json() as { id: string; code: string; version: number }
+    const { shot, imageId } = await createShotProject(page, name)
     await page.reload()
     await page.getByRole('button', { name: /Open SH-090,/ }).click()
     const generate = page.getByRole('button', { name: 'Generate video from this image' })
@@ -167,6 +175,56 @@ test('generate video offers to follow the blockout take only once it is on, says
     await expect(dialog.getByRole('button', { name: 'Review Low settings' })).toBeEnabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     expect(prepared).toHaveLength(1)
+    verifyConsole()
+  } finally {
+    await restoreProject(page, original.id, name)
+  }
+})
+
+test('promoting a reviewed take asks the engine that made it for Max: the follow-motion engine for a follow take', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  const before = await (await page.request.get('/api/projects')).json() as ProjectRow[]
+  const original = before.find(project => project.isActive)!
+  const name = `Follow motion Max ${testInfo.project.name} ${Date.now()}`
+  try {
+    const { shot } = await createShotProject(page, name)
+    // A reviewed High take of this shot, stood in at the route: no GPU, no render.
+    const take = {
+      id: crypto.randomUUID(), shotId: shot.id, shotCode: shot.code, kind: 'Video', state: 'Completed', progress: 100, phase: 'Imported',
+      backend: 'ComfyUI H3', createdAt: new Date().toISOString(), completedAt: new Date().toISOString(), manifestId: crypto.randomUUID(),
+      adapterId: engineId, outputAssetId: crypto.randomUUID(), outputAssetUrl: '/stand-in/reviewed-take.mp4', attempt: 1, workType: 'Shot',
+    }
+    await page.route('**/stand-in/reviewed-take.mp4', route => route.fulfill({ status: 200, contentType: 'video/mp4', body: '' }))
+    await page.route('**/api/studio', async route => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const response = await route.fetch()
+      const snapshot = await response.json() as { shots: { id: string }[]; jobs: unknown[] }
+      await route.fulfill({ response, json: { ...snapshot, shots: snapshot.shots.map(item => item.id === shot.id ? { ...item, stage: 'Video' } : item), jobs: [take, ...snapshot.jobs] } })
+    })
+    await page.route(`**/api/shots/${shot.id}/manifests`, route => route.fulfill({ json: [
+      { id: take.manifestId, manifestHash: 'c'.repeat(64), state: 'Completed', shotId: shot.id, shotCode: shot.code, purpose: 'Video', videoQuality: 'High' },
+    ] }))
+    const asked: Record<string, unknown>[] = []
+    await page.route(`**/api/shots/${shot.id}/video-jobs/*/promote`, async route => {
+      asked.push({ path: new URL(route.request().url()).pathname, ...route.request().postDataJSON() })
+      await route.fulfill({ status: 202, json: { ...take, id: crypto.randomUUID(), state: 'Queued', progress: 0, phase: 'Frozen manifest queued', completedAt: undefined, outputAssetId: undefined, outputAssetUrl: undefined } })
+    })
+    const promoteTo = async () => {
+      await page.goto('/')
+      await page.getByRole('button', { name: /Open SH-090,/ }).click()
+      const promote = page.getByRole('button', { name: 'Promote High take to Max' })
+      await expect(promote).toBeEnabled()
+      await promote.click()
+      await expect.poll(() => asked.length).toBeGreaterThan(0)
+      return asked.splice(0)
+    }
+
+    // The take followed the blockout: only its own engine renders it again with that take.
+    expect(await promoteTo()).toEqual([{ path: `/api/shots/${shot.id}/video-jobs/${take.id}/promote`, expectedShotVersion: shot.version, adapterId: engineId }])
+    await page.screenshot({ path: testInfo.outputPath('promote-follow-take.png') })
+    // An ordinary take still goes to the ordinary H3 engine.
+    take.adapterId = 'comfyui-h3-video'
+    expect(await promoteTo()).toEqual([{ path: `/api/shots/${shot.id}/video-jobs/${take.id}/promote`, expectedShotVersion: shot.version, adapterId: 'comfyui-h3-video' }])
     verifyConsole()
   } finally {
     await restoreProject(page, original.id, name)

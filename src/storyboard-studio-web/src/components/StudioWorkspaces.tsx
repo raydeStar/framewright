@@ -717,7 +717,9 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
     if (!latestVideoTake || currentVideoQuality === 'Max' || videoPromoting || generationBusy) return
     setVideoPromoting(true); setQuickGenerationError(undefined)
     try {
-      await studioApi.promoteVideoTake(shot.id, latestVideoTake.id, shot.version)
+      // A take that followed the blockout is rendered at Max by the same engine;
+      // the ordinary H3 engine would ignore its take, and the server refuses it.
+      await studioApi.promoteVideoTake(shot.id, latestVideoTake.id, shot.version, latestVideoTake.adapterId === BLOCKOUT_MOTION_ADAPTER ? BLOCKOUT_MOTION_ADAPTER : undefined)
       onJobQueued()
     } catch (error) { setQuickGenerationError(error instanceof Error ? error.message : 'Could not promote this take to max quality.') }
     finally { setVideoPromoting(false) }
