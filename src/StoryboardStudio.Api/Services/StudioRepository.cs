@@ -1812,7 +1812,11 @@ public sealed class StudioRepository(
         return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(record));
     }
 
-    public async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoPromotionManifestAsync(Guid shotId, Guid sourceJobId, int expectedShotVersion, CancellationToken cancellationToken)
+    /// <param name="followCast">For a follow-motion take: the references its figures name, derived
+    /// again from the take's frozen scene still (<see cref="BlockoutMotionService.CastReferenceIdsAsync"/>).
+    /// Without it a follow-motion take is not promoted.</param>
+    public async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoPromotionManifestAsync(Guid shotId, Guid sourceJobId, int expectedShotVersion, CancellationToken cancellationToken,
+        Func<Guid, CancellationToken, Task<IReadOnlyList<string>>>? followCast = null)
     {
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
         if (shot is null) return RepositoryResult<GenerationManifestSummary>.NotFound();
@@ -1824,8 +1828,12 @@ public sealed class StudioRepository(
         if (source is null || source.State != ManifestState.Completed.ToString()) return RepositoryResult<GenerationManifestSummary>.Conflict("The selected take no longer has a completed frozen video packet.");
         if (!string.Equals(source.ManifestHash, Hash(source.ManifestJson), StringComparison.Ordinal))
             return RepositoryResult<GenerationManifestSummary>.Conflict("The selected take's frozen packet failed its integrity check.");
-        if (BlockoutMotion.Read(source.ManifestJson) is not null)
-            return RepositoryResult<GenerationManifestSummary>.Invalid("A Follow blockout motion take is a canary and is not promoted to Max. Only a positive verdict on the canary makes it an ordinary route.");
+        // A follow-motion take is promoted like any other (B10, after the
+        // artist's positive verdict on B09). Its Max packet copies the frozen
+        // followBlockout section unchanged, so the same take, pictures and
+        // prompt are checked by hash again at dispatch, and dispatch sends it
+        // only to the follow-motion engine.
+        var follow = BlockoutMotion.Read(source.ManifestJson);
         var currentCandidate = await db.CandidateVersions.AsNoTracking()
             .SingleOrDefaultAsync(x => x.ShotId == shotId && x.IsCurrent, cancellationToken);
         if (currentCandidate?.SourceManifestId != source.Id)
@@ -1855,7 +1863,21 @@ public sealed class StudioRepository(
             !JsonNode.DeepEquals(payload["constraints"], constraintNode))
             return RepositoryResult<GenerationManifestSummary>.Conflict("The project world settings or frozen take packet changed. Generate a fresh review take before promoting to Max.");
 
-        var currentReferenceIds = JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [];
+        var shotReferenceIds = JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [];
+        // A follow-motion packet froze the cast its take's figures name, which
+        // the shot need not list, with the shot's own references, in one list
+        // built as BlockoutMotionService builds it. The cast is derived again
+        // from the take's frozen scene still, so the list must still be exactly
+        // that cast and the shot's references now: a reference the shot gained
+        // or dropped since the review refuses the take, as for any take.
+        var currentReferenceIds = shotReferenceIds;
+        if (follow is not null)
+        {
+            if (followCast is null)
+                return RepositoryResult<GenerationManifestSummary>.Invalid("A follow-motion take is promoted through its own route, which reads the take's cast again.");
+            currentReferenceIds = [.. (await followCast(follow.Take.BindingId, cancellationToken)).Concat(shotReferenceIds)
+                .Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        }
         var currentReferences = await db.References.AsNoTracking()
             .Where(reference => currentReferenceIds.Contains(reference.Id))
             .ToDictionaryAsync(reference => reference.Id, StringComparer.Ordinal, cancellationToken);
@@ -1884,7 +1906,12 @@ public sealed class StudioRepository(
             : null;
         var expectedFirstAssetId = firstCandidate?.AssetId ?? shot.CurrentAssetId;
         var expectedLastAssetId = lastCandidate?.AssetId;
-        if (source.CompositionAssetId != expectedFirstAssetId || source.LastFrameAssetId != expectedLastAssetId)
+        // A follow-motion take never used the shot's saved endpoints: Generate
+        // video's own Start on choice is frozen in its packet as <Picture 1>
+        // (checked by hash at dispatch), and the take, not an end frame,
+        // decides where it lands. So only an endpoint take is compared here.
+        if (follow is null
+            && (source.CompositionAssetId != expectedFirstAssetId || source.LastFrameAssetId != expectedLastAssetId))
             return RepositoryResult<GenerationManifestSummary>.Conflict("The selected video endpoints changed. Generate a fresh review take before promoting to Max.");
 
         var sourceQuality = ParseVideoQuality(payload["videoQuality"]?.GetValue<string>());

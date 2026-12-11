@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -24,13 +25,14 @@ using StoryboardStudio.Core;
 namespace StoryboardStudio.Api.Tests;
 
 /// <summary>
-/// B09, a canary: Follow blockout motion sends the shot's animated blockout
-/// take to H3's reference-to-video node as &lt;Video 1&gt;, the finished start
-/// draft as &lt;Picture 1&gt;, and the cast's pictures after it, in tag order.
-/// The take is checked for length and re-encoded to 24 fps when it is not, the
-/// packet freezes all of it, only the follow-motion engine can make it, and
-/// nothing is sent before the artist's Generate. Every ComfyUI here is a
-/// stand-in on a loopback port.
+/// B09: Follow blockout motion sends the shot's animated blockout take to H3's
+/// reference-to-video node as &lt;Video 1&gt;, the finished start draft as
+/// &lt;Picture 1&gt;, and the cast's pictures after it, in tag order. The take
+/// is checked for length and re-encoded to 24 fps when it is not, the packet
+/// freezes all of it, only the follow-motion engine can make it, and nothing is
+/// sent before the artist's Generate. B10: a reviewed take promotes to Max on
+/// that engine with the same frozen inputs. Every ComfyUI here is a stand-in on
+/// a loopback port.
 /// </summary>
 public sealed class BlockoutMotionTests
 {
@@ -318,13 +320,7 @@ public sealed class BlockoutMotionTests
                 // The take and the draft are untouched.
                 Assert.Equal((await AssetAsync(factory, setup.TakeAssetId)).ContentHash, Hash(comfy.Uploads[3].Bytes));
 
-                // A canary take is not promoted to Max.
                 var shot = await RenderFromBlockoutTests.ShotAsync(client, setup.ShotId);
-                using (var promote = await client.PostAsJsonAsync($"/api/shots/{setup.ShotId}/video-jobs/{jobId}/promote", new PromoteVideoTakeRequest(shot.Version)))
-                {
-                    Assert.Equal(HttpStatusCode.BadRequest, promote.StatusCode);
-                    Assert.Contains("is a canary and is not promoted to Max", await promote.Content.ReadAsStringAsync(), StringComparison.Ordinal);
-                }
 
                 // A take whose bytes changed after preparing is never sent.
                 var second = await ManifestAsync(client, setup.ShotId, new(shot.Version, Brief, TakeId: "second"));
@@ -347,6 +343,152 @@ public sealed class BlockoutMotionTests
                 }
                 finally { await SetHashAsync(factory, take.Id, take.ContentHash); }
             }
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AReviewedFollowMotionTakePromotesToMaxOnItsOwnEngineWithItsFrozenTakeAndIsDeliveredInRec709()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-blockout-motion", Guid.NewGuid().ToString("N"));
+        var provider = new RenderFromBlockoutTests.StandInProviders();
+        var probe = new UntaggedOutputProbe();
+        var delivery = new RecordingDelivery();
+        await using var comfy = await MotionComfy.StartAsync();
+        try
+        {
+            using var factory = Factory(dataRoot, provider, new TakeEncoder(), new RecordingConverter(), probe: probe, delivery: delivery);
+            using var client = factory.CreateClient();
+            var setup = await SetUpAsync(client, factory, framesPerSecond: null);
+            await TurnOnAsync(client, comfy.Endpoint);
+
+            // A second draft becomes the shot's picture, and the take starts on
+            // the first one, chosen in Generate video: the shot's saved endpoints
+            // never name it, as on LAB-015.
+            var current = await RenderFromBlockoutTests.ShotAsync(client, setup.ShotId);
+            using (var redrafted = await RenderFromBlockoutTests.RenderAsync(client, setup.Binding.Id, current.Version, Gpt))
+            {
+                Assert.True(redrafted.IsSuccessStatusCode, await redrafted.Content.ReadAsStringAsync());
+                var draft = (await redrafted.Content.ReadFromJsonAsync<GenerationManifestSummary>(RenderFromBlockoutTests.WebJson))!;
+                using var sent = await client.PostAsJsonAsync($"/api/manifests/{draft.Id}/dispatch", new DispatchManifestRequest(draft.ManifestHash, Gpt));
+                var job = await RenderFromBlockoutTests.WaitAsync(client, (await sent.Content.ReadFromJsonAsync<JobSummary>(RenderFromBlockoutTests.WebJson))!.Id);
+                Assert.True(job.State == JobState.Completed, job.Error);
+            }
+            var shot = await RenderFromBlockoutTests.ShotAsync(client, setup.ShotId);
+            Assert.NotEqual(setup.DraftAssetId, shot.CurrentAssetId);
+            Assert.Null(shot.VideoFirstFrameCandidateId);
+            var firstDraft = (await RenderFromBlockoutTests.CandidatesAsync(factory, setup.ShotId)).Single(x => x.AssetId == setup.DraftAssetId);
+
+            var high = await ManifestAsync(client, setup.ShotId, new(shot.Version, Brief, VideoQuality.High, FirstFrameCandidateId: firstDraft.Id));
+            Assert.Equal(setup.DraftAssetId, high.CompositionAssetId);
+            using var dispatched = await client.PostAsJsonAsync($"/api/manifests/{high.Id}/dispatch", new DispatchManifestRequest(high.ManifestHash, Motion));
+            var take = await RenderFromBlockoutTests.WaitAsync(client, (await dispatched.Content.ReadFromJsonAsync<JobSummary>(RenderFromBlockoutTests.WebJson))!.Id);
+            Assert.True(take.State == JobState.Completed, take.Error);
+            var reviewed = await RenderFromBlockoutTests.ShotAsync(client, setup.ShotId);
+            Assert.Null(reviewed.ProductionVideoAssetId);
+            var highGraph = JsonNode.Parse(Assert.Single(comfy.Prompts))!["prompt"]!.AsObject();
+            var promote = $"/api/shots/{setup.ShotId}/video-jobs/{take.Id}/promote";
+
+            // The ordinary H3 engine would ignore the take: refused, nothing sent.
+            using (var ordinary = await client.PostAsJsonAsync(promote, new PromoteVideoTakeRequest(reviewed.Version)))
+            {
+                var said = await ordinary.Content.ReadAsStringAsync();
+                Assert.True(ordinary.StatusCode == HttpStatusCode.BadRequest, said);
+                Assert.Contains("Only ComfyUI H3 · follow blockout motion can make it", said, StringComparison.Ordinal);
+            }
+            // Switched off, the engine says so, and nothing is sent either.
+            await TurnOnAsync(client, comfy.Endpoint, on: false);
+            using (var off = await client.PostAsJsonAsync(promote, new PromoteVideoTakeRequest(reviewed.Version, Motion)))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, off.StatusCode);
+                Assert.Contains("Follow blockout motion is off", await off.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+            Assert.Single(comfy.Prompts);
+            Assert.Empty(delivery.SourceHashes);
+
+            await TurnOnAsync(client, comfy.Endpoint);
+
+            // The packet froze the cast its figures name, which the shot does not
+            // list, with the shot's own look. Approving one of them again after the
+            // review refuses the take, and so does a reference the shot gained or
+            // dropped since.
+            await EditAsync(factory, async db => (await db.References.IgnoreQueryFilters().SingleAsync(x => x.Id == setup.Pilot)).CurrentVersion += 1);
+            using (var recast = await client.PostAsJsonAsync(promote, new PromoteVideoTakeRequest(reviewed.Version, Motion)))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, recast.StatusCode);
+                Assert.Contains("approved reference set changed", await recast.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+            await EditAsync(factory, async db => (await db.References.IgnoreQueryFilters().SingleAsync(x => x.Id == setup.Pilot)).CurrentVersion -= 1);
+            var harbour = await RenderFromBlockoutTests.AuthorityAsync(client, "Harbour", "Location");
+            string listed = "";
+            await EditAsync(factory, async db =>
+            {
+                var row = await db.Shots.IgnoreQueryFilters().SingleAsync(x => x.Id == setup.ShotId);
+                listed = row.ReferenceIdsJson;
+                row.ReferenceIdsJson = JsonSerializer.Serialize((JsonSerializer.Deserialize<string[]>(listed) ?? []).Append(harbour));
+            });
+            using (var added = await client.PostAsJsonAsync(promote, new PromoteVideoTakeRequest(reviewed.Version, Motion)))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, added.StatusCode);
+                Assert.Contains("approved reference set changed", await added.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+            await EditAsync(factory, async db => (await db.Shots.IgnoreQueryFilters().SingleAsync(x => x.Id == setup.ShotId)).ReferenceIdsJson = "[]");
+            using (var dropped = await client.PostAsJsonAsync(promote, new PromoteVideoTakeRequest(reviewed.Version, Motion)))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, dropped.StatusCode);
+                Assert.Contains("approved reference set changed", await dropped.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            }
+            await EditAsync(factory, async db => (await db.Shots.IgnoreQueryFilters().SingleAsync(x => x.Id == setup.ShotId)).ReferenceIdsJson = listed);
+            Assert.Equal([setup.Look], JsonSerializer.Deserialize<string[]>(listed)!);
+            // Without the cast read again, a follow take is not promoted at all.
+            using (var scope = factory.Services.CreateScope())
+            {
+                var unread = await scope.ServiceProvider.GetRequiredService<StudioRepository>()
+                    .PrepareVideoPromotionManifestAsync(setup.ShotId, take.Id, reviewed.Version, CancellationToken.None);
+                Assert.Equal(RepositoryResultKind.Invalid, unread.Kind);
+            }
+            Assert.Single(comfy.Prompts);
+
+            // On its own engine it renders at Max.
+            using var promoted = await client.PostAsJsonAsync(promote, new PromoteVideoTakeRequest(reviewed.Version, Motion));
+            Assert.True(promoted.StatusCode == HttpStatusCode.Accepted, await promoted.Content.ReadAsStringAsync());
+            var maxJob = (await promoted.Content.ReadFromJsonAsync<JobSummary>(RenderFromBlockoutTests.WebJson))!;
+            Assert.Equal(Motion, maxJob.AdapterId);
+            var done = await RenderFromBlockoutTests.WaitAsync(client, maxJob.Id);
+            Assert.True(done.State == JobState.Completed, done.Error);
+
+            // The same frozen take, pictures and prompt; only the quality moved.
+            var source = await RenderFromBlockoutTests.ManifestJsonAsync(factory, high.Id);
+            var max = await RenderFromBlockoutTests.ManifestJsonAsync(factory, done.ManifestId!.Value);
+            Assert.True(JsonNode.DeepEquals(source["followBlockout"], max["followBlockout"]), "The Max packet changed the frozen follow-motion inputs.");
+            Assert.Equal(("High", "Max"), (source["videoQuality"]!.GetValue<string>(), max["videoQuality"]!.GetValue<string>()));
+            Assert.Equal(take.Id, max["promotedFromJobId"]!.GetValue<Guid>());
+
+            Assert.Equal(2, comfy.Prompts.Count);
+            var graph = JsonNode.Parse(comfy.Prompts[1])!["prompt"]!.AsObject();
+            Assert.Equal((24, 32), (highGraph["14"]!["inputs"]!["steps"]!.GetValue<int>(), graph["14"]!["inputs"]!["steps"]!.GetValue<int>()));
+            Assert.Equal("storyboard-studio/h3-follow-max", graph["21"]!["inputs"]!["filename_prefix"]!.GetValue<string>());
+            Assert.Equal(highGraph["15"]!["inputs"]!["noise_seed"]!.GetValue<long>(), graph["15"]!["inputs"]!["noise_seed"]!.GetValue<long>());
+            Assert.Equal(highGraph["11"]!["inputs"]!["prompt"]!.GetValue<string>(), graph["11"]!["inputs"]!["prompt"]!.GetValue<string>());
+            Assert.Equal((max["videoCanvas"]!["width"]!.GetValue<int>(), max["videoCanvas"]!["height"]!.GetValue<int>()),
+                (graph["11"]!["inputs"]!["width"]!.GetValue<int>(), graph["11"]!["inputs"]!["height"]!.GetValue<int>()));
+            var project = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!.Project;
+            Assert.Equal((project.DeliveryWidth, project.DeliveryHeight), (graph["19"]!["inputs"]!["width"]!.GetValue<int>(), graph["19"]!["inputs"]!["height"]!.GetValue<int>()));
+            // The first draft, the cast, then the take again: the reviewed take's own bytes.
+            Assert.Equal(8, comfy.Uploads.Count);
+            Assert.Equal(comfy.Uploads.Take(4).Select(x => Hash(x.Bytes)), comfy.Uploads.Skip(4).Select(x => Hash(x.Bytes)));
+            Assert.Equal([(await AssetAsync(factory, setup.DraftAssetId)).ContentHash, (await AssetAsync(factory, setup.TakeAssetId)).ContentHash],
+                new[] { comfy.Uploads[4], comfy.Uploads[7] }.Select(x => Hash(x.Bytes)));
+
+            // ComfyUI's untagged file is converted to Rec.709 once, and that copy is the production take.
+            Assert.Equal([Hash(MotionComfy.Video)], delivery.SourceHashes);
+            var mastered = await RenderFromBlockoutTests.ShotAsync(client, setup.ShotId);
+            Assert.Equal(done.Id, mastered.ProductionVideoJobId);
+            Assert.Equal(Hash(RecordingDelivery.Output), (await AssetAsync(factory, mastered.ProductionVideoAssetId!.Value)).ContentHash);
+            Assert.Contains(probe.Checks, check => check.ColorSpace == "Rec.709" && check.Width == project.DeliveryWidth && check.Height == project.DeliveryHeight);
         }
         finally
         {
@@ -747,10 +889,16 @@ public sealed class BlockoutMotionTests
         return (binding, completed);
     }
 
-    private static StudioApiFactory Factory(string dataRoot, RenderFromBlockoutTests.StandInProviders provider, TakeEncoder encoder, RecordingConverter converter, bool startGenerationWorker = true)
-        => new(dataRoot, deleteDataRoot: false, startGenerationWorker: startGenerationWorker,
+    private static StudioApiFactory Factory(string dataRoot, RenderFromBlockoutTests.StandInProviders provider, TakeEncoder encoder, RecordingConverter converter,
+        bool startGenerationWorker = true, IVideoMediaProbe? probe = null, IVideoDeliveryConverter? delivery = null)
+        => new(dataRoot, deleteDataRoot: false, startGenerationWorker: startGenerationWorker, videoMediaProbe: probe,
             configureServices: services =>
             {
+                if (delivery is not null)
+                {
+                    services.RemoveAll<IVideoDeliveryConverter>();
+                    services.AddSingleton(delivery);
+                }
                 services.RemoveAll<IProviderCredentialStore>();
                 services.AddSingleton<IProviderCredentialStore>(new TestOnlyCredentials());
                 services.AddHttpClient("openai-generation").ConfigurePrimaryHttpMessageHandler(() => new StandInHandler(provider.AnswerGptAsync));
@@ -767,16 +915,16 @@ public sealed class BlockoutMotionTests
                 ["Integrations:OpenAI:ImageEditEndpoint"] = "https://gpt-image.stand-in.test/v1/images/edits",
             });
 
-    private static async Task TurnOnAsync(HttpClient client, Uri endpoint)
+    private static async Task TurnOnAsync(HttpClient client, Uri endpoint, bool on = true)
     {
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/setup/generation")
         {
-            Content = JsonContent.Create(new GenerationSetupChange(endpoint.ToString(), false, false, false, ComfyUiBlockoutMotionEnabled: true)),
+            Content = JsonContent.Create(new GenerationSetupChange(endpoint.ToString(), false, false, false, ComfyUiBlockoutMotionEnabled: on)),
         };
         request.Headers.Add("X-Storyboard-Studio", "1");
         using var saved = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        Assert.True((await saved.Content.ReadFromJsonAsync<GenerationSetupSummary>())!.ComfyUi.BlockoutMotionEnabled);
+        Assert.Equal(on, (await saved.Content.ReadFromJsonAsync<GenerationSetupSummary>())!.ComfyUi.BlockoutMotionEnabled);
     }
 
     private static async Task<GenerationSetupSummary> SetupAsync(HttpClient client)
@@ -826,6 +974,15 @@ public sealed class BlockoutMotionTests
     {
         using var scope = factory.Services.CreateScope();
         return (await scope.ServiceProvider.GetRequiredService<StudioDbContext>().GenerationManifests.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == manifestId)).ManifestJson;
+    }
+
+    /// <summary>Changes the stored project directly, as another session or a later edit would.</summary>
+    private static async Task EditAsync(StudioApiFactory factory, Func<StudioDbContext, Task> change)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        await change(db);
+        await db.SaveChangesAsync();
     }
 
     private static async Task SetHashAsync(StudioApiFactory factory, Guid assetId, string contentHash)
@@ -900,6 +1057,38 @@ public sealed class BlockoutMotionTests
             }
             await File.WriteAllBytesAsync(outputPath, Output, cancellationToken);
             return new(true, "Re-encoded.");
+        }
+    }
+
+    /// <summary>Reads a render the way FFprobe would for this test: ComfyUI's
+    /// own file has no BT.709 tags, and anything else matches what was asked.</summary>
+    private sealed class UntaggedOutputProbe : IVideoMediaProbe
+    {
+        public List<VideoMediaExpectation> Checks { get; } = [];
+
+        public async Task<VideoMediaValidation> ValidateAsync(string path, VideoMediaExpectation expectation, CancellationToken cancellationToken)
+        {
+            lock (Checks) Checks.Add(expectation);
+            var metadata = new VideoMediaMetadata(expectation.Width, expectation.Height, expectation.FramesPerSecond, expectation.FrameCount,
+                expectation.FrameCount / (double)expectation.FramesPerSecond);
+            return expectation.ColorSpace is not null && (await File.ReadAllBytesAsync(path, cancellationToken)).AsSpan().SequenceEqual(MotionComfy.Video)
+                ? new(false, "The stream carries no BT.709 tags.", metadata)
+                : new(true, "Matches the requested stream.", metadata);
+        }
+    }
+
+    /// <summary>Stands in for FFmpeg's Rec.709 conversion: records what it was given and writes a fixed copy.</summary>
+    private sealed class RecordingDelivery : IVideoDeliveryConverter
+    {
+        public static readonly byte[] Output = Movie("h3-follow-max-rec709");
+        public List<string> SourceHashes { get; } = [];
+
+        public async Task<VideoDeliveryConversion> ConvertToRec709Async(string sourcePath, VideoMediaMetadata source, string outputPath, CancellationToken cancellationToken)
+        {
+            var hash = Hash(await File.ReadAllBytesAsync(sourcePath, cancellationToken));
+            lock (SourceHashes) SourceHashes.Add(hash);
+            await File.WriteAllBytesAsync(outputPath, Output, cancellationToken);
+            return new(true, "Converted to tagged BT.709.");
         }
     }
 

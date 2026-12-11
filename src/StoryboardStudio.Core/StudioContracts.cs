@@ -255,10 +255,11 @@ public enum NewAngleTilt { Low, Level, High, Top }
 public enum NewAngleZoom { Wide, Medium, Close }
 
 /// <summary>
-/// B09, a canary: a video that takes its camera move and blocking from the
-/// shot's animated blockout take, through H3's reference node. The take is
-/// &lt;Video 1&gt;, the start frame &lt;Picture 1&gt;, and the cast follows.
-/// Preparing sends nothing.
+/// B09 (experimental, off by default): a video that takes its camera move and
+/// blocking from the shot's animated blockout take, through H3's reference
+/// node. The take is &lt;Video 1&gt;, the start frame &lt;Picture 1&gt;, and
+/// the cast follows. Preparing sends nothing. Since B10 its takes promote to
+/// Max like any video take.
 /// </summary>
 public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null);
 

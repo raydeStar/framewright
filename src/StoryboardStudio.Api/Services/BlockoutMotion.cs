@@ -11,7 +11,7 @@ using StoryboardStudio.Core;
 namespace StoryboardStudio.Api.Services;
 
 /// <summary>
-/// Follow blockout motion (B09, a canary): a video that takes its camera move,
+/// Follow blockout motion (B09, experimental and off by default): a video that takes its camera move,
 /// timing, and blocking from the shot's animated blockout take, through H3's
 /// reference-to-video node. The take is <c>&lt;Video 1&gt;</c>, the start draft
 /// <c>&lt;Picture 1&gt;</c>, and the cast's pictures follow in order.
@@ -204,6 +204,21 @@ public sealed class BlockoutMotionService(
     GenerationSettingsStore? settings = null)
 {
     private bool Enabled => settings?.ComfyUiBlockoutMotionEnabled ?? configuration.GetValue(BlockoutMotion.EnabledKey, false);
+
+    /// <summary>
+    /// The references a take's figures name, derived again from the binding's
+    /// frozen scene still as a follow-motion packet derives them: each figure's
+    /// character, then its wardrobe. Promotion uses it to tell them from the
+    /// shot's own references, which the packet froze in the same list. A still
+    /// that can no longer be read names none, so its take is refused.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> CastReferenceIdsAsync(Guid bindingId, CancellationToken cancellationToken)
+    {
+        var contract = await blocking.DeriveAsync(bindingId, cancellationToken);
+        return contract.Value is { } blockingContract
+            ? [.. blockingContract.Objects.SelectMany(figure => new[] { figure.CharacterReferenceId, figure.WardrobeReferenceId }).OfType<string>()]
+            : [];
+    }
 
     public async Task<RepositoryResult<BlockoutMotionPlanSummary>> PlanAsync(Guid shotId, Guid? startCandidateId, CancellationToken cancellationToken)
     {
@@ -401,7 +416,7 @@ public sealed class ComfyUiBlockoutMotionAdapter(IHttpClientFactory clients, ICo
         var workflowReady = WorkflowPath is not null;
         var ready = Enabled && local && workflowReady;
         var state = !Enabled ? "Protected" : ready ? "Ready" : "NeedsSetup";
-        var detail = !Enabled ? "Follow blockout motion is off. It is a canary: turn it on in Production setup to try H3's reference route on a blockout take."
+        var detail = !Enabled ? "Follow blockout motion is off. It is experimental: turn it on in Production setup to have H3 follow a shot's blockout take."
             : !local ? "The endpoint is invalid or non-loopback; remote ComfyUI requires explicit AllowRemote approval."
             : !workflowReady ? "The H3 reference workflow (workflows/h3-video-reference.json) is missing."
             : "H3 follows the blockout take's motion and the start draft's look. It joins the shared queue and never clears, interrupts, or edits ComfyUI.";

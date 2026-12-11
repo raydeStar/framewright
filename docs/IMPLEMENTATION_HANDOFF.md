@@ -1,6 +1,6 @@
 # Framewright implementation handoff
 
-## Follow blockout motion, a canary (2026-12-10)
+## Follow blockout motion (2026-12-10), and its Max pass (2026-12-11)
 
 - **Follow the animated blockout take (experimental)** in Generate video
   appears only once Production setup's **Follow blockout motion with ComfyUI
@@ -41,7 +41,17 @@
   `ref_videos.ref_video_0` through core `LoadVideo` and `GetVideoComponents`),
   drops unused cast slots, persists the prompt id before polling, and after a
   restart reconnects instead of sending again. The clip imports as a video
-  take of the shot. It is a canary: promoting it to Max is refused (400).
+  take of the shot.
+- Since B10 (after the artist's positive verdict, 2026-12-11) a reviewed
+  follow take promotes to Max on the same engine: the client sends
+  `adapterId: comfyui-h3-blockout-motion`, and the ordinary H3 engine is
+  refused (400). `PrepareVideoPromotionManifestAsync` copies the frozen
+  `followBlockout` section unchanged; it skips the saved-endpoint comparison
+  for a follow take (the start frame is its frozen `<Picture 1>`). The packet
+  froze the take's cast and the shot's references as one list, so the
+  endpoint passes `BlockoutMotionService.CastReferenceIdsAsync`, which derives
+  the cast again from the take's frozen scene still; the frozen list must equal
+  that cast plus the shot's references now, at the versions frozen.
 - The node declares `audio_vae` a required input, although it encodes with
   it only for reference audio. The workflow loads
   `minimax_h3_audio_vae_fp32.safetensors` for it, and the take stays silent.
@@ -56,9 +66,10 @@
   in `.gitignore`, and `workflows/library.json` lists it with the
   `reference-to-video` capability, which requires `{{REFERENCE_VIDEO}}` and
   `{{INPUT_IMAGE}}`.
-- Not done: the live canary (three runs: B08's pair, the reference route, and
-  the reference route with the voice line after D5) and the artist's verdict.
-  A negative verdict leaves the route off.
+- The live canaries ran on SH-010 and LAB-015 (goal ledger, B09), and the
+  artist's verdict on the route without audio is positive. Not done: the run
+  with the voice line, which waits on D5. The switch stays off by default and
+  labelled experimental.
 
 ## See a picture from a new angle (2026-12-10)
 

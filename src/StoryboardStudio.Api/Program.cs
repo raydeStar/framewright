@@ -1479,10 +1479,10 @@ app.MapPost("/api/shots/{shotId:guid}/video-manifests/prepare", async Task<IResu
     ToHttpResult(await repository.PrepareVideoManifestAsync(shotId, request, cancellationToken)));
 
 app.MapPost("/api/shots/{shotId:guid}/video-jobs/{jobId:guid}/promote", async Task<IResult> (
-    Guid shotId, Guid jobId, PromoteVideoTakeRequest request, StudioRepository repository,
+    Guid shotId, Guid jobId, PromoteVideoTakeRequest request, StudioRepository repository, BlockoutMotionService motion,
     GenerationOrchestrator orchestrator, GenerationJobSignal queue, CancellationToken cancellationToken) =>
 {
-    var prepared = await repository.PrepareVideoPromotionManifestAsync(shotId, jobId, request.ExpectedShotVersion, cancellationToken);
+    var prepared = await repository.PrepareVideoPromotionManifestAsync(shotId, jobId, request.ExpectedShotVersion, cancellationToken, motion.CastReferenceIdsAsync);
     if (prepared.Kind != RepositoryResultKind.Ok || prepared.Value is null) return ToHttpResult(prepared);
     var dispatched = await orchestrator.DispatchPromotionAsync(prepared.Value.Id,
         new DispatchManifestRequest(prepared.Value.ManifestHash, request.AdapterId), cancellationToken);
