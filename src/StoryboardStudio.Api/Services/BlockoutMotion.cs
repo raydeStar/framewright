@@ -307,7 +307,7 @@ public sealed class BlockoutMotionService(
             .Where(x => x.ShotId == shot.Id && x.WorkType == BlockoutMotion.SceneRenderWorkType && x.State == JobState.Completed.ToString() && x.OutputAssetId != null)
             .ToListAsync(cancellationToken);
         var job = jobs.OrderByDescending(x => x.CompletedAt ?? x.CreatedAt).FirstOrDefault();
-        if (job is null) return Refuse($"{shot.Code} has no animated blockout take yet. In its scene, give an object motion and render the shot's take, then come back.");
+        if (job is null) return Refuse($"{shot.Code} has no animated blockout take yet. In its scene, give an object motion or move the shot camera, render the shot's take, then come back.");
         TakePacket? packet;
         try { packet = JsonSerializer.Deserialize<TakePacket>(job.RequestJson ?? "", BlockoutMotion.PacketJson); }
         catch (JsonException) { packet = null; }

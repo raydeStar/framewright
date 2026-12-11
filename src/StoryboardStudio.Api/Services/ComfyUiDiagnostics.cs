@@ -190,7 +190,7 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
     }
 
     /// <summary>The inputs ComfyUI lists as required for a node type.</summary>
-    private static IEnumerable<string> RequiredInputs(JsonElement info)
+    private static string[] RequiredInputs(JsonElement info)
         => info.TryGetProperty("input", out var inputs) && inputs.ValueKind == JsonValueKind.Object
            && inputs.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.Object
             ? required.EnumerateObject().Select(input => input.Name).ToArray()
