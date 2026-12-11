@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -199,6 +199,12 @@ export const studioApi = {
     request<SceneBlockoutRenderPlanSummary>(`/api/scene-stills/${bindingId}/render-plan${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
   // Each end draft rendered to match a start draft, with what moved in words. Read only.
   blockoutPairs: (shotId: string) => request<SceneBlockoutPairSummary[]>(`/api/shots/${shotId}/blockout-pairs`),
+  // What Follow blockout motion would send; reading it saves nothing.
+  blockoutMotionPlan: (shotId: string, startCandidateId?: string) =>
+    request<BlockoutMotionPlanSummary>(`/api/shots/${shotId}/blockout-motion${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
+  // Freezes a video packet that follows the blockout take; nothing is sent until dispatch.
+  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string }) =>
+    request<GenerationManifestSummary>(`/api/shots/${shotId}/blockout-motion`, { method: 'POST', body: JSON.stringify(body) }),
   // Freezes a manifest only; dispatchManifest is what starts the engine.
   renderFromBlockout: (bindingId: string, body: { expectedShotVersion: number; adapterId: string; startCandidateId?: string }) =>
     request<GenerationManifestSummary>(`/api/scene-stills/${bindingId}/render-from-blockout`, { method: 'POST', body: JSON.stringify(body) }),

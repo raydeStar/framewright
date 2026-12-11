@@ -113,10 +113,10 @@ export interface CredentialStatus { isConfigured: boolean; source: string; canMa
  */
 export interface GenerationSetup {
   canManageHere: boolean
-  comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; cutoutEnabled: boolean; newAngleEnabled: boolean; locked: string[] }
+  comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; cutoutEnabled: boolean; newAngleEnabled: boolean; blockoutMotionEnabled: boolean; locked: string[] }
   codex: { oneClickImages: boolean; locked: string[] }
 }
-export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean }
+export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean; comfyUiBlockoutMotionEnabled?: boolean }
 export interface ComfyUiMissingModel { file: string; node: string; folder: string }
 /** What Cut out can do for one picture, from ComfyUI's own lists. Nothing is sent to ask. */
 export interface ImageCutoutReadiness { assetId: string; canCutOut: boolean; state: 'Ready' | 'Off' | 'NeedsSetup' | 'Missing' | 'Unknown' | 'NotAPicture'; detail: string; model?: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }
@@ -274,6 +274,24 @@ export interface SceneBlockoutPairSummary {
   startCandidateId: string; startVersion: number; startBindingId: string; startStillTime: number
   endCandidateId: string; endVersion: number; endBindingId: string; endStillTime: number
   motionBrief: string
+}
+/** The shot's newest animated blockout take, as it was rendered. */
+export interface BlockoutMotionTakeSummary {
+  jobId: string; assetId: string; bindingId: string
+  framesPerSecond: number; frameCount: number; seconds: number; completedAt?: string | null
+}
+/** One picture H3 would receive, by the tag its prompt calls it. */
+export interface BlockoutMotionPictureSummary { tag: string; name: string; role: string; referenceId?: string | null; assetId?: string | null }
+/**
+ * What Follow blockout motion would send: the take, whether it is re-encoded
+ * to 24 fps first, how many of its frames H3 reads, the pictures in tag order,
+ * and what travels as text only. Refusal says why it cannot be prepared yet.
+ * Reading it saves nothing.
+ */
+export interface BlockoutMotionPlanSummary {
+  enabled: boolean; take?: BlockoutMotionTakeSummary | null; reencode: boolean
+  referenceFrames: number; framesRead: number
+  pictures: BlockoutMotionPictureSummary[]; textOnly: string[]; refusal?: string | null
 }
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {

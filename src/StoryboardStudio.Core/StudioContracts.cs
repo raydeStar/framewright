@@ -252,6 +252,30 @@ public enum NewAngleTilt { Low, Level, High, Top }
 public enum NewAngleZoom { Wide, Medium, Close }
 
 /// <summary>
+/// B09, a canary: a video that takes its camera move and blocking from the
+/// shot's animated blockout take, through H3's reference node. The take is
+/// &lt;Video 1&gt;, the start frame &lt;Picture 1&gt;, and the cast follows.
+/// Preparing sends nothing.
+/// </summary>
+public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null);
+
+/// <summary>The shot's newest animated blockout take: its rate and length as rendered.</summary>
+public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt);
+
+/// <summary>One picture H3 would receive, by the tag the prompt calls it.</summary>
+public sealed record BlockoutMotionPictureSummary(string Tag, string Name, string Role, string? ReferenceId = null, Guid? AssetId = null);
+
+/// <summary>
+/// What Follow blockout motion would send, read without saving or sending
+/// anything: the take, whether it is re-encoded to 24 fps first, how many of
+/// its frames H3 reads, the pictures in tag order, and the references that
+/// travel as text only. Refusal says why it cannot be prepared yet.
+/// </summary>
+public sealed record BlockoutMotionPlanSummary(
+    bool Enabled, BlockoutMotionTakeSummary? Take, bool Reencode, int ReferenceFrames, int FramesRead,
+    BlockoutMotionPictureSummary[] Pictures, string[] TextOnly, string? Refusal);
+
+/// <summary>
 /// A finished draft of this shot rendered from another still of the same
 /// scene, which an end render from this still can match.
 /// </summary>

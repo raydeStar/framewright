@@ -46,7 +46,9 @@ public sealed record GenerationExecutionContext(
     string? DeliveryColorSpace = null,
     bool IsSceneBlockout = false,
     // The multiple-angles LoRA's sentence for a frozen new-angle packet.
-    string? NewAnglePrompt = null)
+    string? NewAnglePrompt = null,
+    // The blockout take and tagged prompt of a frozen follow-motion packet.
+    BlockoutMotionInput? BlockoutMotion = null)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, null, cancellationToken) ?? Task.CompletedTask;
@@ -1105,7 +1107,7 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
             await context.ReportAsync(40, "Reconnected to the existing ComfyUI video job", cancellationToken);
             await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
             resumed?.Track(existingPromptId);
-            return await DownloadExistingVideoAsync(client, endpoint, existingPromptId, context, resumed, cancellationToken);
+            return await DownloadVideoAsync(client, endpoint, existingPromptId, context, configuration, resumed, cancellationToken);
         }
         if (new FileInfo(WorkflowPath!).Length > ComfyUi.MaxWorkflowBytes) throw new GenerationDispatchException("The configured H3 workflow exceeds the 5 MB safety limit.");
         var raw = await File.ReadAllTextAsync(WorkflowPath!, cancellationToken);
@@ -1167,11 +1169,12 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
 
         watch?.Track(promptId);
         await context.ReportSubmittedAsync(38, "Submitted to ComfyUI", promptId, cancellationToken);
-        return await DownloadExistingVideoAsync(client, endpoint, promptId, context, watch, cancellationToken);
+        return await DownloadVideoAsync(client, endpoint, promptId, context, configuration, watch, cancellationToken);
     }
 
-    private async Task<GenerationAdapterOutput> DownloadExistingVideoAsync(
-        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, IComfyUiProgressWatch? watch, CancellationToken cancellationToken)
+    /// <summary>Waits for an H3 prompt's video and downloads it; shared by every H3 route.</summary>
+    internal static async Task<GenerationAdapterOutput> DownloadVideoAsync(
+        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, IConfiguration configuration, IComfyUiProgressWatch? watch, CancellationToken cancellationToken)
     {
 
         var file = await ComfyUiPolling.AwaitOutputAsync(
@@ -1187,7 +1190,7 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
         file = default; if (!history.TryGetProperty(promptId, out var entry) || !entry.TryGetProperty("outputs", out var outputs)) return false; foreach (var node in outputs.EnumerateObject()) foreach (var property in new[] { "videos", "gifs", "images" }) { if (!node.Value.TryGetProperty(property, out var items) || items.ValueKind != JsonValueKind.Array) continue; foreach (var item in items.EnumerateArray()) { var name = item.TryGetProperty("filename", out var filename) ? filename.GetString() : null; if (string.IsNullOrWhiteSpace(name)) continue; var extension = Path.GetExtension(name); if (!extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)) continue; file = (name, item.TryGetProperty("subfolder", out var subfolder) ? subfolder.GetString() ?? "" : "", item.TryGetProperty("type", out var type) ? type.GetString() ?? "output" : "output"); return true; } }
         return false;
     }
-    private sealed record VideoProfile(string Label, int Width, int Height, int Steps, int OutputWidth, int OutputHeight)
+    internal sealed record VideoProfile(string Label, int Width, int Height, int Steps, int OutputWidth, int OutputHeight)
     {
         public static VideoProfile For(VideoQuality quality, int? width, int? height, int? deliveryWidth, int? deliveryHeight)
         {

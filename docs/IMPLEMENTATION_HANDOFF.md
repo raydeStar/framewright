@@ -1,5 +1,58 @@
 # Framewright implementation handoff
 
+## Follow blockout motion, a canary (2026-12-10)
+
+- **Follow the animated blockout take (experimental)** in Generate video
+  appears only once Production setup's **Follow blockout motion with ComfyUI
+  H3 (experimental)** switch is on (off by default, kept when a caller leaves
+  it out, locked by an environment setting). Ticked, the dialog reads
+  `GET /api/shots/{shotId}/blockout-motion?startCandidateId=` and says what H3
+  would receive: the take (frames, rate, seconds, any 24 fps copy, and how many
+  frames H3 actually follows), `<Picture 1>` the start frame, the cast after
+  it, and what goes as words only. The end frame, the blockout pair, and the
+  fixed-ending confirmation are hidden (the take decides where the shot
+  lands), only the follow-motion engine is listed, and a take H3 cannot follow
+  says why and leaves Prepare disabled. Unticking restores everything.
+- `POST /api/shots/{shotId}/blockout-motion` (`BlockoutMotionService`)
+  prepares one frozen video packet and sends nothing. It uses the shot's newest
+  finished animated take (M17), refused outside 2-15 s, and a finished start
+  draft as `<Picture 1>`; the grey still is refused. The cast is each framed
+  figure's character, then what it wears, then the shot's own references; at
+  most three people or wardrobe pictures go as pictures, and every other
+  authority, with the shot's constraints, goes in the prompt as words, in the
+  ordinary video prompt's form. A take at another rate is re-encoded to 24 fps
+  by FFmpeg's `fps` filter (frames dropped evenly, bit-exact, silent) as a new
+  library video; the take is unchanged. A take is re-encoded once: a later
+  packet reuses the copy an earlier one froze, and the content-addressed
+  library returns identical bytes as the same asset. Off is 409, a stale shot
+  409, Max or a blank brief 400, an FFmpeg failure 503 with nothing saved.
+- The manifest freezes `followBlockout`: the engine, the take (job, asset,
+  hash, binding, rate, frames), the 24 fps reference video by asset and hash,
+  whether it was re-encoded, the frames H3 reads, every picture in tag order by
+  asset and hash, and the exact H3 prompt. The take's hash also feeds the seed.
+- Dispatch is two-way exclusive: a follow-motion packet goes only to
+  `comfyui-h3-blockout-motion`, and that engine takes nothing else (400).
+  Preflight says which pictures go and which travel as words, and checks the
+  engine and that the take is still the one frozen; a changed take is not
+  ready and the provider is not called.
+- `ComfyUiBlockoutMotionAdapter` uploads the start draft, the cast in order,
+  and the reference video, binds them into `workflows/h3-video-reference.json`
+  (`MiniMaxH3ReferenceToVideo`: `ref_images.ref_image_0..3`,
+  `ref_videos.ref_video_0` through core `LoadVideo` and `GetVideoComponents`),
+  drops unused cast slots, persists the prompt id before polling, and after a
+  restart reconnects instead of sending again. The clip imports as a video
+  take of the shot. It is a canary: promoting it to Max is refused (400).
+- The node's `audio_vae` input is optional and needed only for reference
+  audio, so the silent route loads no audio VAE. D5 still gates any audio run.
+- The connection test lists the route, its node types and its model files
+  once it is on. `workflows/h3-video-reference.json` is on the reviewed list
+  in `.gitignore`, and `workflows/library.json` lists it with the
+  `reference-to-video` capability, which requires `{{REFERENCE_VIDEO}}` and
+  `{{INPUT_IMAGE}}`.
+- Not done: the live canary (three runs: B08's pair, the reference route, and
+  the reference route with the voice line after D5) and the artist's verdict.
+  A negative verdict leaves the route off.
+
 ## See a picture from a new angle (2026-12-10)
 
 - **New angle** in the image inspector (`NewAnglePicture.tsx`) sets a view on

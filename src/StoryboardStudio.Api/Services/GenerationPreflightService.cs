@@ -46,6 +46,18 @@ public sealed class GenerationPreflightService(
         var workflow = ResolveWorkflow(workflowPath);
         var validation = workflow is null ? null : workflows.Validate(workflow);
         var (maxReferences, references) = await PlanReferencesAsync(adapterId, workflowPath, referenceRows, currentFrameEdit, cancellationToken);
+        // A follow-motion packet froze its pictures in tag order; say which go.
+        var follow = BlockoutMotion.Read(manifest.ManifestJson);
+        if (follow is not null)
+        {
+            var tags = follow.Pictures.Where(item => item.ReferenceId is not null).ToDictionary(item => item.ReferenceId!, item => item.Tag, StringComparer.OrdinalIgnoreCase);
+            references = [.. references.Select(item => item with
+            {
+                WillBindVisually = tags.ContainsKey(item.Id),
+                Detail = tags.TryGetValue(item.Id, out var tag) ? $"Sent as {tag}." : "Travels as text only.",
+            })];
+            maxReferences = 0;
+        }
 
         var checks = new List<GenerationPreflightCheck>();
         var frozenEngine = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson);
@@ -57,6 +69,18 @@ public sealed class GenerationPreflightService(
             var start = await db.Assets.AsNoTracking().SingleOrDefaultAsync(item => item.Id == anchor.Image.Id, cancellationToken);
             AddCheck(checks, start is not null && string.Equals(start.ContentHash, anchor.Image.ContentHash, StringComparison.OrdinalIgnoreCase),
                 "Start frame is the one it was prepared with", $"This end frame matches start draft v{anchor.CandidateVersion}.");
+        }
+        var motionEngine = string.Equals(adapter.Id, ComfyUiBlockoutMotionAdapter.AdapterId, StringComparison.OrdinalIgnoreCase);
+        if (follow is not null || motionEngine)
+            AddCheck(checks, follow is not null && motionEngine, "Prepared for this engine", follow is not null
+                ? "This video follows the blockout take; only ComfyUI H3 · follow blockout motion can make it."
+                : "This engine makes only videos prepared with Follow blockout motion.");
+        if (follow is not null)
+        {
+            var video = await db.Assets.AsNoTracking().SingleOrDefaultAsync(item => item.Id == follow.ReferenceVideo.Asset.Id, cancellationToken);
+            AddCheck(checks, video is not null && string.Equals(video.ContentHash, follow.ReferenceVideo.Asset.ContentHash, StringComparison.OrdinalIgnoreCase),
+                "Blockout take is the one it was prepared with",
+                $"<Video 1>: {follow.ReferenceVideo.FrameCount} frames at {follow.ReferenceVideo.FramesPerSecond} fps{(follow.Reencoded ? $", re-encoded from the {follow.Take.FramesPerSecond} fps take" : "")}; H3 reads the first {follow.FramesRead}.");
         }
         AddCheck(checks, adapter.Routes.Contains(Enum.Parse<GenerationRoute>(manifest.Route)) && adapter.Purposes.Contains(Enum.Parse<GenerationPurpose>(manifest.Purpose)),
             "Adapter supports this packet", $"{adapter.Name} declares {manifest.Route} / {manifest.Purpose} support.");
@@ -149,6 +173,8 @@ public sealed class GenerationPreflightService(
     {
         if (adapterId.Equals(ComfyUiNewAngleAdapter.AdapterId, StringComparison.OrdinalIgnoreCase))
             return ComfyUi.ResolveWorkflowPath(configuration[NewAngle.WorkflowKey]);
+        if (adapterId.Equals(ComfyUiBlockoutMotionAdapter.AdapterId, StringComparison.OrdinalIgnoreCase))
+            return ComfyUi.ResolveWorkflowPath(configuration[BlockoutMotion.WorkflowKey]);
         if (adapterId.Equals(ComfyUiGenerationAdapter.AdapterId, StringComparison.OrdinalIgnoreCase))
         {
             if (currentFrameEdit)

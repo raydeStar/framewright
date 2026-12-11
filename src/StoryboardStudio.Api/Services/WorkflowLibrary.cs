@@ -53,7 +53,7 @@ public sealed class WorkflowLibrary
         "text-to-image", "sketch-to-image", "image-edit", "multi-reference",
         "text-to-video", "image-to-video", "first-frame", "last-frame-optional",
         "text-to-audio", "lyrics-optional", "project-canvas", "separate-audio", "silent-video",
-        "cutout", "new-angle"
+        "cutout", "new-angle", "reference-to-video"
     ];
     private static readonly JsonSerializerOptions LibraryJson = new()
     {
@@ -70,7 +70,7 @@ public sealed class WorkflowLibrary
         "{{SEED}}", "{{DURATION_SECONDS}}", "{{LYRICS}}",
         "{{VIDEO_WIDTH}}", "{{VIDEO_HEIGHT}}", "{{VIDEO_STEPS}}",
         "{{VIDEO_OUTPUT_WIDTH}}", "{{VIDEO_OUTPUT_HEIGHT}}", "{{VIDEO_FPS}}",
-        "{{VIDEO_LENGTH}}", "{{VIDEO_FILENAME_PREFIX}}"
+        "{{VIDEO_LENGTH}}", "{{VIDEO_FILENAME_PREFIX}}", "{{REFERENCE_VIDEO}}"
     ];
 
     private readonly string root;
@@ -165,6 +165,9 @@ public sealed class WorkflowLibrary
         if (capabilities.Any(capability => capability is "sketch-to-image" or "image-edit" or "image-to-video" or "first-frame" or "cutout" or "new-angle")
             && !raw.Contains("{{INPUT_IMAGE}}", StringComparison.Ordinal))
             problems.Add("This image-guided capability requires {{INPUT_IMAGE}}.");
+        if (capabilities.Contains("reference-to-video", StringComparer.Ordinal)
+            && (!raw.Contains("{{REFERENCE_VIDEO}}", StringComparison.Ordinal) || !raw.Contains("{{INPUT_IMAGE}}", StringComparison.Ordinal)))
+            problems.Add("The reference-to-video capability requires {{REFERENCE_VIDEO}} and {{INPUT_IMAGE}}.");
         if (capabilities.Contains("last-frame-optional", StringComparer.Ordinal)
             && !raw.Contains("{{LAST_FRAME_IMAGE}}", StringComparison.Ordinal))
             problems.Add("The last-frame-optional capability requires {{LAST_FRAME_IMAGE}}.");

@@ -63,6 +63,8 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
             yield return (ComfyUiCutoutAdapter.WorkflowKey, ComfyUiCutoutAdapter.RouteName, "Image");
         if (settings?.ComfyUiNewAngleEnabled ?? configuration.GetValue(NewAngle.EnabledKey, false))
             yield return (NewAngle.WorkflowKey, NewAngle.RouteName, "Image");
+        if (settings?.ComfyUiBlockoutMotionEnabled ?? configuration.GetValue(BlockoutMotion.EnabledKey, false))
+            yield return (BlockoutMotion.WorkflowKey, BlockoutMotion.RouteName, "Video");
     }
 
     /// <summary>Checks one workflow file, as the preflight does for the packet it is about to send.</summary>

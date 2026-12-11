@@ -69,6 +69,7 @@ builder.Services.AddScoped<SfxReviewService>();
 builder.Services.AddSingleton<AssetEventHub>();
 builder.Services.AddSingleton<IVideoMediaProbe, FfprobeVideoMediaProbe>();
 builder.Services.AddSingleton<IVideoDeliveryConverter, FfmpegVideoDeliveryConverter>();
+builder.Services.AddSingleton<IVideoFrameRateConverter, FfmpegVideoFrameRateConverter>();
 builder.Services.AddScoped<AuthorityLibraryService>();
 builder.Services.AddScoped<ContinuityService>();
 builder.Services.AddScoped<WebMcpStoryboardService>();
@@ -116,6 +117,7 @@ builder.Services.AddScoped<AudioGenerationJobService>();
 builder.Services.AddScoped<AssetImageGenerationService>();
 builder.Services.AddScoped<ImageCutoutService>();
 builder.Services.AddScoped<NewAngleService>();
+builder.Services.AddScoped<BlockoutMotionService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -128,6 +130,7 @@ builder.Services.AddSingleton<IGenerationAdapter, ComfyUiGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiVideoGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiCutoutAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiNewAngleAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiBlockoutMotionAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
@@ -731,6 +734,15 @@ app.MapGet("/api/shots/{shotId:guid}/blockout-pairs", async Task<IResult> (
 app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Task<IResult> (
     Guid bindingId, RenderFromBlockoutRequest request, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
     => ToHttpResult(await blockout.PrepareAsync(bindingId, request, cancellationToken)));
+// Follow blockout motion: what it would send (read only), and its frozen
+// video packet. Preparing may add a 24 fps copy of the take to the library;
+// neither sends anything to a provider.
+app.MapGet("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
+    Guid shotId, Guid? startCandidateId, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PlanAsync(shotId, startCandidateId, cancellationToken)));
+app.MapPost("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
+    Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken)));
 // New angle prepares a frozen packet on the target shot and sends nothing;
 // Generate dispatches it through the ordinary preflight and queue.
 app.MapPost("/api/shots/{shotId:guid}/new-angle", async Task<IResult> (

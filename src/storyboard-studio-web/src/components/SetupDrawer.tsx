@@ -102,6 +102,7 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
   const [videoEnabled, setVideoEnabled] = useState(false)
   const [cutoutEnabled, setCutoutEnabled] = useState(false)
   const [newAngleEnabled, setNewAngleEnabled] = useState(false)
+  const [blockoutMotionEnabled, setBlockoutMotionEnabled] = useState(false)
   const [codexOneClick, setCodexOneClick] = useState(false)
   const [loadError, setLoadError] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -112,17 +113,17 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
 
   const adopt = (next: GenerationSetup) => {
     setSetup(next)
-    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled); setNewAngleEnabled(next.comfyUi.newAngleEnabled)
+    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled); setNewAngleEnabled(next.comfyUi.newAngleEnabled); setBlockoutMotionEnabled(next.comfyUi.blockoutMotionEnabled)
     setCodexOneClick(next.codex.oneClickImages)
   }
   useEffect(() => { studioApi.generationSetup().then(adopt).catch(reason => setLoadError(reason instanceof Error ? reason.message : 'Could not read the generation settings.')) }, [])
 
-  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || newAngleEnabled !== setup!.comfyUi.newAngleEnabled || codexOneClick !== setup!.codex.oneClickImages)
+  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || newAngleEnabled !== setup!.comfyUi.newAngleEnabled || blockoutMotionEnabled !== setup!.comfyUi.blockoutMotionEnabled || codexOneClick !== setup!.codex.oneClickImages)
   const editable = Boolean(setup?.canManageHere)
   const save = async () => {
     setSaving(true); setSaveError(undefined); setSaved(false)
     try {
-      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, comfyUiNewAngleEnabled: newAngleEnabled, codexOneClickImages: codexOneClick }))
+      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, comfyUiNewAngleEnabled: newAngleEnabled, comfyUiBlockoutMotionEnabled: blockoutMotionEnabled, codexOneClickImages: codexOneClick }))
       setSaved(true); onChanged()
     } catch (reason) { setSaveError(reason instanceof Error ? reason.message : 'Could not save the generation settings.') }
     finally { setSaving(false) }
@@ -157,6 +158,8 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
         {lockedNote(setup?.comfyUi.locked, 'cutoutEnabled')}
         <Toggle label="See pictures from a new angle with ComfyUI" detail="Adds New angle to pictures: the same subject seen from another place around it, as a draft on the shot you pick, made when you press Generate. Needs qwen-image-edit-2511-multiple-angles-lora.safetensors (Apache-2.0, 295 MB) in ComfyUI/models/loras, beside the Qwen image edit models." checked={newAngleEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'newAngleEnabled')} onChange={value => { setNewAngleEnabled(value); setSaved(false) }} />
         {lockedNote(setup?.comfyUi.locked, 'newAngleEnabled')}
+        <Toggle label="Follow blockout motion with ComfyUI H3 (experimental)" detail="Adds a choice to Generate video: H3 takes the camera move, timing and blocking from the shot's animated blockout take, and its look from the start frame. Uses the H3 video models already in ComfyUI. An experiment: judge its takes before relying on it." checked={blockoutMotionEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'blockoutMotionEnabled')} onChange={value => { setBlockoutMotionEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'blockoutMotionEnabled')}
       </div>
     </IntegrationCard>}
     {codex && <IntegrationCard integration={codex}>
