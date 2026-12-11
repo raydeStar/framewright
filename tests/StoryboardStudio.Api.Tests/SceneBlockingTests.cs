@@ -388,7 +388,7 @@ public sealed class SceneBlockingTests
 
             // It is exactly where the same figure stands when saved there, still.
             var ended = RigidMotionSampler.Sample(new RigidMotionSampler.Motion(motion.Pivot, motion.Axis, motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong),
-                walker.Position, walker.Rotation, motion.Seconds);
+                walker.Position, walker.Rotation, walker.Scale, motion.Seconds);
             var placedThere = await client.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(scene.Version, "Walking in", camera, scene.Environment,
                 [walker with { Position = ended.Position, Rotation = ended.Rotation, Motion = null }, crate]));
             placedThere.EnsureSuccessStatusCode();

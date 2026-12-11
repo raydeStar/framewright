@@ -109,7 +109,7 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
         if (instance.Motion is not { } motion) return instance;
         var sampled = RigidMotionSampler.Sample(
             new RigidMotionSampler.Motion(motion.Pivot, motion.Axis, motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong),
-            instance.Position, instance.Rotation, Math.Clamp(time, 0, motion.Seconds));
+            instance.Position, instance.Rotation, instance.Scale, Math.Clamp(time, 0, motion.Seconds));
         return sampled.Ok ? instance with { Position = sampled.Position, Rotation = sampled.Rotation } : instance;
     }
 

@@ -368,6 +368,43 @@ public sealed class SceneMotionApiTests
         }
     }
 
+    [Fact]
+    public async Task ATurnedAndStretchedDoorKeepsItsOwnHinge()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var propId = await ImportAsync(client, ModelFixtures.AsymmetricBlock(), "asymmetric-block.glb");
+        var sceneId = await CreateSceneAsync(client, "A turned door");
+        var doorId = Guid.NewGuid();
+
+        // The same door hinged at its own left edge, but turned a quarter about
+        // Y and stretched to twice its width. Its own edge is then two metres
+        // out along its own X, which the turn carries to scene (4, 0, 2).
+        var saved = await SaveAsync(client, sceneId, 1, [new
+        {
+            id = doorId, assetId = propId, name = "Door", position = (double[])[4d, 0d, 0d],
+            rotation = (double[])[0d, 1.5707963268, 0d], scale = (double[])[2d, 1d, 1d],
+            motion = new { pivot = (double[])[-1d, 0d, 0d], axis = "Y", fromRadians = 0d, toRadians = 1.5707963268, seconds = 2d, pingPong = false },
+        }]);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+
+        foreach (var time in (double[])[0, 1, 2])
+        {
+            using var sample = await SampleAsync(client, sceneId, doorId, time);
+            var position = Numbers(sample.RootElement, "position");
+            var turn = Numbers(sample.RootElement, "rotation")[1];
+            // The edge, 2 m along the door's own X, turned with the door.
+            Assert.Equal(4d, position[0] - 2 * Math.Cos(turn), 3);
+            Assert.Equal(2d, position[2] + 2 * Math.Sin(turn), 3);
+        }
+
+        // A quarter swing about its own Y: the door ends facing the other way,
+        // its centre two metres from the edge it hangs on.
+        using var open = await SampleAsync(client, sceneId, doorId, 2);
+        Assert.Equal([2d, 0d, 2d], Numbers(open.RootElement, "position"));
+        Assert.Equal(3.1416, Numbers(open.RootElement, "rotation")[1], 4);
+    }
+
     private static JsonElement Joint(JsonDocument sample, string bone) =>
         sample.RootElement.GetProperty("joints").EnumerateArray().Single(joint => joint.GetProperty("bone").GetString() == bone);
 
