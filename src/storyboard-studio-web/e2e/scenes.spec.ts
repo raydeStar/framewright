@@ -1046,6 +1046,10 @@ test('two characters share one clip with their own settings, and a door swings o
   await objects.getByLabel('Add model to scene').selectOption({ label: propName })
   await placement.getByLabel('Object name').fill('Door')
   await placement.getByLabel('position X').fill('5')
+  // Turned a quarter and stretched to twice its width, so the door's own hinge
+  // edge is not where a pivot read in scene axes would put it.
+  await placement.getByLabel('rotation Y').fill('1.5708')
+  await placement.getByLabel('scale X').fill('2')
   await motion.getByTestId('scene-add-motion').click()
   await motion.getByLabel('pivot X').fill('-1')
   await motion.getByLabel('Motion to').fill('1.5708')
@@ -1092,12 +1096,20 @@ test('two characters share one clip with their own settings, and a door swings o
   expect(near(onScreen[lead.id][1], leadHand[1])).toBeTruthy()
   expect(near(onScreen[stunt.id][0], doubleHand[0] + stunt.position[0])).toBeTruthy()
 
-  // The door swings about the pivot it declared, and the pivot is the one point
-  // that does not move.
+  // The door swings about the pivot it declared in its own space: its own
+  // edge, 2 m out along its own X, which its turn puts at scene (5, 0, 2).
+  // That edge is the one point that does not move.
   const doorSample = await sample(door.id, 2)
   expect(doorSample.kind).toBe('RigidPart')
-  expect(doorSample.rotation[1]).toBeCloseTo(1.5708, 3)
-  expect(doorSample.position[0] - Math.cos(doorSample.rotation[1])).toBeCloseTo(4, 3)
+  expect(doorSample.rotation[1]).toBeCloseTo(3.1416, 3)
+  for (const time of [0, 1, 2]) {
+    const swung = await sample(door.id, time)
+    expect(swung.position[0] - 2 * Math.cos(swung.rotation[1])).toBeCloseTo(5, 3)
+    expect(swung.position[2] + 2 * Math.sin(swung.rotation[1])).toBeCloseTo(2, 3)
+  }
+  // And the view draws the door where the service says it is at the playhead.
+  const doorNow = await sample(door.id, 1)
+  onScreen[door.id].forEach((value: number, axis: number) => expect(value).toBeCloseTo(doorNow.position[axis], 3))
 
   // Playing and pausing changes what is drawn and nothing else: the scene is
   // still saved, at the version it was saved at.

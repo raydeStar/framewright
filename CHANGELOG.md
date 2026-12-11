@@ -149,6 +149,15 @@
 - **Imported reference pictures have readable names.** A picture brought in from
   the authority library is named like `Remora · reference v1` instead of
   `Library import · 1a2b3c4d`. Pictures already imported keep their names.
+- **A turned or scaled part now swings on its own hinge.** A rigid part's
+  pivot is entered "in this object's own space", but the scene and the
+  service both read it as an offset in scene axes, ignoring the object's
+  turn and scale. A door turned a quarter about Y swung about a point a metre
+  off its face, and its real edge travelled two metres. The pivot and the
+  swing axis are now the object's own, in the view, in stills and takes, and
+  in the motion sample. Swings on objects with no turn and a scale of 1 are
+  unchanged; saved swings on turned or scaled objects now pivot where the
+  pivot fields say.
 - **Stand-ins of one kind no longer share a colour.** Stand-in colours came
   from a running sum of the name, which put "Box 1" and "Box 2" a degree
   apart. A mixed hash now spreads them across the wheel.

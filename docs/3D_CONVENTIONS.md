@@ -185,11 +185,16 @@ exactly once, under the object's own stated policy:
 Neither applies the movement twice, and no policy writes the object's saved
 transform: playback draws, and only a save writes.
 
-A rigid part needs no skeleton. It declares a pivot in its own local space, an
-axis, a swing between two angles, and a duration, optionally swinging back
-again. The pivot is the one point the motion leaves exactly where it is. A
-static prop declares no motion and sits where it was put at every time anyone
-asks about.
+A rigid part needs no skeleton. It declares a pivot and an axis, a swing
+between two angles, and a duration, optionally swinging back again. The pivot
+and the axis are both the object's own: the pivot is a point in its local
+space, before its scale, and the axis is one of its own X, Y, or Z. Both turn
+and scale with the object, so a door hinged at its own edge stays hinged at
+that edge however it is placed, turned, or stretched. The pivot is the one
+point the motion leaves exactly where it is. The sampled rotation is the
+object's saved turn followed by the swing, written as the XYZ Euler turns
+nearest to the saved ones plus the swing angle. A static prop declares no
+motion and sits where it was put at every time anyone asks about.
 
 Sampling is pure arithmetic over the stored files: it stores nothing, draws
 nothing, and gives the same numbers every time, so scrubbing to a known time has
