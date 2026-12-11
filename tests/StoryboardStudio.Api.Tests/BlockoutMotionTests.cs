@@ -269,7 +269,14 @@ public sealed class BlockoutMotionTests
                 Assert.Equal("MiniMaxH3ReferenceToVideo", graph["11"]!["class_type"]!.GetValue<string>());
                 Assert.Equal(["5", "6", "7"], PictureSlots.Select(key => reference[key]![0]!.GetValue<string>()));
                 Assert.False(reference.ContainsKey("ref_images.ref_image_3"));
-                Assert.Equal("10", reference["ref_videos.ref_video_0"]![0]!.GetValue<string>());
+                // The take reaches H3 at the generation's canvas, never its delivery size:
+                // the first live run sent 3840 x 1608, and the text encoder overflowed the card.
+                Assert.Equal("23", reference["ref_videos.ref_video_0"]![0]!.GetValue<string>());
+                var scaled = graph["23"]!;
+                Assert.Equal("ImageScale", scaled["class_type"]!.GetValue<string>());
+                Assert.Equal("10", scaled["inputs"]!["image"]![0]!.GetValue<string>());
+                Assert.Equal((reference["width"]!.GetValue<int>(), reference["height"]!.GetValue<int>()), (scaled["inputs"]!["width"]!.GetValue<int>(), scaled["inputs"]!["height"]!.GetValue<int>()));
+                Assert.Equal(("area", "center"), (scaled["inputs"]!["upscale_method"]!.GetValue<string>(), scaled["inputs"]!["crop"]!.GetValue<string>()));
                 Assert.Equal("4", reference["vae"]![0]!.GetValue<string>());
                 // The node requires an audio VAE although the take is silent.
                 Assert.Equal("22", reference["audio_vae"]![0]!.GetValue<string>());

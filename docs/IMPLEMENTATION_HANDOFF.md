@@ -46,6 +46,11 @@
   it only for reference audio. The workflow loads
   `minimax_h3_audio_vae_fp32.safetensors` for it, and the take stays silent.
   D5 still gates any audio run.
+- The take reaches H3 through `ImageScale` (area, centre crop) at the
+  generation's own canvas. Sent at its delivery size (3840 × 1608 in the first
+  live runs), H3 reads it at up to 1568 × 656. With the video VAE still
+  resident, the text encoder then overflowed a 24 GB card into shared memory
+  and stalled.
 - The connection test lists the route, its node types and its model files
   once it is on. `workflows/h3-video-reference.json` is on the reviewed list
   in `.gitignore`, and `workflows/library.json` lists it with the

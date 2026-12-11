@@ -56,6 +56,11 @@
     "_meta": { "title": "The take's frames; it has no sound, so no <Audio> tag is made" },
     "inputs": { "video": ["9", 0] }
   },
+  "23": {
+    "class_type": "ImageScale",
+    "_meta": { "title": "The take at the generation's own canvas — H3 reads a larger reference at up to 1568 × 656, which overflows a 24 GB card's text encoder" },
+    "inputs": { "image": ["10", 0], "upscale_method": "area", "width": {{VIDEO_WIDTH}}, "height": {{VIDEO_HEIGHT}}, "crop": "center" }
+  },
   "11": {
     "class_type": "MiniMaxH3ReferenceToVideo",
     "_meta": { "title": "Framewright quality-profile render · references in tag order · frozen project timing" },
@@ -72,7 +77,7 @@
       "ref_images.ref_image_1": ["6", 0],
       "ref_images.ref_image_2": ["7", 0],
       "ref_images.ref_image_3": ["8", 0],
-      "ref_videos.ref_video_0": ["10", 0]
+      "ref_videos.ref_video_0": ["23", 0]
     }
   },
   "12": { "class_type": "BasicGuider", "inputs": { "model": ["2", 0], "conditioning": ["11", 0] } },
