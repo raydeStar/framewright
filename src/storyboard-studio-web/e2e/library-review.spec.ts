@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -60,7 +61,15 @@ async function openLibrary(page: Page) {
   await expect(page.getByRole('heading', { name: 'Asset library' })).toBeVisible()
 }
 
-async function importInto(page: Page, file: { name: string; mimeType: string; buffer: Buffer }) {
+// Exercise the native file picker with files on disk, as in the artist workflow.
+function fixtureFile(name: string, bytes: Buffer) {
+  const path = test.info().outputPath('uploads', name)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, bytes)
+  return path
+}
+
+async function importInto(page: Page, file: string) {
   await page.locator('.asset-hero input[type="file"]').setInputFiles(file)
   await expect(page.getByText(/asset imported into the library/i)).toBeVisible()
 }
@@ -69,7 +78,7 @@ test('an image is sent back with a reason, and its next revision says what it an
   const verifyConsole = failOnConsoleErrors(page)
   const name = `review-plate-${testInfo.project.name}-${Date.now()}`
   await openLibrary(page)
-  await importInto(page, { name: `${name}.png`, mimeType: 'image/png', buffer: png(name) })
+  await importInto(page, fixtureFile(`${name}.png`, png(name)))
   await page.getByRole('button', { name: `Open ${name}` }).click()
 
   const panel = page.getByTestId('asset-review-decision')
@@ -92,7 +101,7 @@ test('an image is sent back with a reason, and its next revision says what it an
   await expect(panel.getByTestId('asset-review-reason-shown')).toContainText('Warmer light on the left pane.')
 
   // The answer arrives as a new revision: pending, and saying what it answers.
-  await page.getByLabel('Import image revision').setInputFiles({ name: `${name}-v2.png`, mimeType: 'image/png', buffer: png(`${name}-v2`) })
+  await page.getByLabel('Import image revision').setInputFiles(fixtureFile(`${name}-v2.png`, png(`${name}-v2`)))
   await expect(page.getByText(/Imported v2/)).toBeVisible()
   // The older announcement, arriving late, does not replace the newer one.
   const sendBackRefreshed = page.waitForResponse('**/api/asset-placements')
@@ -113,7 +122,7 @@ test('a model is approved or sent back from its own panel, with a note from the 
   const verifyConsole = failOnConsoleErrors(page)
   const name = `review-block-${testInfo.project.name}-${Date.now()}`
   await openLibrary(page)
-  await importInto(page, { name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: ownModel(name) })
+  await importInto(page, fixtureFile(`${name}.glb`, ownModel(name)))
   await page.getByRole('button', { name: /^Models/ }).click()
   await page.getByRole('button', { name: `Open ${name}` }).click()
   await expect(page.getByTestId('model-viewer')).toHaveAttribute('data-state', 'ready')
@@ -163,7 +172,7 @@ test('audio is approved from the library, with a note pinned to the moment that 
   const verifyConsole = failOnConsoleErrors(page)
   const name = `review-cue-${testInfo.project.name}-${Date.now()}`
   await openLibrary(page)
-  await importInto(page, { name: `${name}.wav`, mimeType: 'audio/wav', buffer: wav(name) })
+  await importInto(page, fixtureFile(`${name}.wav`, wav(name)))
   await page.getByRole('button', { name: `Open ${name}` }).click()
 
   const inspector = page.getByRole('complementary', { name: new RegExp(`${name} details`) })

@@ -193,7 +193,10 @@ test.describe('browser WebMCP collaboration', () => {
     const proof = await page.request.post(`/api/manifests/${manifests[0].id}/dispatch`, { data: { expectedManifestHash: manifests[0].manifestHash, adapterId: 'local-proof' } })
     expect(proof.ok()).toBe(true)
     await page.reload()
-    await page.getByRole('button', { name: new RegExp(`Open ${code},`) }).click()
+    // A refresh comes back to the shot it left, by its address, rather than to
+    // the board with the shot a click away.
+    await expect(page).toHaveURL(new RegExp(`/shot/${shot.id}$`))
+    await expect(page.getByTestId('shot-workspace')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as unknown as { __framewrightTools: Map<string, unknown> }).__framewrightTools.size)).toBe(12)
     // The proof job lands a new head asynchronously; read context only once the
     // artist would actually see both revisions.
@@ -348,6 +351,25 @@ test.describe('browser WebMCP collaboration', () => {
     })
     expect(result.code).toBe('cancelled')
   })
+})
+
+test('proposal refresh recovers from an interrupted request without an unhandled rejection', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  let online = false
+  await page.route('**/api/webmcp/proposals', route => online
+    ? route.fulfill({ json: { ok: true, data: [], message: '' } })
+    : route.abort('failed'))
+
+  await page.goto('/')
+  await page.getByTestId('agent-activity-button').click()
+  const panel = page.getByTestId('agent-activity-panel')
+  await expect(panel.getByRole('alert')).toContainText('Could not refresh revision proposals')
+  online = true
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(panel.getByText('No agent proposals yet.', { exact: false })).toBeVisible()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  expect(errors).toEqual([])
 })
 
 test('ordinary app remains functional without WebMCP', async ({ page }) => {

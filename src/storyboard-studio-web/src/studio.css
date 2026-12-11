@@ -1106,6 +1106,8 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
 /* A checkerboard behind each picture in the image stage, so a transparent
    background reads as transparent. An opaque picture covers it entirely. */
 .image-revision-canvas img, .image-compare img { background: repeating-conic-gradient(#2b3430 0 25%, #1b2120 0 50%) 0 0 / 16px 16px; }
+/* The image inspector stretches every input across its column; a checkbox stays a checkbox. */
+.model-from-reference .model-paint-sections input { width: auto; padding: 0; margin: 2px 0 0; }
 /* Preparing a runtime derivative, and the comparison that decides about it. */
 .model-preparation { display: grid; gap: 7px; }
 .model-preparation h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--text-xs); }
@@ -1113,11 +1115,11 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
 .model-preparation > button:disabled { opacity: .55; cursor: not-allowed; }
 /* The second way to make a derivative, set apart by a rule rather than a
    heading: it is the same job with a different question, not a new section. */
-.model-cull { display: grid; gap: 7px; padding-top: 9px; border-top: 1px solid var(--line); }
-.model-cull > button { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: var(--text); font-size: var(--text-2xs); font-weight: 650; cursor: pointer; }
-.model-cull > button:disabled { opacity: .55; cursor: not-allowed; }
-.model-through-glass { display: flex; align-items: flex-start; gap: 7px; color: var(--quiet); font-size: var(--text-2xs); line-height: 1.4; }
-.model-through-glass input { margin-top: 2px; flex: none; }
+.model-cull, .model-sections { display: grid; gap: 7px; padding-top: 9px; border-top: 1px solid var(--line); }
+.model-cull > button, .model-sections > button { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; color: var(--text); font-size: var(--text-2xs); font-weight: 650; cursor: pointer; }
+.model-cull > button:disabled, .model-sections > button:disabled { opacity: .55; cursor: not-allowed; }
+.model-through-glass, .model-paint-sections { display: flex; align-items: flex-start; gap: 7px; color: var(--quiet); font-size: var(--text-2xs); line-height: 1.4; }
+.model-through-glass input, .model-paint-sections input { margin-top: 2px; flex: none; }
 .model-preparation .model-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--quiet); font-size: var(--text-2xs); line-height: 1.4; }
 .model-preparation input[type="number"], .model-preparation textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font-size: var(--text-2xs); font-family: inherit; }
 /* The runtime budget: Auto, in the compiler's words, with a typed number one
@@ -2193,10 +2195,19 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .model-bounds,.model-hash{margin:6px 0 0;color:var(--quiet);font:var(--text-2xs) ui-monospace,monospace}
 .asset-thumbnail.model{display:grid;place-items:center;color:var(--muted)}
 @media (pointer: coarse), (max-width: 860px) {
-  .model-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(300px,1fr) auto}
+  /* The stage's row is as tall as what is in it needs: the stage's own
+     minimum, plus however many rows the controls wrap to. It used to be a
+     fixed 300px, which the stage and its controls only fitted while the
+     controls stayed on one row. When they wrapped, the stage ran out of its
+     row and under them. */
+  .model-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(min-content,1fr) auto}
+  .model-stage-shell{min-height:300px}
+  /* The row is measured from its contents, and the canvas inside the stage is
+     as tall as the last frame drawn. Left in the sum, the stage would take its
+     height from its own picture. It is sized by its row and nothing else. */
+  .model-stage-shell .model-stage{contain:size}
   .model-inspector{border-left:0;border-top:1px solid var(--line)}
-  /* A shorter stage on a narrow screen, so the frame never grows past its row
-     and covers the controls under it. */
+  /* A shorter stage on a narrow screen. */
   .model-stage{min-height:180px}
 }
 
@@ -2590,3 +2601,34 @@ dialog.studio-dialog.edit-dialog.ship-dialog { width: min(620px, calc(100vw - 32
 .made-from-this h3{margin:0;color:var(--muted);font-size:var(--text-xs);letter-spacing:.06em;text-transform:uppercase}
 .made-from-this button{justify-content:flex-start}
 .made-from-this small{margin-left:auto;color:var(--quiet)}
+/* When a revision was made, in the viewer's own time zone. */
+.revision-time{color:var(--muted);font-size:var(--text-2xs);font-variant-numeric:tabular-nums;white-space:nowrap}
+.model-revision-stack button{grid-template-columns:minmax(0,1fr) auto;column-gap:10px}
+.model-revision-stack button strong{grid-area:1/1}
+.model-revision-stack button .revision-time{grid-area:1/2;align-self:baseline}
+.model-revision-stack button small{grid-column:1/-1}
+.model-revision-stack button.active .revision-time{color:var(--accent-strong)}
+.image-version-rail span .revision-time{color:var(--muted)}
+.asset-card-copy .asset-card-date{overflow:hidden;color:var(--muted);font-size:var(--text-2xs);text-overflow:ellipsis;white-space:nowrap}
+.quick-review-made{margin:2px 0 0;color:var(--muted);font-size:var(--text-xs)}
+.quick-review-made .revision-time{font-size:inherit}
+.revision-provenance dd .revision-time{color:inherit;font-size:inherit}
+
+/* A model's reference image over the model page, closed back to the same view. */
+dialog.studio-dialog.reference-overlay[open]{display:grid;place-items:center;padding:24px}
+.reference-overlay-panel{display:grid;grid-template-rows:auto minmax(0,1fr);width:min(1480px,100%);height:100%;max-height:calc(100vh - 48px);border:1px solid var(--line-strong);border-radius:11px;background:var(--surface-overlay);box-shadow:0 28px 80px rgba(0,0,0,.55);overflow:hidden}
+.reference-overlay-panel header{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 18px;border-bottom:1px solid var(--line)}
+.reference-overlay-panel header>div{flex:1;min-width:0}
+.reference-overlay-panel header .eyebrow{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reference-overlay-panel h2{margin:0;overflow:hidden;font-size:var(--text-lg);text-overflow:ellipsis;white-space:nowrap}
+.reference-overlay-close{display:inline-grid;place-items:center;width:44px;height:44px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-2);color:var(--text);cursor:pointer}
+.reference-overlay-close:hover,.reference-overlay-close:focus-visible{border-color:var(--accent);color:var(--accent-strong)}
+.reference-overlay-panel figure{position:relative;display:grid;min-height:0;margin:0;padding:14px;background:var(--surface-void)}
+.reference-overlay-panel figure img{width:100%;height:100%;min-height:0;object-fit:contain}
+.reference-overlay-panel figcaption{position:absolute;left:24px;bottom:22px;padding:3px 8px;border-radius:6px;background:rgba(6,7,6,.72);color:var(--muted);font:var(--text-2xs) ui-monospace,monospace}
+.reference-overlay-panel figcaption .revision-time{color:inherit;font:inherit}
+@media (pointer: coarse), (max-width: 860px) {
+  dialog.studio-dialog.reference-overlay[open]{padding:10px}
+  .reference-overlay-panel{max-height:calc(100vh - 20px)}
+  .reference-overlay-panel header>.secondary{padding-inline:9px}
+}

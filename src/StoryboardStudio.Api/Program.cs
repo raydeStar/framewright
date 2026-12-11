@@ -894,12 +894,33 @@ app.MapPost("/api/models/surfacing", async Task<IResult> (
         await queue.QueueAsync(queued.Value.Id, cancellationToken);
     return ToHttpResult(queued);
 });
+// Painting a large prop again in sections, from the picture linked to it. The
+// route's own readiness, then the per-model answer -- linked picture, one
+// material, long enough -- with its cost, both asked before anything is queued.
+app.MapGet("/api/models/sections/readiness", async (ModelGenerationService models, CancellationToken cancellationToken)
+    => Results.Ok(await models.SectionsPreflightAsync(cancellationToken)));
+app.MapGet("/api/assets/{assetId:guid}/section-paint", async Task<IResult> (
+    Guid assetId, ModelGenerationService models, CancellationToken cancellationToken)
+    => ToHttpResult(await models.SectionPaintPlanAsync(assetId, cancellationToken)));
+app.MapPost("/api/models/sections", async Task<IResult> (
+    CreateModelSectionPaintRequest request, ModelGenerationService models, GenerationJobSignal queue,
+    CancellationToken cancellationToken) =>
+{
+    var queued = await models.EnqueueSectionPaintAsync(request, cancellationToken);
+    if (queued.Kind == RepositoryResultKind.Ok && queued.Value is not null)
+        await queue.QueueAsync(queued.Value.Id, cancellationToken);
+    return ToHttpResult(queued);
+});
 
 // Reached from the derivative as well as from the job, so a decision can be
 // made the next day rather than only in the session that started the work.
 app.MapGet("/api/assets/{assetId:guid}/preparation-evidence", async Task<IResult> (
     Guid assetId, ModelGenerationService models, CancellationToken cancellationToken)
     => ToHttpResult(await models.PreparationEvidenceForAssetAsync(assetId, cancellationToken)));
+app.MapGet("/api/jobs/{jobId:guid}/frame-overlay/{surface}", async Task<IResult> (
+    Guid jobId, string surface, ModelGenerationService models, CancellationToken cancellationToken) =>
+    await models.FrameOverlayAsync(jobId, surface, cancellationToken) is { } file
+        ? Results.File(file, "image/png") : Results.NotFound());
 app.MapGet("/api/jobs/{jobId:guid}/preparation-views/{step:int}/{file}", async Task<IResult> (
     Guid jobId, int step, string file, ModelGenerationService models, CancellationToken cancellationToken) =>
 {
@@ -1086,7 +1107,15 @@ app.MapPost("/api/assets/images", async Task<IResult> (
     {
         return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
-    if (!context.Request.HasFormContentType) return Results.BadRequest(new { error = "A multipart image upload is required." });
+    if (string.Equals(context.Request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+    {
+        var names = context.Request.Query["fileName"];
+        if (names.Count != 1 || string.IsNullOrWhiteSpace(names[0]))
+            return Results.BadRequest(new { error = "An image file name is required." });
+        return ToHttpResult(await assets.ImportUploadedImageAsync(context.Request.Body, names[0]!,
+            context.Request.ContentLength, cancellationToken));
+    }
+    if (!context.Request.HasFormContentType) return Results.BadRequest(new { error = "Send a multipart image or image bytes with a file name." });
     var form = await context.Request.ReadFormAsync(cancellationToken);
     var file = form.Files.GetFile("file");
     if (file is null) return Results.BadRequest(new { error = "The multipart field 'file' is required." });

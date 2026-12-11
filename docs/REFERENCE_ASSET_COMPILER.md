@@ -44,6 +44,18 @@ fork the modeling or texturing implementation.
 
 ## Implemented consumer checks
 
+Pixal3D generation requires a compiler advertising the `topology` option.
+The artist can request a closed shell or preserve open boundaries and give
+a width, height or longest side in metres. The job freezes these settings.
+A failed game-mesh check stops before UVs and paint and remains visible in
+the job history, including after recovery. Only the compiler measures the mesh.
+
+For a prop formed from one continuous solid, **Shell construction → Rebuild a single closed
+volume** uses the dense Pixal acquisition for closed retopology and the final normal bake.
+The frozen request records `gameExport: "solid"`. The control appears when the compiler
+advertises game export selection and retained geometry support. Use the native shell options
+for assemblies with loose parts and models with intentional open edges.
+
 - **Profiles come from the compiler checkout.** Framewright reads
   `profiles/skeletons/*.json` from the configured checkout and enforces required
   bones, expected parents, optional and unlisted bones, exact counts, roots,
@@ -214,3 +226,130 @@ size.
   lit and unlit similarity. The panel says this before **Prepare for runtime** is
   pressed (`preparationKeepsPaint` on the readiness answer). An untextured model
   or an older compiler keeps the route it had.
+
+## Making a prop with Pixal3D
+
+Pixal3D (TencentARC) keeps rivets, straps and plank seams as real geometry,
+where Hunyuan3D rounds them into blobs. The owner compared the two on the
+Frastown skiff and chose Pixal3D for props on 24 November. The compiler's
+`pixal-geometry` stage (raydeStar/reference-asset-compiler#22 and later) makes
+it one stage. One picture in: a levelled game mesh from Pixal's own simplifier
+(a `.blend`) out, and beside it the levelled million-triangle dense mesh.
+
+- **Asking for it.** `POST /api/models/generation` with `engine: "pixal3d"`.
+  - Unnamed is `hunyuan3d`, as before.
+  - Pixal3D makes props only. Its head end is `none`, and any other is refused.
+  - `seed` (1 or more) picks another design from the same picture. A seed picks
+    the design, not exact triangles: Pixal3D is not deterministic.
+  - `up` says how the piece stands: `shortest` (unnamed: a boat, a bench),
+    `longest` (a lantern, a column) or `middle` (a panel on its edge). Pixal3D
+    keeps the picture's camera tilt, and this is how the compiler stands it up.
+  - Seed and up are refused on a Hunyuan3D request.
+- **The route.**
+  1. `pixal-geometry`: the size is the landmark the artist chose, a height;
+     `--vertex-target` is 100000 for a hero and 40000 for set dressing.
+  2. `uv-unwrap`.
+  3. `texture`: an 8192 sheet for a hero, 4096 for set dressing.
+  4. `paint-sections`: a hero only, at 8192, under the same rules as above.
+  5. `project-reference`: the frozen reference laid onto the faces it shows,
+     with `--geometry` the report step 1 wrote. Pixal3D built the mesh in that
+     picture's camera; the compiler fits it and refuses any other picture.
+  6. `bake-detail`: `--resolution 2048`, with occlusion and no relief from the
+     paint (after a projection, relief raises the picture's grain into lumps).
+  7. `bake-shape`: `--dense` is the dense mesh step 1 wrote.
+  8. `glass`, if asked for.
+  9. `browser-payload`.
+  10. `compress-textures`: 8192 colour and data maps for a hero, 4096 and 2048
+     for set dressing; JPEG at 92.
+
+  There is no staging and no remesh, because neither of the compiler's
+  reductions keeps Pixal's hard edges. The bakes come after every paint,
+  because they read its colour. Glass comes after the bakes, because the shape
+  bake wants the one painted material it was given.
+- **What it costs.** About 3 minutes for the shape on a GPU with 9 GiB free.
+  The skiff took 179 s: a 97,938-triangle game mesh and a 991,833-triangle dense
+  one, levelled to 2.2 m. The paints and sections then cost what they do on any
+  route.
+- **Where it is offered.** The readiness answer's `engines` lists `hunyuan3d`
+  and, only where every stage of the Pixal3D route is listed and available,
+  `pixal3d`. The generation panel shows the choice when there is one, and
+  defaults to Pixal3D for that reason. Pixal3D runs in its own Linux
+  environment (WSL on Windows), which the compiler finds through
+  `RAC_PIXAL3D_ROOT`, `RAC_PIXAL3D_PYTHON` and `RAC_WSL_DISTRO`.
+- **What the model records.** Its revision note says it was made with Pixal3D,
+  with its seed, game mesh, sheet and bakes. The job's result carries `engine`,
+  `seed` and `up`.
+
+## Painting a large prop in sections
+
+The painter sees a whole model through twelve views of 768 pixels, whatever its
+size. A 45 cm prop gets about 0.6 mm of surface to a painted pixel and comes
+out sharp; a 2.2 m skiff gets about 3 mm and is smeared and grainy up close. No
+sheet size puts back what the painter never saw. The compiler's
+`paint-sections` stage (compiler `e6b418f`, which merged
+raydeStar/reference-asset-compiler#16, and later)
+cuts a large model into sections of about half a metre, paints each one again
+on its own from the same picture, and lays them back on the same UVs. Nothing
+moves a vertex or a UV.
+
+- **What it is told.** `--reference`, `--views 12 --resolution 768 --atlas
+  4096`, and `--section 0.45 --overlap 0.2 --context 0.05 --min-length 1.2
+  --max-sections 48`. These are sent rather than left to the compiler's
+  defaults, so the sentence the artist reads before queuing is what the stage
+  was told. It is the cut the owner judged on the Frastown skiff. The compiler
+  keeps the first paint's colour above 3 cm by default, so sections add fine
+  light and dark without repainting the design.
+- **What it costs.** One painter run a section, roughly 3 minutes each, up to 48,
+  on a GPU with 10.5 GiB free (21 GiB until the compiler's 12 GB work). The first proof, a 2.2 m mast, took 11.6 minutes
+  for six sections at the old 0.6 m cut and went from about 3.2 mm to about
+  1.3 mm of surface a painted pixel. The 2.2 m skiff at the finer cut took 109
+  minutes for 45 sections and came out at about 0.7 mm. The exact count is the
+  compiler's, decided when it cuts the model, so the panels quote the ceiling.
+  Each painter run is allowed fifty minutes by the stage, and 48 of them outlast
+  any hour; this stage
+  gets `Integrations:ReferenceAssetCompiler:SectionsStageTimeoutMinutes`
+  (240 by default) instead of `StageTimeoutMinutes`, and `rac run-stage` is
+  passed the same limit as `--timeout`.
+- **Generating a hero.** A hero is asked what it is: a standing figure, an
+  animal seen from the side, or a prop (`headEnd` `top`, `left`, `right` or
+  `none`; unnamed is `top`, as before). A figure or an animal keeps its head
+  pass. A prop gets none: the head pass repaints the top of a model as if it
+  were a face, and on a 2.2 m mast it left crisp iron above a hard line and flat
+  putty below it. When `run-stage --list` offers `paint-sections`, a hero prop is
+  painted again in sections straight after `texture`. It is on by default, the
+  generation panel says what it costs before anything is queued, and the artist
+  can switch it off (`paintSections: false`). Set dressing never runs it, and
+  asking for it on set dressing or on a figure is refused. A prop under 1.2 m
+  passes through at no cost. The model's revision note quotes the receipt: how
+  many sections, and the millimetres a painted pixel covered for the whole model
+  and for the coarsest section, or that it was passed through and why.
+- **Investigating fine horizontal lines.** Compare the same surface in the
+  before and after views of the section pass. Check the unlit colour at the
+  same angle and distance, then inspect the finished material in Look-dev at
+  player distance. For lines introduced by section paint, RAC can compare
+  registered unlit views and keep the clean input colour and roughness on
+  the affected faces. Inspect the transition as well as the original grain
+  and seams. See [RAC's section-paint workflow](https://github.com/raydeStar/reference-asset-compiler/blob/main/docs/WORKFLOW_PLAYBOOK.md)
+  for the comparison command and face-selection convention.
+- **A model already in the library.** **Paint in sections** on a model
+  revision routes `review-views → paint-sections → browser-payload →
+  review-views` and delivers a revision beside it, unaccepted, with the same
+  before-and-after views every derivative has. It paints from the picture linked
+  to the model (its reference image), frozen by identity and hash when it is
+  queued. It is for props: every face is painted again, so a hero prop that was
+  given a head pass loses that hard band along with the soft paint below it.
+  Before anything is queued it states its cost, or refuses in one sentence when
+  the model has no linked picture, the compiler lacks the stage or the paint
+  stack, the revision carries more than one material (sections are painted
+  before surfacing; pick an earlier revision), it carries no painted texture, or
+  its longest side is under 1.2 m. If the compiler passes it through anyway
+  (it fits one section), the job stops with the compiler's reason rather than
+  deliver the same model again under a new number.
+- **For an agent.** `GET /api/models/sections/readiness` answers for the route;
+  `GET /api/assets/{id}/section-paint` answers for one model (`canQueue`,
+  `refusal`, `cost`, `longestMetres`, `materialCount`, `referenceAssetId`); and
+  `POST /api/models/sections` with `{ sourceAssetId, name }` queues it. The
+  generation readiness carries `paintSections` (the lengths and the cost). A
+  finished job's result carries `sections`: `painted`, `count`,
+  `wholeModelMmPerPixel`, `sectionMmPerPixel` and `note`, copied from the
+  receipt (`reference-asset-compiler.section-detail-paint.v1`).

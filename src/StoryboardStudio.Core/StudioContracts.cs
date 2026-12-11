@@ -464,11 +464,50 @@ public sealed record RigPoseSummary(
 /// <param name="HeadEnd">
 /// Where the head is in the picture, for a hero: "top" for a standing figure,
 /// "left" or "right" for an animal seen from the side. The head pass cuts the
-/// model and crops the picture at that end. Unnamed means top.
+/// model and crops the picture at that end. "none" says the hero is a prop with
+/// no head: it gets no head pass, which on a prop paints its top again as if it
+/// were a face and leaves a hard line across it. Unnamed means top.
+/// </param>
+/// <param name="PaintSections">
+/// For a hero prop: whether a large one is painted again in sections of about
+/// half a metre, so it is as sharp up close as a small prop. Unnamed means yes
+/// where the compiler can; false switches it off. Never asked of set dressing,
+/// nor of a hero with a head, which keeps its head pass instead.
+/// </param>
+/// <param name="Engine">
+/// What makes the shape: "hunyuan3d" (unnamed: the route every model was made
+/// by until now) or "pixal3d", which keeps rivets, straps and plank seams as
+/// real geometry and is the route the owner chose for props. Pixal3D is for a
+/// prop ("none" for the head end): it has no head pass. Its model is painted
+/// onto an 8192 sheet for a hero, and its dense mesh baked into the normal map.
+/// </param>
+/// <param name="Seed">
+/// Pixal3D only: which of its designs to make. A seed picks the design, not
+/// exact triangles, since Pixal3D is not deterministic. Unnamed is the
+/// compiler's default.
+/// </param>
+/// <param name="Up">
+/// Pixal3D only: how the piece stands. "shortest" (unnamed) for a long, low
+/// piece such as a boat or a bench; "longest" for a tall one, a lantern or a
+/// column; "middle" for a panel standing on its edge.
 /// </param>
 public sealed record CreateModelGenerationRequest(
     Guid SourceAssetId, string Name, string? Size = null, double? SizeAdjust = null,
-    string? GlassColour = null, string? Detail = null, string? HeadEnd = null);
+    string? GlassColour = null, string? Detail = null, string? HeadEnd = null,
+    bool? PaintSections = null, string? Engine = null, int? Seed = null, string? Up = null,
+    string? Topology = null, double? SizeM = null, string? SizeIs = null, string? GameExport = null,
+    FrameMounts? Mounts = null);
+
+public sealed record FrameMounts(double[] LowerFoot, double[] UpperFoot, double[] PostTop, double RiseM)
+{
+    public bool Valid()
+    {
+        var points = new[] { LowerFoot, UpperFoot, PostTop };
+        return double.IsFinite(RiseM) && RiseM is >= 0 and <= 50
+            && points.All(point => point is { Length: 2 } && point.All(v => double.IsFinite(v) && v is >= 0 and <= 1))
+            && points.Select(point => (point[0], point[1])).Distinct().Count() == 3;
+    }
+}
 
 /// <summary>
 /// Whether model generation can run on this workstation, and whether it is
@@ -501,6 +540,29 @@ public sealed record CreateModelCompressionRequest(
 /// </param>
 /// <summary>Rigs one prepared humanoid model to the UE5 Manny browser skeleton, as a candidate revision.</summary>
 public sealed record CreateModelRigRequest(Guid SourceAssetId, string? Name);
+
+/// <summary>
+/// Paint a large prop again in sections of about half a metre, from the picture
+/// linked to it, and deliver the result as a revision beside it. The picture is
+/// the model's own <c>ReferenceAssetId</c>; nothing else is asked.
+/// </summary>
+public sealed record CreateModelSectionPaintRequest(Guid SourceAssetId, string? Name);
+
+/// <summary>
+/// Whether one model revision can be painted again in sections, and what it
+/// would cost, answered before anything is queued.
+/// </summary>
+/// <param name="CanQueue">True when nothing stands in the way.</param>
+/// <param name="Refusal">Why it cannot be queued, in one plain sentence; null when it can.</param>
+/// <param name="Cost">What it costs in painter runs and GPU, said before it is queued.</param>
+/// <param name="LongestMetres">The model's longest side, measured from its stored bytes.</param>
+/// <param name="MaterialCount">How many materials this revision carries. Sections need exactly one.</param>
+/// <param name="ReferenceAssetId">The picture linked to the model, which each section is cropped from.</param>
+/// <param name="ReferenceName">That picture's name in the library.</param>
+public sealed record ModelSectionPaintPlan(
+    Guid AssetId, bool CanQueue, string? Refusal, string Cost,
+    double LongestMetres, int MaterialCount, Guid? ReferenceAssetId, string? ReferenceName,
+    double MinimumLengthMetres, double SectionMetres, int MaximumSections);
 
 public sealed record CreateModelCullRequest(
     Guid SourceAssetId, string? Name,
@@ -643,13 +705,36 @@ public sealed record ModelPreparationView(
 /// a textured model then routes through it; false for an older compiler, whose
 /// reduction slides painted detail with the UVs.
 /// </param>
+/// <param name="PaintSections">
+/// Present when the compiler can paint a large model again in sections: the
+/// lengths this studio asks for and what it costs, in a sentence. Null for a
+/// compiler without the stage.
+/// </param>
 public sealed record ModelGenerationReadiness(
     bool Installed, bool Commissioned, bool CanRun,
     string? CompilerVersion, string? Checkout, string? Blender,
     string[] Missing, string Detail, ModelSizeChoice[]? Sizes = null,
     IReadOnlyDictionary<string, string>? Suffixes = null, ModelColourChoice[]? Colours = null,
     ModelDetailChoice[]? Details = null, BlenderInstallSummary? BlenderInstall = null,
-    bool RemeshDecidesBudget = false, bool PreparationKeepsPaint = false);
+    bool RemeshDecidesBudget = false, bool PreparationKeepsPaint = false,
+    ModelSectionsOffer? PaintSections = null, ModelEngineChoice[]? Engines = null,
+    bool PixalGeometryChecks = false, bool PixalSolidExport = false, bool PixalMounts = false);
+
+/// <summary>
+/// A way of making the shape that this compiler can run: "hunyuan3d" or
+/// "pixal3d", said in an artist's terms, with what it costs.
+/// </summary>
+public sealed record ModelEngineChoice(string Engine, string Description, string Cost);
+
+/// <summary>
+/// What painting in sections means on this compiler, in the numbers this
+/// studio sends it: a model shorter than <c>MinimumLengthMetres</c> passes
+/// through untouched, a longer one is cut into sections of about
+/// <c>SectionMetres</c>, at most <c>MaximumSections</c> of them, each one
+/// painter run.
+/// </summary>
+public sealed record ModelSectionsOffer(
+    double MinimumLengthMetres, double SectionMetres, int MaximumSections, string Cost);
 
 /// <summary>
 /// How close the camera will get to a generated model, offered in those terms

@@ -31,6 +31,14 @@ import type { AssetSummary, ModelGenerationReadiness } from '../types'
  *
  * Both lists come from the compiler, which owns the vocabularies and what each
  * word means.
+ *
+ * A hero is painted a second time up close, and how depends on what it is, so
+ * the artist is asked rather than the name guessed at. A figure or an animal
+ * has its head painted again on its own. A prop has no head, and the head pass
+ * on one repaints its top as if it were a face and leaves a hard line across
+ * it; a large prop is painted again in sections instead, which covers every
+ * face. That costs one painter run a section, and the panel says so, with the
+ * choice to leave it off, before anything is queued.
  */
 export default function ModelFromReference({ asset, onQueued }: {
   asset: AssetSummary
@@ -44,7 +52,23 @@ export default function ModelFromReference({ asset, onQueued }: {
   // Set dressing unless asked: most generated things are seen from a distance,
   // and a hero costs several minutes more of GPU.
   const [detail, setDetail] = useState('set')
-  const [headEnd, setHeadEnd] = useState('top')
+  // Asked, not assumed, once the camera is close: a figure, an animal or a
+  // prop are painted a second time in different ways.
+  const [headEnd, setHeadEnd] = useState('')
+  // On unless switched off. Only ever sent for a hero prop.
+  const [sections, setSections] = useState(true)
+  // What makes the shape. Pixal3D where the compiler offers it, because the
+  // owner chose it for props; Hunyuan3D for a figure or an animal.
+  const [engine, setEngine] = useState('')
+  const [up, setUp] = useState('shortest')
+  const [seed, setSeed] = useState('')
+  const [topology, setTopology] = useState('closed')
+  const [axis, setAxis] = useState('landmark')
+  const [metres, setMetres] = useState('')
+  const [mounting, setMounting] = useState(false)
+  const [rise, setRise] = useState('')
+  const [landmarks, setLandmarks] = useState<number[][]>([])
+  const pointNames = ['lower mounting foot', 'upper mounting foot', 'top of the lower post']
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
@@ -60,12 +84,37 @@ export default function ModelFromReference({ asset, onQueued }: {
     return () => { live = false }
   }, [readinessAttempt])
 
+  const engines = readiness?.engines ?? []
+  const chosenEngine = engine !== '' ? engine
+    : engines.some(choice => choice.engine === 'pixal3d') ? 'pixal3d' : 'hunyuan3d'
+  const pixal = chosenEngine === 'pixal3d'
+  const checks = pixal && readiness?.pixalGeometryChecks
+  const measured = checks && axis !== 'landmark'
+  const mountOffer = checks && readiness?.pixalMounts && topology === 'open' && axis === 'width'
+  const mounted = mountOffer && mounting
+  const validMounts = !mounted || (landmarks.length === 3 && rise !== '' && Number(rise) >= 0 && Number(rise) <= 50)
+  const validSize = measured ? Number(metres) >= 0.01 && Number(metres) <= 50 : size !== ''
+  const hero = detail === 'hero'
+  const prop = hero && (pixal || headEnd === 'none')
+  const sectionsOffer = readiness?.paintSections ?? null
+  const sectionsAsked = prop && sectionsOffer !== null
+  const headNote = headEnd === ''
+    ? 'A figure or an animal has its head painted a second time on its own. A prop has no head pass.'
+    : headEnd === 'none'
+    ? 'No head pass: on a prop it repaints the top as if it were a face and leaves a hard line across it.'
+    : 'The head is painted a second time on its own; this is where it is cut and cropped.'
+
   const generate = async () => {
     setBusy(true); setError(undefined)
     try {
       const job = await studioApi.generateModel(
-        asset.id, asset.displayName, size, glass === '' ? undefined : glass, detail,
-        detail === 'hero' ? headEnd : undefined)
+        asset.id, asset.displayName, measured ? '' : size, glass === '' ? undefined : glass, detail,
+        pixal ? 'none' : detail === 'hero' ? headEnd : undefined, sectionsAsked ? sections : undefined,
+        engines.length > 1 || pixal ? chosenEngine : undefined,
+        pixal && seed.trim() !== '' ? Number(seed) : undefined, pixal ? up : undefined,
+        checks ? { ...(topology === 'solid' ? { topology: 'closed', gameExport: 'solid' } : { topology }),
+          ...(measured ? { sizeM: Number(metres), sizeIs: axis } : {}),
+          ...(mounted ? { mounts: { lowerFoot: landmarks[0], upperFoot: landmarks[1], postTop: landmarks[2], riseM: Number(rise) } } : {}) } : undefined)
       onQueued(`${job.shotCode} queued. It keeps going if you leave this screen.`)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'That model could not be queued.')
@@ -86,7 +135,39 @@ export default function ModelFromReference({ asset, onQueued }: {
             {readiness.detail}
           </p>
           <BlenderInstallNote install={readiness.blenderInstall} />
-          {readiness.canRun && readiness.sizes && <label className="model-size">
+          {readiness.canRun && checks && <>
+            <label className="model-size"><span>Measure by</span>
+              <select value={axis} onChange={event => setAxis(event.target.value)}>
+                <option value="landmark">Height beside a person</option><option value="width">Width</option>
+                <option value="height">Height</option><option value="longest">Longest side</option>
+              </select>
+            </label>
+            {measured && <label className="model-size"><span>{mounted ? 'Horizontal run between feet in metres' : 'Length in metres'}</span>
+              <input type="number" min="0.01" max="50" step="any" value={metres}
+                onChange={event => setMetres(event.target.value)} /></label>}
+            <label className="model-size"><span>Shell construction</span>
+              <select value={topology} onChange={event => setTopology(event.target.value)}>
+                <option value="closed">Closed solid</option>
+                {readiness.pixalSolidExport && <option value="solid">Rebuild a single closed volume</option>}
+                <option value="open">Preserve intentional open edges</option>
+              </select>
+            </label>
+            {mountOffer && <label><input type="checkbox" checked={mounting} onChange={e => setMounting(e.target.checked)} /> Align to mounting feet</label>}
+            {mounted && <fieldset><legend>Mounting points</legend>
+              <label>Rise between feet in metres <input type="number" step="any" min="0" max="50" value={rise} onChange={e => setRise(e.target.value)} /></label>
+              <p>{landmarks.length < 3 ? 'Mark the ' + pointNames[landmarks.length] + ' on the picture.' : 'Three mounting points marked.'}</p>
+              <div style={{ position: 'relative', lineHeight: 0 }}>
+                <img alt="Reference for mounting points" src={asset.contentUrl} style={{ width: '100%', cursor: 'crosshair' }} onClick={e => {
+                  if (landmarks.length >= 3) return
+                  const box = e.currentTarget.getBoundingClientRect()
+                  setLandmarks([...landmarks, [(e.clientX-box.left)/box.width, (e.clientY-box.top)/box.height]])
+                }} />
+                {landmarks.map(([x, y], i) => <b key={i} title={pointNames[i]} style={{ position: 'absolute', left: (x*100)+'%', top: (y*100)+'%', transform: 'translate(-50%, -50%)', border: '2px solid white', background: '#17282d', color: 'white', borderRadius: '50%', padding: '3px', lineHeight: 1, pointerEvents: 'none' }}>{i+1}</b>)}
+              </div>
+              <button className="secondary" type="button" disabled={!landmarks.length} onClick={() => setLandmarks(landmarks.slice(0,-1))}>Undo last point</button>
+            </fieldset>}
+          </>}
+          {readiness.canRun && !measured && readiness.sizes && <label className="model-size">
             <span>Roughly how big is it?</span>
             <select value={size} onChange={event => setSize(event.target.value)}
               data-testid="model-size">
@@ -98,6 +179,33 @@ export default function ModelFromReference({ asset, onQueued }: {
             <span className="model-note">
               Standing next to it, where would it come up to?
             </span>
+          </label>}
+          {readiness.canRun && engines.length > 1 && <label className="model-size">
+            <span>What makes the shape?</span>
+            <select value={chosenEngine} onChange={event => setEngine(event.target.value)}
+              data-testid="model-engine">
+              {engines.map(choice => <option key={choice.engine} value={choice.engine}>
+                {choice.description}
+              </option>)}
+            </select>
+            <span className="model-note" data-testid="model-engine-cost">
+              {engines.find(choice => choice.engine === chosenEngine)?.cost}
+            </span>
+          </label>}
+          {readiness.canRun && pixal && <label className="model-size">
+            <span>How does it stand?</span>
+            <select value={up} onChange={event => setUp(event.target.value)} data-testid="model-up">
+              <option value="shortest">Long and low: a boat, a bench, a crate</option>
+              <option value="longest">Tall: a lantern, a ladder, a column</option>
+              <option value="middle">A panel standing on its edge</option>
+            </select>
+            <span className="model-note">Pixal3D keeps the picture&apos;s camera tilt; this is how it is stood up.</span>
+          </label>}
+          {readiness.canRun && pixal && <label className="model-size">
+            <span>Design (seed)</span>
+            <input type="number" min={1} step={1} value={seed} placeholder="The compiler's default"
+              onChange={event => setSeed(event.target.value)} data-testid="model-seed" />
+            <span className="model-note">Another seed is another design from the same picture.</span>
           </label>}
           {readiness.canRun && readiness.details && readiness.details.length > 1 && <label className="model-size">
             <span>How close will the camera get?</span>
@@ -111,16 +219,24 @@ export default function ModelFromReference({ asset, onQueued }: {
               {readiness.details.find(choice => choice.detail === detail)?.cost}
             </span>
           </label>}
-          {readiness.canRun && detail === 'hero' && <label className="model-size">
-            <span>Where is the head in the picture?</span>
+          {readiness.canRun && hero && !pixal && <label className="model-size">
+            <span>Is it a figure, an animal or a prop?</span>
             <select value={headEnd} onChange={event => setHeadEnd(event.target.value)}
               data-testid="model-head-end">
-              <option value="top">At the top: a standing figure</option>
-              <option value="left">At the left: an animal seen from the side</option>
-              <option value="right">At the right: an animal seen from the side</option>
+              <option value="">Pick one…</option>
+              <option value="top">A standing figure: its head at the top</option>
+              <option value="left">An animal seen from the side: its head at the left</option>
+              <option value="right">An animal seen from the side: its head at the right</option>
+              <option value="none">A prop: it has no head</option>
             </select>
-            <span className="model-note">
-              The head is painted a second time on its own; this is where it is cut and cropped.
+            <span className="model-note" data-testid="model-head-note">{headNote}</span>
+          </label>}
+          {readiness.canRun && sectionsAsked && sectionsOffer && <label className="model-paint-sections">
+            <input type="checkbox" checked={sections} data-testid="model-paint-sections"
+              onChange={event => setSections(event.target.checked)} />
+            <span>
+              <strong>Paint a large prop again in sections.</strong>{' '}
+              <span data-testid="model-paint-sections-cost">{sectionsOffer.cost}</span>
             </span>
           </label>}
           {readiness.canRun && readiness.colours && <label className="model-size">
@@ -137,7 +253,8 @@ export default function ModelFromReference({ asset, onQueued }: {
             </span>
           </label>}
           <button type="button" className="secondary" data-testid="model-generate"
-            disabled={busy || !readiness.canRun || size === ''} onClick={() => void generate()}>
+            disabled={busy || !readiness.canRun || !validSize || !validMounts || (hero && !pixal && headEnd === '')}
+            onClick={() => void generate()}>
             <Boxes size={15} />{busy ? 'Queuing…' : 'Generate from this reference'}
           </button>
         </>}
