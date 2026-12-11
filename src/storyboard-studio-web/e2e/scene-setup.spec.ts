@@ -372,8 +372,9 @@ test('an image card shows a library picture as a cutout, survives a reload, and 
 
   // Frame the card, then let go of it so the handles are out of the way.
   await page.getByRole('group', { name: 'Object handles' }).getByRole('button', { name: 'Focus' }).click()
-  const box = (await stage.boundingBox())!
-  await page.mouse.click(box.x + 8, box.y + 8)
+  // Clicking Focus can scroll a tablet's page; clicking the stage itself
+  // brings it back into view and checks nothing covers its corner.
+  await stage.click({ position: { x: 8, y: 8 } })
   await expect(page.getByTestId('scene-placement')).toHaveCount(0)
   const pixel = (x: number, y: number) => page.evaluate(([fx, fy]) => {
     const canvas = document.querySelector('.scene-stage canvas') as HTMLCanvasElement
