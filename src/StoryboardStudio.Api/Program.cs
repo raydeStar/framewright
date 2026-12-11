@@ -339,8 +339,10 @@ app.MapPost("/api/setup/comfyui/test", async (ComfyUiConnectionTestRequest reque
     {
         var workflows = await installCheck.CheckConfiguredAsync(new Uri(request.Endpoint.Trim().TrimEnd('/') + "/"), inventory.Token);
         var missing = workflows.Count(item => item.State == "Missing");
+        var mismatched = workflows.Count(item => item.State == "Mismatch");
         if (missing > 0) detail += $" {missing} of {workflows.Count} workflows need files or nodes that ComfyUI doesn't have yet.";
-        else if (workflows.Count > 0 && workflows.All(item => item.State == "Ready")) detail += " It has everything the configured workflows use.";
+        if (mismatched > 0) detail += $" {mismatched} of {workflows.Count} workflow{(mismatched == 1 ? " leaves" : "s leave")} out inputs that ComfyUI's nodes require, so ComfyUI would refuse {(mismatched == 1 ? "it" : "them")}.";
+        if (missing == 0 && mismatched == 0 && workflows.Count > 0 && workflows.All(item => item.State == "Ready")) detail += " It has everything the configured workflows use.";
         return Results.Ok(new ComfyUiConnectionTest(true, detail, workflows));
     }
     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

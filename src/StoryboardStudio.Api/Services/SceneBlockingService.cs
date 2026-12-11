@@ -47,8 +47,10 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
         var objects = new List<SceneBlockingObjectSummary>();
         var omitted = new List<SceneBlockingOmissionSummary>();
         var grounds = new List<string>();
-        foreach (var instance in scene.Instances)
+        foreach (var saved in scene.Instances)
         {
+            // An object turning on a pivot is where its motion has it at the still's time.
+            var instance = AtTime(saved, binding.StillTime);
             var placeholder = instance.Placeholder;
             // A floor is the ground the scene stands on, not a subject to render.
             if (placeholder?.Shape == "Plane") { grounds.Add(instance.Name); continue; }
@@ -82,7 +84,8 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
                 WardrobeReferenceId: cast.WardrobeReferenceId,
                 CardRole: placeholder?.Shape == "Card" ? cast.CardRole ?? SceneService.PlateCard : null,
                 MovesDuringShot: instance.Clip is not null || instance.Motion is not null,
-                PoseChanges: custom is { Changed.Length: > 0 } posed ? posed.Changed : null));
+                PoseChanges: custom is { Changed.Length: > 0 } posed ? posed.Changed : null,
+                PlacedAt: instance.Motion is not null ? Round(binding.StillTime) : null));
         }
 
         var authorityNames = await db.References.AsNoTracking()
@@ -90,6 +93,21 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
         return RepositoryResult<SceneBlockingContractSummary>.Ok(new SceneBlockingContractSummary(
             binding.Id, binding.SceneId, binding.SceneName, binding.SceneVersion, binding.ShotCode, binding.SnapshotHash,
             [.. objects], [.. omitted], [.. grounds], BuildContract(objects, grounds, authorityNames)));
+    }
+
+    /// <summary>
+    /// An object as a still at <paramref name="time"/> shows it. One turning on
+    /// a pivot is placed where its motion has it then, holding its end pose
+    /// once the motion is over, exactly as the viewport draws it. Anything else
+    /// is returned as saved.
+    /// </summary>
+    internal static SceneInstanceSummary AtTime(SceneInstanceSummary instance, double time)
+    {
+        if (instance.Motion is not { } motion) return instance;
+        var sampled = RigidMotionSampler.Sample(
+            new RigidMotionSampler.Motion(motion.Pivot, motion.Axis, motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong),
+            instance.Position, instance.Rotation, Math.Clamp(time, 0, motion.Seconds));
+        return sampled.Ok ? instance with { Position = sampled.Position, Rotation = sampled.Rotation } : instance;
     }
 
     /// <summary>A stand-in's own box, around its origin, the way the viewport draws its shape.</summary>
@@ -139,7 +157,9 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
             var item = objects[index];
             var number = index + 1;
             var placement = Placement(item);
-            var moving = item.MovesDuringShot ? " It moves during the shot and this is its saved placement; where the composition shows it elsewhere, follow the composition." : string.Empty;
+            var moving = !item.MovesDuringShot ? string.Empty
+                : item.PlacedAt is { } at ? string.Create(CultureInfo.InvariantCulture, $" It moves during the shot; this is where it is at {at:0.##} s, the moment the composition shows.")
+                : " It moves during the shot and this is its saved placement; where the composition shows it elsewhere, follow the composition.";
             lines.Append('\n');
             lines.Append(item.Kind switch
             {

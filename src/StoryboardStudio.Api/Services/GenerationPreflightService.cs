@@ -100,7 +100,7 @@ public sealed class GenerationPreflightService(
             try
             {
                 var installed = await installCheck.CheckFileAsync(endpoint, workflowPath, adapter.Name, manifest.Purpose == nameof(GenerationPurpose.Video) ? "Video" : "Image", budget.Token);
-                checks.Add(new(installed.State switch { "Ready" => "Pass", "Missing" => "Block", _ => "Review" }, title, installed.Detail));
+                checks.Add(new(installed.State switch { "Ready" => "Pass", "Missing" or "Mismatch" => "Block", _ => "Review" }, title, installed.Detail));
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

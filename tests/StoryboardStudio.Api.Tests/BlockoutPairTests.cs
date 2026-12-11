@@ -239,6 +239,27 @@ public sealed class BlockoutPairTests
     }
 
     [Fact]
+    public void AFigureTurningOnAPivotWithinOneSavedSceneIsSaidToMove()
+    {
+        // Both stills come from one saved scene, so only their times differ.
+        // Read where each still shows the figure, it walks and turns; read as
+        // saved, it would be a held shot.
+        var crate = Placed("Crate", [0, 0.4, -1], 0.5, 0.55, 0.2);
+        var saved = Placed("Walker", [3, 0.875, -0.6], 0.77, 0.55, 0.41, "Walking", "Profile left");
+        var walker = saved with { Instance = saved.Instance with { Rotation = [0, -Math.PI / 2, 0], Motion = new SceneRigidMotionSummary([0, 0, 4], "Y", 0, 0.55, 3, false) } };
+        var later = walker with { Framed = walker.Framed with { CentreAcross = 0.5, Facing = "Three-quarter left" } };
+        var (start, end) = (Frame(Still, walker, crate), Frame(Still, later, crate));
+        Assert.Equal(SceneBlockoutMotion.NothingMoves, SceneBlockoutMotion.Brief(start, end));
+
+        var brief = SceneBlockoutMotion.Brief(
+            SceneBlockoutMotion.At(start.Contract, start.Scene, start.Camera, 0),
+            SceneBlockoutMotion.At(end.Contract, end.Scene, end.Camera, 4));
+        Assert.Equal(
+            "One continuous take from the start frame to the end frame. Walker moves left across the frame, from the right third to the centre, and turns from facing profile left to facing three-quarter left. "
+            + "The camera holds still. Everything else stays where it is. " + SceneBlockoutMotion.Keep, brief);
+    }
+
+    [Fact]
     public void AFigureCrossingTheFrameIsTheOnlyMotionNamed()
     {
         var crate = Placed("Crate", [0, 0.4, -1], 0.5, 0.55, 0.2);

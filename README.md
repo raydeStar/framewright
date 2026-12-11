@@ -178,8 +178,9 @@ Framewright sends image and video jobs to your own ComfyUI and ships no models. 
 | `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `diffusion_models` | 19.5 | H3 video |
 | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` | `text_encoders` | 14.6 | H3 video |
 | `minimax_h3_video_vae_fp16.safetensors` | `vae` | 4.9 | H3 video |
+| `minimax_h3_audio_vae_fp32.safetensors` | `vae` | 0.6 | Follow blockout motion (H3, optional; the node requires it though the take is silent) |
 
-The image routes need about 49 GB and H3 video about 39 GB. **Test connection** in Production setup asks ComfyUI, read-only, whether it has every node and model file each configured workflow uses, and names any missing file with the folder it belongs in. The video preflight runs the same check before a render is sent. To use other models, see the [workflow templates](workflows/README.md).
+The image routes need about 49 GB and H3 video about 39 GB, plus 0.6 GB for the optional follow-motion route. **Test connection** in Production setup asks ComfyUI, read-only, whether it has every node and model file each configured workflow uses, and names any missing file with the folder it belongs in. The video preflight runs the same check before a render is sent. To use other models, see the [workflow templates](workflows/README.md).
 
 From a source checkout, `.\scripts\install-local.ps1 -PublishPath <extracted folder>` installs the same package under `%LOCALAPPDATA%\Framewright`. It adds Start Menu shortcuts (Framewright, Stop Framewright, and Framewright with local voice) and applies updates atomically, keeping your work.
 

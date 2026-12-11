@@ -17,6 +17,11 @@
     "_meta": { "title": "H3 video VAE — puts the reference pictures and video into H3's own latents" },
     "inputs": { "vae_name": "minimax_h3_video_vae_fp16.safetensors" }
   },
+  "22": {
+    "class_type": "VAELoader",
+    "_meta": { "title": "H3 audio VAE — the reference node requires it; the take is silent, so nothing is encoded with it" },
+    "inputs": { "vae_name": "minimax_h3_audio_vae_fp32.safetensors" }
+  },
   "5": {
     "class_type": "LoadImage",
     "_meta": { "title": "<Picture 1> — the finished start draft" },
@@ -57,6 +62,7 @@
     "inputs": {
       "clip": ["3", 0],
       "vae": ["4", 0],
+      "audio_vae": ["22", 0],
       "prompt": "{{PROMPT}}",
       "width": {{VIDEO_WIDTH}},
       "height": {{VIDEO_HEIGHT}},

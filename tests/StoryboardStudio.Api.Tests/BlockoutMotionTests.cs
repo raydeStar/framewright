@@ -271,6 +271,9 @@ public sealed class BlockoutMotionTests
                 Assert.False(reference.ContainsKey("ref_images.ref_image_3"));
                 Assert.Equal("10", reference["ref_videos.ref_video_0"]![0]!.GetValue<string>());
                 Assert.Equal("4", reference["vae"]![0]!.GetValue<string>());
+                // The node requires an audio VAE although the take is silent.
+                Assert.Equal("22", reference["audio_vae"]![0]!.GetValue<string>());
+                Assert.Equal(MotionComfy.AudioVae, graph["22"]!["inputs"]!["vae_name"]!.GetValue<string>());
                 Assert.Equal(framePrompt, reference["prompt"]!.GetValue<string>());
                 Assert.Equal(48, reference["length"]!.GetValue<int>());
                 Assert.Equal(24, graph["20"]!["inputs"]!["fps"]!.GetValue<int>());
@@ -440,6 +443,68 @@ public sealed class BlockoutMotionTests
         // ComfyUI was only asked what it has.
         Assert.Empty(comfy.Uploads);
         Assert.Empty(comfy.Prompts);
+    }
+
+    [Fact]
+    public async Task TheConnectionTestCatchesAWorkflowWithoutTheAudioVaeAndAComfyUiWithoutItsFile()
+    {
+        // The first live run sent a workflow without the audio VAE, and ComfyUI
+        // refused it: "Required input is missing (audio_vae)". The test now says so first.
+        var folder = Path.Combine(Path.GetTempPath(), "framewright-motion-mismatch", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            const string audioLink = "\"audio_vae\": [\"22\", 0],";
+            var lines = await File.ReadAllLinesAsync(ShippedWorkflowPath());
+            Assert.Single(lines, line => line.Trim() == audioLink);
+            var stale = Path.Combine(folder, "h3-video-reference.json");
+            await File.WriteAllLinesAsync(stale, lines.Where(line => line.Trim() != audioLink));
+
+            await using (var comfy = await MotionComfy.StartAsync())
+            {
+                using var factory = new StudioApiFactory(Path.Combine(folder, "data"), deleteDataRoot: true, startGenerationWorker: false,
+                    settings: new Dictionary<string, string?> { [BlockoutMotion.WorkflowKey] = stale });
+                using var client = factory.CreateClient();
+                await TurnOnAsync(client, comfy.Endpoint);
+                var tested = await ConnectionTestAsync(client, comfy.Endpoint);
+                var listed = Assert.Single(tested.Workflows!, item => item.Route == BlockoutMotion.RouteName);
+                Assert.Equal("Mismatch", listed.State);
+                Assert.Equal(["MiniMaxH3ReferenceToVideo.audio_vae"], listed.MissingInputs);
+                Assert.Empty(listed.MissingNodes);
+                Assert.Empty(listed.MissingModels);
+                Assert.Contains("ComfyUI would refuse it", listed.Detail);
+                Assert.Contains("1 of", tested.Detail);
+                Assert.DoesNotContain("It has everything", tested.Detail);
+                // Grouped inputs given as "name.part" keys are not mistaken for missing ones.
+                Assert.DoesNotContain(listed.MissingInputs!, input => input.Contains("ref_images", StringComparison.Ordinal));
+                Assert.Empty(comfy.Uploads);
+                Assert.Empty(comfy.Prompts);
+            }
+
+            // The shipped workflow on a ComfyUI that lacks the audio VAE file names the file and its folder.
+            await using (var comfy = await MotionComfy.StartAsync(vaeFiles: ["minimax_h3_video_vae_fp16.safetensors"]))
+            {
+                using var factory = new StudioApiFactory(Path.Combine(folder, "data-2"), deleteDataRoot: true, startGenerationWorker: false);
+                using var client = factory.CreateClient();
+                await TurnOnAsync(client, comfy.Endpoint);
+                var listed = Assert.Single((await ConnectionTestAsync(client, comfy.Endpoint)).Workflows!, item => item.Route == BlockoutMotion.RouteName);
+                Assert.Equal("Missing", listed.State);
+                var missing = Assert.Single(listed.MissingModels);
+                Assert.Equal((MotionComfy.AudioVae, "vae"), (missing.File, missing.Folder));
+                Assert.Empty(comfy.Prompts);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static string ShippedWorkflowPath()
+    {
+        var probe = new DirectoryInfo(AppContext.BaseDirectory);
+        while (probe is not null && !File.Exists(Path.Combine(probe.FullName, "workflows", "library.json"))) probe = probe.Parent;
+        return Path.Combine(probe?.FullName ?? throw new InvalidOperationException("The repository workflows folder was not found."), "workflows", "h3-video-reference.json");
     }
 
     private static async Task<ComfyUiConnectionTest> ConnectionTestAsync(HttpClient client, Uri endpoint)
@@ -852,21 +917,37 @@ public sealed class BlockoutMotionTests
         public List<(string FileName, string StoredName, byte[] Bytes)> Uploads { get; } = [];
         public List<string> Prompts { get; } = [];
         // While held, a submitted prompt waits in the queue and never finishes.
+        public const string AudioVae = "minimax_h3_audio_vae_fp32.safetensors";
         public volatile bool Hold;
         private readonly List<string> pending = [];
 
-        public static async Task<MotionComfy> StartAsync()
+        /// <summary>A stand-in that describes its nodes as the installed ComfyUI
+        /// does: the reference node lists <c>audio_vae</c> among its required
+        /// inputs, and the VAE loader offers both H3 VAE files unless told otherwise.</summary>
+        public static async Task<MotionComfy> StartAsync(string[]? vaeFiles = null)
         {
             var builder = WebApplication.CreateSlimBuilder();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Logging.ClearProviders();
             var fake = new MotionComfy();
             var app = builder.Build();
-            var models = new Dictionary<string, (string Field, string File)>
+            var models = new Dictionary<string, (string Field, string[] Files)>
             {
-                ["UNETLoader"] = ("unet_name", "minimax_h3_fl2va_pruned_int8_convrot.safetensors"),
-                ["CLIPLoader"] = ("clip_name", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
-                ["VAELoader"] = ("vae_name", "minimax_h3_video_vae_fp16.safetensors"),
+                ["UNETLoader"] = ("unet_name", ["minimax_h3_fl2va_pruned_int8_convrot.safetensors"]),
+                ["CLIPLoader"] = ("clip_name", ["qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"]),
+                ["VAELoader"] = ("vae_name", vaeFiles ?? ["minimax_h3_video_vae_fp16.safetensors", AudioVae]),
+            };
+            // The installed node's required inputs; the reference lists are optional.
+            var reference = new Dictionary<string, object>
+            {
+                ["clip"] = new object[] { "CLIP", new { } },
+                ["vae"] = new object[] { "VAE", new { } },
+                ["audio_vae"] = new object[] { "VAE", new { } },
+                ["prompt"] = new object[] { "STRING", new { multiline = true } },
+                ["width"] = new object[] { "INT", new { } },
+                ["height"] = new object[] { "INT", new { } },
+                ["length"] = new object[] { "INT", new { } },
+                ["ref_image_size"] = new object[] { "COMBO", new { options = new[] { "match", "max" } } },
             };
             string[] known = ["MiniMaxH3SigmaShift", "LoadImage", "LoadVideo", "GetVideoComponents", "MiniMaxH3ReferenceToVideo", "BasicGuider",
                 "KSamplerSelect", "BasicScheduler", "RandomNoise", "SamplerCustomAdvanced", "VAEDecode", "ImageFromBatch", "ImageScale", "CreateVideo", "SaveVideo"];
@@ -876,7 +957,8 @@ public sealed class BlockoutMotionTests
                     return Results.Json(new { queue_running = Array.Empty<object>(), queue_pending = fake.Hold ? fake.pending.Select(id => new object[] { 0, id }).ToArray() : [] });
             });
             app.MapGet("/object_info/{node}", (string node) => models.TryGetValue(node, out var model)
-                ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new Dictionary<string, object> { [model.Field] = new object[] { new[] { model.File } } } } } })
+                ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new Dictionary<string, object> { [model.Field] = new object[] { model.Files } } } } })
+                : node == "MiniMaxH3ReferenceToVideo" ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = reference } } })
                 : known.Contains(node) ? Results.Json(new Dictionary<string, object> { [node] = new { input = new { required = new { } } } }) : Results.Json(new { }));
             app.MapPost("/upload/image", async (HttpRequest request) =>
             {

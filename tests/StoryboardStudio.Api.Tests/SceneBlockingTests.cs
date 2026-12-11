@@ -337,6 +337,69 @@ public sealed class SceneBlockingTests
         finally { if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true); }
     }
 
+    [Fact]
+    public async Task AStillPlacesAFigureTurningOnAPivotWhereItIsAtTheStillsTime()
+    {
+        // The first live run: a figure walking on a pivot was described at its
+        // saved spot in a still taken after it had walked, and the generator
+        // drew it where the words said, not where the still showed it.
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-scene-blocking-motion", Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var factory = new StudioApiFactory(dataRoot, deleteDataRoot: false);
+            using var client = factory.CreateClient();
+            var created = await client.PostAsJsonAsync("/api/scenes", new { name = "Walking in" });
+            created.EnsureSuccessStatusCode();
+            var sceneId = (await created.Content.ReadFromJsonAsync<SceneSummary>())!.Id;
+            var motion = new SceneRigidMotionSummary([0, 0, 4], "Y", 0, 0.55, 2, false);
+            var walking = new ScenePlaceholderSummary("Person", [0.5, 1.75, 0.3], "Walking");
+            var walker = Instance("Walker", [2.4, 0.875, -0.6], [0, -Math.PI / 2, 0], walking) with { Motion = motion };
+            var crate = Instance("Crate", [-1.5, 0.4, -0.5], [0, 0, 0], new ScenePlaceholderSummary("Box", [0.8, 0.8, 0.8]));
+            var camera = new SceneCameraSummary(0, 0.1, 7, [0.3, 1, -0.4], 38);
+            var saved = await client.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(1, "Walking in",
+                camera, new SceneEnvironmentSummary(2.2, 0.8, 0.9, 1.4), [walker, crate]));
+            saved.EnsureSuccessStatusCode();
+            var scene = (await saved.Content.ReadFromJsonAsync<SceneSummary>())!;
+            var studio = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!;
+            var shotId = studio.Shots[0].Id;
+            var png = PngHeader(studio.Project.DeliveryWidth, studio.Project.DeliveryHeight);
+
+            async Task<SceneBlockingContractSummary> ContractAtAsync(int sceneVersion, double time)
+            {
+                var shot = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!.Shots.Single(x => x.Id == shotId);
+                using var still = await RenderStillAsync(client, sceneId, shotId, sceneVersion, shot.Version, camera, 4, png, time);
+                Assert.Equal(HttpStatusCode.OK, still.StatusCode);
+                var binding = (await still.Content.ReadFromJsonAsync<SceneShotBindingSummary>())!;
+                return (await client.GetFromJsonAsync<SceneBlockingContractSummary>($"/api/scene-stills/{binding.Id}/blocking"))!;
+            }
+
+            // Two stills of the one saved scene: at the start, and after the
+            // motion has ended, when the figure holds its end pose.
+            var start = await ContractAtAsync(scene.Version, 0);
+            var end = await ContractAtAsync(scene.Version, 3);
+            var (from, to) = (start.Objects.Single(x => x.Name == "Walker"), end.Objects.Single(x => x.Name == "Walker"));
+            Assert.Equal((0d, 3d), (from.PlacedAt, to.PlacedAt));
+            Assert.True(to.CentreAcross < from.CentreAcross - 0.1, $"The walker should have walked left: {from.CentreAcross} to {to.CentreAcross}.");
+            Assert.Null(end.Objects.Single(x => x.Name == "Crate").PlacedAt);
+            var (crateBefore, crateAfter) = (start.Objects.Single(x => x.Name == "Crate"), end.Objects.Single(x => x.Name == "Crate"));
+            Assert.Equal((crateBefore.CentreAcross, crateBefore.CentreDown, crateBefore.Width, crateBefore.Height), (crateAfter.CentreAcross, crateAfter.CentreDown, crateAfter.Width, crateAfter.Height));
+            Assert.Contains("It moves during the shot; this is where it is at 3 s, the moment the composition shows.", end.Contract);
+            Assert.DoesNotContain("saved placement", end.Contract);
+
+            // It is exactly where the same figure stands when saved there, still.
+            var ended = RigidMotionSampler.Sample(new RigidMotionSampler.Motion(motion.Pivot, motion.Axis, motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong),
+                walker.Position, walker.Rotation, motion.Seconds);
+            var placedThere = await client.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(scene.Version, "Walking in", camera, scene.Environment,
+                [walker with { Position = ended.Position, Rotation = ended.Rotation, Motion = null }, crate]));
+            placedThere.EnsureSuccessStatusCode();
+            var still = (await ContractAtAsync((await placedThere.Content.ReadFromJsonAsync<SceneSummary>())!.Version, 0)).Objects.Single(x => x.Name == "Walker");
+            Assert.Equal(
+                (still.CentreAcross, still.CentreDown, still.Width, still.Height, still.Facing),
+                (to.CentreAcross, to.CentreDown, to.Width, to.Height, to.Facing));
+        }
+        finally { if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true); }
+    }
+
     internal static SaveSceneInstanceRequest Instance(string name, double[] position, double[] rotation, ScenePlaceholderSummary placeholder) =>
         new(Guid.NewGuid(), null, name, position, rotation, [1, 1, 1], placeholder);
 

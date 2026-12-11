@@ -405,6 +405,49 @@ public sealed class ComfyUiLiveFeedbackTests : IDisposable
     }
 
     [Fact]
+    public async Task VideoPreflightBlocksAWorkflowThatLeavesOutAnInputComfyUiRequires()
+    {
+        // Everything is installed, but this ComfyUI's node requires an input the
+        // workflow does not give it, so ComfyUI would refuse the prompt.
+        await using var comfy = await FakeComfyUi.StartAsync((app, _) => app.MapGet("/object_info/{node}", (string node) =>
+            Results.Json(new Dictionary<string, object>
+            {
+                [node] = node == "MiniMaxH3ImageToVideo"
+                    ? new { input = new { required = new Dictionary<string, object> { ["clip"] = new object[] { "CLIP" }, ["vae"] = new object[] { "VAE" }, ["audio_vae"] = new object[] { "VAE" } } } }
+                    : NodeInfo(node, clipFile: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
+            })));
+        var check = new ComfyUiInstallCheck(new ProbeFactory(), Configuration(new Dictionary<string, string?> { ["Integrations:ComfyUi:ExternalVideoWorkflowPath"] = H3WorkflowPath() }));
+        var listed = Assert.Single(await check.CheckConfiguredAsync(comfy.Endpoint, CancellationToken.None));
+        Assert.Equal("Mismatch", listed.State);
+        Assert.Equal(["MiniMaxH3ImageToVideo.audio_vae"], listed.MissingInputs);
+
+        using var factory = new StudioApiFactory(
+            Path.Combine(Path.GetTempPath(), "framewright-preflight-inputs", Guid.NewGuid().ToString("N")), deleteDataRoot: true,
+            startGenerationWorker: false,
+            settings: new Dictionary<string, string?>
+            {
+                ["Integrations:ComfyUi:Endpoint"] = comfy.Endpoint.ToString().TrimEnd('/'),
+                ["Integrations:ComfyUi:VideoSubmissionEnabled"] = "true",
+            });
+        using var client = factory.CreateClient();
+        var image = await AssetUploads.ImageAsync(client, "preflight-inputs.png");
+        var shot = (await (await client.PostAsJsonAsync("/api/shots", new CreateShotRequest(
+            "SH-INP", "Input preflight", "A deck at dusk.", 48, "35mm · locked", "Hold.", [], [], image.Id)))
+            .Content.ReadFromJsonAsync<ShotSummary>())!;
+        var manifest = (await (await client.PostAsJsonAsync($"/api/shots/{shot.Id}/video-manifests/prepare",
+            new PrepareVideoManifestRequest(shot.Version, "A slow drift along the rail.")))
+            .Content.ReadFromJsonAsync<GenerationManifestSummary>())!;
+
+        var preflight = (await client.GetFromJsonAsync<GenerationPreflightSummary>($"/api/manifests/{manifest.Id}/preflight?adapterId=comfyui-h3-video"))!;
+
+        Assert.False(preflight.Ready);
+        var installed = Assert.Single(preflight.Checks, item => item.Title == "ComfyUI has this workflow's nodes and models");
+        Assert.Equal("Block", installed.State);
+        Assert.Contains("MiniMaxH3ImageToVideo.audio_vae", installed.Detail);
+        Assert.DoesNotContain(comfy.Requests, request => !request.StartsWith("GET /object_info/", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task PromotingAgainAfterAFailedMaxRetriesTheSameFrozenPacketAndNeverDuplicatesARunningOne()
     {
         var video = new ScriptedVideoAdapter { FailMax = true };

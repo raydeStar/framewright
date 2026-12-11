@@ -42,8 +42,10 @@
   drops unused cast slots, persists the prompt id before polling, and after a
   restart reconnects instead of sending again. The clip imports as a video
   take of the shot. It is a canary: promoting it to Max is refused (400).
-- The node's `audio_vae` input is optional and needed only for reference
-  audio, so the silent route loads no audio VAE. D5 still gates any audio run.
+- The node declares `audio_vae` a required input, although it encodes with
+  it only for reference audio. The workflow loads
+  `minimax_h3_audio_vae_fp32.safetensors` for it, and the take stays silent.
+  D5 still gates any audio run.
 - The connection test lists the route, its node types and its model files
   once it is on. `workflows/h3-video-reference.json` is on the reviewed list
   in `.gitignore`, and `workflows/library.json` lists it with the

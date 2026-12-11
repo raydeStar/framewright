@@ -223,6 +223,7 @@ public sealed class ImageCutoutService(
                 $"ComfyUI has {model ?? "the background removal model"}. Cut out makes a new revision of this picture with a transparent background; this version stays in the stack.",
                 model, [], []),
             "Missing" => new(asset.Id, false, "Missing", $"ComfyUI cannot cut out yet: {check.Detail} Install it, then check again.", model, check.MissingNodes, check.MissingModels),
+            "Mismatch" => new(asset.Id, false, "NeedsSetup", $"ComfyUI cannot cut out with this workflow: {check.Detail}", model, [], []),
             _ => new(asset.Id, false, "Unknown", $"ComfyUI did not answer at {adapter.Endpoint}. Start ComfyUI, then check again.", model, [], []),
         };
     }

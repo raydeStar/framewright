@@ -17,6 +17,14 @@ internal static class SceneBlockoutMotion
     /// <summary>One still as the brief reads it: its contract, its frozen scene, and its camera.</summary>
     internal sealed record Still(SceneBlockingContractSummary Contract, SceneSummary Scene, SceneCameraSummary Camera);
 
+    /// <summary>
+    /// A still as the brief reads it. Two stills of one saved scene differ only
+    /// in time, so an object turning on a pivot is compared where each still
+    /// shows it, not where it was saved.
+    /// </summary>
+    internal static Still At(SceneBlockingContractSummary contract, SceneSummary scene, SceneCameraSummary camera, double time)
+        => new(contract, scene with { Instances = [.. scene.Instances.Select(item => SceneBlockingService.AtTime(item, time))] }, camera);
+
     internal const string Opening = "One continuous take from the start frame to the end frame.";
     internal const string Keep = "Keep every person's identity and clothing, the place, and the light the same throughout.";
     internal const string NothingMoves = "Nothing moves between the two frames: the camera holds still and every subject stays where it is. Keep it a held shot, with only small, natural movement.";

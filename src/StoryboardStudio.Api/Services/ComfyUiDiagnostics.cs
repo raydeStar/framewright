@@ -4,7 +4,12 @@ namespace StoryboardStudio.Api.Services;
 
 public sealed record ComfyUiMissingModel(string File, string Node, string Folder);
 
-/// <param name="State">Ready, Missing, or Unknown (ComfyUI could not be asked).</param>
+/// <param name="State">Ready; Missing (a node type or model file is not
+/// installed); Mismatch (everything is installed, but the workflow leaves out
+/// an input one of its nodes requires, so ComfyUI would refuse it); or Unknown
+/// (ComfyUI could not be asked).</param>
+/// <param name="MissingInputs">Each required input the workflow leaves out, as
+/// <c>NodeType.input</c>.</param>
 public sealed record ComfyUiWorkflowReadiness(
     string Route,
     string Workflow,
@@ -12,14 +17,16 @@ public sealed record ComfyUiWorkflowReadiness(
     string State,
     string Detail,
     IReadOnlyList<string> MissingNodes,
-    IReadOnlyList<ComfyUiMissingModel> MissingModels);
+    IReadOnlyList<ComfyUiMissingModel> MissingModels,
+    IReadOnlyList<string>? MissingInputs = null);
 
 /// <summary>
 /// Asks ComfyUI whether it has what each configured Framewright workflow
 /// needs, before anything is sent. It reads the workflow files Framewright
-/// will actually submit, then compares their node types and model files with
-/// ComfyUI's own <c>/object_info</c>, which lists the choices each loader
-/// offers. The same list is what ComfyUI validates a prompt against.
+/// will actually submit, then compares their node types, model files, and
+/// each node's required inputs with ComfyUI's own <c>/object_info</c>, which
+/// lists the choices each loader offers and the inputs each node needs. The
+/// same lists are what ComfyUI validates a prompt against.
 /// Read-only: it never uploads, submits, or touches the queue.
 /// </summary>
 public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfiguration configuration, WorkflowLibrary? library = null, GenerationSettingsStore? settings = null)
@@ -110,19 +117,41 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
                 missingModels.Add(new(model.File, model.Node, ComfyUiModelFolders.For(model.Node, model.Input)!));
         }
 
-        if (missingNodes.Count == 0 && missingModels.Count == 0)
-            return new(route, name, kind, "Ready", $"ComfyUI has all {needs.NodeTypes.Count} node types and {needs.Models.Count} model files this workflow uses.", [], []);
+        // ComfyUI refuses a prompt that leaves out any input a node lists as
+        // required, even one the node only uses in some cases.
+        var missingInputs = new List<string>();
+        foreach (var node in needs.Nodes)
+        {
+            if (!nodes.TryGetValue(node.ClassType, out var lookup) || lookup.Info is not { } info) continue;
+            foreach (var input in RequiredInputs(info))
+            {
+                // A grouped input (a growing list, a choice with its own fields)
+                // arrives as "name.part" keys.
+                if (node.Inputs.Any(given => given == input || given.StartsWith(input + ".", StringComparison.Ordinal))) continue;
+                var label = $"{node.ClassType}.{input}";
+                if (!missingInputs.Contains(label, StringComparer.Ordinal)) missingInputs.Add(label);
+            }
+        }
+
+        if (missingNodes.Count == 0 && missingModels.Count == 0 && missingInputs.Count == 0)
+            return new(route, name, kind, "Ready", $"ComfyUI has all {needs.NodeTypes.Count} node types and {needs.Models.Count} model files this workflow uses.", [], [], []);
         var parts = new List<string>();
         if (missingNodes.Count > 0) parts.Add($"{missingNodes.Count} node type{(missingNodes.Count == 1 ? " is" : "s are")} not installed ({string.Join(", ", missingNodes)})");
         if (missingModels.Count > 0) parts.Add($"{missingModels.Count} model file{(missingModels.Count == 1 ? " is" : "s are")} missing ({string.Join("; ", missingModels.Select(item => $"{item.File} in models/{item.Folder}"))})");
-        return new(route, name, kind, "Missing", $"{string.Join(", and ", parts)}.", missingNodes, missingModels);
+        if (missingNodes.Count == 0 && missingModels.Count == 0)
+            return new(route, name, kind, "Mismatch",
+                $"{Path.GetFileName(workflowPath)} leaves out {missingInputs.Count} input{(missingInputs.Count == 1 ? "" : "s")} that this ComfyUI's nodes require ({string.Join(", ", missingInputs)}), so ComfyUI would refuse it. The workflow file needs updating for this ComfyUI.",
+                [], [], missingInputs);
+        if (missingInputs.Count > 0) parts.Add($"the workflow leaves out {missingInputs.Count} required input{(missingInputs.Count == 1 ? "" : "s")} ({string.Join(", ", missingInputs)})");
+        return new(route, name, kind, "Missing", $"{string.Join(", and ", parts)}.", missingNodes, missingModels, missingInputs);
     }
 
     private string WorkflowName(string workflowPath)
         => library?.FindEntry(workflowPath)?.Name ?? Path.GetFileName(workflowPath);
 
     private sealed record ModelNeed(string Node, string Input, string File);
-    private sealed record Requirements(IReadOnlyList<string> NodeTypes, IReadOnlyList<ModelNeed> Models);
+    private sealed record NodeNeed(string ClassType, IReadOnlyList<string> Inputs);
+    private sealed record Requirements(IReadOnlyList<string> NodeTypes, IReadOnlyList<ModelNeed> Models, IReadOnlyList<NodeNeed> Nodes);
     private sealed record NodeLookup(JsonElement? Info, bool Failed);
 
     /// <summary>The node types and loader files a workflow file selects. Bound
@@ -139,12 +168,17 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
         using var document = JsonDocument.Parse(raw);
         var types = new List<string>();
         var models = new List<ModelNeed>();
-        if (document.RootElement.ValueKind != JsonValueKind.Object) return new(types, models);
+        var needs = new List<NodeNeed>();
+        if (document.RootElement.ValueKind != JsonValueKind.Object) return new(types, models, needs);
         foreach (var node in document.RootElement.EnumerateObject())
         {
             if (node.Value.ValueKind != JsonValueKind.Object || !node.Value.TryGetProperty("class_type", out var type) || type.GetString() is not { Length: > 0 } classType) continue;
             if (!types.Contains(classType, StringComparer.Ordinal)) types.Add(classType);
-            if (!node.Value.TryGetProperty("inputs", out var inputs) || inputs.ValueKind != JsonValueKind.Object) continue;
+            var given = node.Value.TryGetProperty("inputs", out var inputs) && inputs.ValueKind == JsonValueKind.Object
+                ? inputs.EnumerateObject().Select(input => input.Name).ToArray()
+                : [];
+            needs.Add(new(classType, given));
+            if (given.Length == 0) continue;
             foreach (var input in inputs.EnumerateObject())
             {
                 if (input.Value.ValueKind != JsonValueKind.String || input.Value.GetString() is not { Length: > 0 } file || file == "{{bound}}") continue;
@@ -152,8 +186,15 @@ public sealed class ComfyUiInstallCheck(IHttpClientFactory clients, IConfigurati
                 if (!models.Any(item => item.Node == classType && item.Input == input.Name && item.File == file)) models.Add(new(classType, input.Name, file));
             }
         }
-        return new(types, models);
+        return new(types, models, needs);
     }
+
+    /// <summary>The inputs ComfyUI lists as required for a node type.</summary>
+    private static IEnumerable<string> RequiredInputs(JsonElement info)
+        => info.TryGetProperty("input", out var inputs) && inputs.ValueKind == JsonValueKind.Object
+           && inputs.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.Object
+            ? required.EnumerateObject().Select(input => input.Name).ToArray()
+            : [];
 
     private static async Task<NodeLookup> LookUpAsync(HttpClient client, Uri endpoint, string classType, CancellationToken cancellationToken)
     {

@@ -162,7 +162,7 @@ public sealed class SceneBlockoutRenderService(
             using var snapshot = JsonDocument.Parse(binding.SnapshotJson);
             var scene = snapshot.RootElement.GetProperty("scene").Deserialize<SceneSummary>(SnapshotJson);
             var camera = snapshot.RootElement.GetProperty("camera").Deserialize<SceneCameraSummary>(SnapshotJson);
-            if (scene is not null && camera is not null) still = new(contract, scene, camera);
+            if (scene is not null && camera is not null) still = SceneBlockoutMotion.At(contract, scene, camera, binding.StillTime);
         }
         cache[binding.Id] = still;
         return still;

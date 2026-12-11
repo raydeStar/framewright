@@ -213,7 +213,10 @@ public sealed record SceneBlockingObjectSummary(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
     bool MovesDuringShot = false,
     // For a custom pose: the limbs that differ from Pose, the nearest preset.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PoseChanges = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PoseChanges = null,
+    // For an object turning on a pivot: the still's time, in seconds, at which
+    // its placement was worked out. Null when the placement is the saved one.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PlacedAt = null);
 
 /// <summary>An object of the saved scene that the still does not show, and why.</summary>
 public sealed record SceneBlockingOmissionSummary(Guid InstanceId, string Name, string Reason);

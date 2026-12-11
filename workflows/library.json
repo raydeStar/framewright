@@ -104,7 +104,7 @@
       "file": "h3-video-reference.json",
       "kind": "Video",
       "configKey": "Integrations:ComfyUi:BlockoutMotionWorkflowPath",
-      "summary": "A canary: H3's reference-to-video node takes its camera move and blocking from the shot's animated blockout take (<Video 1>, at 24 fps), its look from the start draft (<Picture 1>), and its cast from up to three pictures (<Picture 2> onward). It has no keyframe input, so the start draft is a reference, not a pinned frame. Silent by design: H3's own sound is not kept. Off until the artist turns it on in Production setup; uses the same H3 model files as the image-to-video route.",
+      "summary": "A canary: H3's reference-to-video node takes its camera move and blocking from the shot's animated blockout take (<Video 1>, at 24 fps), its look from the start draft (<Picture 1>), and its cast from up to three pictures (<Picture 2> onward). It has no keyframe input, so the start draft is a reference, not a pinned frame. Silent by design: H3's own sound is not kept. Off until the artist turns it on in Production setup; uses the image-to-video route's H3 model files plus H3's audio VAE, which the node requires even though the take is silent.",
       "requiredPlaceholders": [
         "{{PROMPT}}",
         "{{INPUT_IMAGE}}",
