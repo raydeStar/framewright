@@ -61,6 +61,8 @@ The eraser works only on the selected ink layer. Hiding a layer excludes it from
 
 Authority images appear in the same workspace for discovery, but continue to use the immutable authority version editor. A normal image guide cannot silently become character, wardrobe, location, prop, or style canon.
 
+Importing a reference from the authority library, or pulling a newer library version, adds its picture to the project as an asset named the way the pickers label it: `Name · reference vN`, with the project's own name and version number (for example `Remora · reference v1`, even when the library is further along). If the project already holds those exact bytes, that asset is reused and keeps its name. Pictures imported before this naming keep names like `Library import · 1a2b3c4d` (a short content hash). They are not renamed automatically; rename them in the inspector if they are hard to tell apart.
+
 ## Review: approve, send back, and notes
 
 Every asset revision (image, model, video, or audio) carries a review decision

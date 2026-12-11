@@ -112,7 +112,7 @@ public sealed class AuthorityLibraryService(
             return RepositoryResult<ReferenceSummary>.Conflict($"This project already has an unrelated reference named {authority.Name}. Rename it before importing.");
 
         var now = timeProvider.GetUtcNow();
-        var imageAssetId = await MaterialiseImageAsync(head, cancellationToken);
+        var imageAssetId = await MaterialiseImageAsync(head, authority.Name, 1, cancellationToken);
         // Keep the library's readable slug when this project has it free, so the same
         // character reads the same way across productions.
         var id = await FreeReferenceIdAsync(authority.Slug, cancellationToken);
@@ -260,8 +260,8 @@ public sealed class AuthorityLibraryService(
             return RepositoryResult<ReferenceSummary>.Conflict($"This project already holds library version {head.Version}.");
 
         var now = timeProvider.GetUtcNow();
-        var imageAssetId = await MaterialiseImageAsync(head, cancellationToken);
         var next = reference.LastIssuedVersion + 1;
+        var imageAssetId = await MaterialiseImageAsync(head, reference.Name, next, cancellationToken);
         var version = new ReferenceVersionRecord
         {
             Id = Guid.NewGuid(),
@@ -316,8 +316,13 @@ public sealed class AuthorityLibraryService(
     /// reference image across five projects is five rows and one file. Returns null
     /// when the version has no image, or when the stored file has gone missing —
     /// an authority without its picture is still usable, a broken row is not.
+    ///
+    /// A new row is named the way the pickers already label a reference picture,
+    /// "Name · reference vN", with the project's own name and version number, so it
+    /// can be told apart from its neighbours. When the project already holds these
+    /// bytes, that row is reused and keeps whatever name it has.
     /// </summary>
-    private async Task<Guid?> MaterialiseImageAsync(LibraryAuthorityVersionRecord version, CancellationToken cancellationToken)
+    private async Task<Guid?> MaterialiseImageAsync(LibraryAuthorityVersionRecord version, string referenceName, int projectVersion, CancellationToken cancellationToken)
     {
         if (version.ImageContentHash is null || version.ImageStoragePath is null) return null;
         var existing = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.ContentHash == version.ImageContentHash, cancellationToken);
@@ -338,7 +343,7 @@ public sealed class AuthorityLibraryService(
             ContentHash = version.ImageContentHash,
             StoragePath = version.ImageStoragePath,
             CreatedAt = now,
-            DisplayName = $"Library import · {version.ImageContentHash[..8]}",
+            DisplayName = $"{referenceName} · reference v{projectVersion}",
             TagsJson = JsonSerializer.Serialize(LibraryImportTags),
             Notes = "Imported from the authority library. The bytes are shared with every other project holding this image.",
             Source = "Library import",
