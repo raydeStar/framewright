@@ -4,13 +4,16 @@ import { studioApi } from '../api'
 import { canvasToPngBlob } from '../canvasExport'
 import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
+import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
+import { BLOCKOUT_MOTION_ADAPTER, describeBlockoutTake, videoEngines } from '../blockoutMotion'
+import BlockoutContract from './BlockoutContract'
 import CameraMoveEndpoints from './CameraMoveEndpoints'
 import FilmExportDialog from './FilmExportDialog'
 import Artwork from './Artwork'
 import ConfirmDialog from './ConfirmDialog'
 import Dialog from './Dialog'
 import MusicCompositionWorkspace from './MusicCompositionWorkspace'
-import type { AssetPlacementSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus } from '../types'
+import type { AssetPlacementSummary, BlockoutMotionPlanSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
 
 const SketchWorkspace = lazy(() => import('./SketchWorkspace'))
 
@@ -456,14 +459,14 @@ function CameraGuide({ value, disabled, onChange }: { value: string; disabled: b
   </div>
 }
 
-export function ShotWorkspace({ studio, shot, comments, references, tool, setTool, directorMode, onDirectorMode, onOpenSetup, setupRevision, onDisplayedRevision, onAddComment, onMoveComment, onResolveReferencePin, onRatify, onOpenReview, onOpenAssets, onEdit, onShotSaved, onShotContractSaved, onCandidatesChanged, onJobQueued, onAskCodex, codexBusy, generationBusy, activeJob, implementationRequest, onImplementationConsumed, sketchLaunch, onSketchLaunchConsumed }: {
+export function ShotWorkspace({ studio, shot, comments, references, tool, setTool, directorMode, onDirectorMode, onOpenSetup, setupRevision, onDisplayedRevision, onAddComment, onMoveComment, onResolveReferencePin, onRatify, onOpenReview, onOpenAssets, onOpenScene, onEdit, onShotSaved, onShotContractSaved, onCandidatesChanged, onJobQueued, onAskCodex, codexBusy, generationBusy, activeJob, implementationRequest, onImplementationConsumed, sketchLaunch, onSketchLaunchConsumed }: {
   studio: StudioSnapshot; shot: ShotSummary; comments: CommentSummary[]; references: ReferenceSummary[];
   tool: 'select' | 'draw' | 'comment'; setTool: (tool: 'select' | 'draw' | 'comment') => void;
   directorMode: boolean; onDirectorMode: (directorMode: boolean) => void;
   /** Opens Production setup; `setupRevision` changes whenever setup state may have. */
   onOpenSetup: () => void; setupRevision: unknown;
   onDisplayedRevision: (revision: { shotId: string; version: number; archived: boolean }) => void;
-  onAddComment: (x: number, y: number, reference?: ReferenceSummary) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveReferencePin: (id: string) => void; onRatify: () => void; onOpenReview: (candidateId?: string) => void; onOpenAssets: () => void; onEdit: () => void; onShotSaved: (shot: ShotSummary) => void; onShotContractSaved: (shot: ShotSummary, message: string) => void; onCandidatesChanged: (message: string) => Promise<void>; onJobQueued: () => void; onAskCodex: () => void; codexBusy: boolean; generationBusy: boolean; activeJob?: JobSummary; implementationRequest?: { id: number; direction: string }; onImplementationConsumed: () => void; sketchLaunch?: { id: number; prompt?: string; route?: 'fast' | 'precision'; underlayAssetId?: string }; onSketchLaunchConsumed: () => void
+  onAddComment: (x: number, y: number, reference?: ReferenceSummary) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveReferencePin: (id: string) => void; onRatify: () => void; onOpenReview: (candidateId?: string) => void; onOpenAssets: () => void; onOpenScene?: (sceneId: string) => void; onEdit: () => void; onShotSaved: (shot: ShotSummary) => void; onShotContractSaved: (shot: ShotSummary, message: string) => void; onCandidatesChanged: (message: string) => Promise<void>; onJobQueued: () => void; onAskCodex: () => void; codexBusy: boolean; generationBusy: boolean; activeJob?: JobSummary; implementationRequest?: { id: number; direction: string }; onImplementationConsumed: () => void; sketchLaunch?: { id: number; prompt?: string; route?: 'fast' | 'precision'; underlayAssetId?: string }; onSketchLaunchConsumed: () => void
 }) {
   const [tab, setTab] = useState<'intent' | 'refs' | 'rules' | 'media'>('intent')
   const [canvasMode, setCanvasMode] = useState<'frame' | 'sketch'>('frame')
@@ -714,7 +717,9 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
     if (!latestVideoTake || currentVideoQuality === 'Max' || videoPromoting || generationBusy) return
     setVideoPromoting(true); setQuickGenerationError(undefined)
     try {
-      await studioApi.promoteVideoTake(shot.id, latestVideoTake.id, shot.version)
+      // A take that followed the blockout is rendered at Max by the same engine;
+      // the ordinary H3 engine would ignore its take, and the server refuses it.
+      await studioApi.promoteVideoTake(shot.id, latestVideoTake.id, shot.version, latestVideoTake.adapterId === BLOCKOUT_MOTION_ADAPTER ? BLOCKOUT_MOTION_ADAPTER : undefined)
       onJobQueued()
     } catch (error) { setQuickGenerationError(error instanceof Error ? error.message : 'Could not promote this take to max quality.') }
     finally { setVideoPromoting(false) }
@@ -799,6 +804,7 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
           {intentError && <p className="form-error" role="alert">{intentError}</p>}
           <div className={`intent-edit-actions ${intentDirty ? 'visible' : ''}`} aria-live="polite"><span>{archivedPreview ? 'Archived contract is read-only' : intentDirty ? 'Unsaved intent changes' : 'Intent is saved'}</span><button className="secondary compact" onClick={resetIntent} disabled={!intentDirty || intentSaving || archivedPreview}>Reset</button><button className="primary compact" onClick={() => void saveIntent()} disabled={!intentDirty || intentSaving || generationBusy || archivedPreview}>{intentSaving ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}{intentSaving ? 'Saving…' : 'Save intent'}</button></div>
           <button className="codex-note" onClick={onAskCodex} disabled={codexBusy || archivedPreview}><Sparkles size={17} /><span><strong>{codexBusy ? 'Codex is reviewing…' : archivedPreview ? 'Promote before refining' : 'Ask Codex to refine the shot'}</strong><small>{archivedPreview ? 'Codex actions apply only to the live working head' : 'Directing, pacing, camera language'}</small></span><ArrowRight size={16} /></button>
+          <BlockoutContract shotId={shot.id} shotVersion={shot.version} references={studio.references} onQueued={onJobQueued} onOpenScene={onOpenScene} />
         </>}
         {tab === 'refs' && <>
           {archivedPreview && <ArchivedContractNotice version={displayedVersion} />}
@@ -1358,18 +1364,46 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
   const [selectedAdapter, setSelectedAdapter] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [pairs, setPairs] = useState<SceneBlockoutPairSummary[]>([])
+  const [pairIndex, setPairIndex] = useState(0)
+  // Follow blockout motion: the take, not an end frame, decides where the shot goes.
+  const [follow, setFollow] = useState(false)
+  const [motionPlan, setMotionPlan] = useState<BlockoutMotionPlanSummary>()
   useEffect(() => {
+    // A shot with no blockout pair, or a pair that cannot be read, simply offers none.
+    void studioApi.blockoutPairs(shot.id).then(setPairs, () => setPairs([]))
     void Promise.all([studioApi.generationAdapters(), studioApi.candidates(shot.id)])
       .then(([items, versions]) => {
         const compatible = items.filter(item => item.purposes.includes('Video'))
         setAdapters(compatible)
-        setSelectedAdapter(compatible.find(item => item.canDispatch)?.id ?? compatible[0]?.id)
+        const ordinary = videoEngines(compatible, false)
+        setSelectedAdapter(ordinary.find(item => item.canDispatch)?.id ?? ordinary[0]?.id)
         const imageVersions = versions.filter(item => item.assetId && item.assetUrl && item.stage !== 'Video')
         setCandidates(imageVersions)
         setFirstFrameCandidateId(current => current ?? imageVersions.find(item => item.isCurrent)?.id ?? imageVersions.find(item => item.approval === 'Ratified')?.id)
       })
       .catch(reason => setError(reason instanceof Error ? reason.message : 'Could not load the shot endpoints.'))
   }, [shot.id])
+  useEffect(() => {
+    if (!follow) { setMotionPlan(undefined); return }
+    let live = true
+    setMotionPlan(undefined)
+    studioApi.blockoutMotionPlan(shot.id, firstFrameCandidateId).then(
+      plan => { if (live) setMotionPlan(plan) },
+      reason => { if (live) setError(reason instanceof Error ? reason.message : 'Could not read the blockout take.') })
+    return () => { live = false }
+  }, [follow, shot.id, firstFrameCandidateId])
+  const motionEngine = adapters.find(item => item.id === BLOCKOUT_MOTION_ADAPTER)
+  // Offered only once the artist turns it on in Production setup.
+  const offerFollow = Boolean(motionEngine && motionEngine.state !== 'Protected')
+  const listedEngines = videoEngines(adapters, follow)
+  const chooseFollow = (next: boolean) => {
+    const engines = videoEngines(adapters, next)
+    setFollow(next)
+    setSelectedAdapter(engines.find(item => item.canDispatch)?.id ?? engines[0]?.id)
+    setManifest(undefined)
+    setPreflight(undefined)
+  }
   const firstCandidate = candidates.find(item => item.id === firstFrameCandidateId)
   const firstAssetId = firstCandidate?.assetId ?? shot.currentAssetId
   const lastCandidates = candidates.filter(item => item.assetId !== firstAssetId)
@@ -1389,7 +1423,21 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
     setManifest(undefined)
     setPreflight(undefined)
   }
-  const prepare = async () => { setBusy(true); setError(undefined); try { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); const prepared = await studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }); setManifest(prepared); if (selectedAdapter) setPreflight(await studioApi.generationPreflight(prepared.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
+  // Pairs whose two drafts are both still image versions of this shot.
+  const usablePairs = pairs.filter(pair => [pair.startCandidateId, pair.endCandidateId].every(id => candidates.some(item => item.id === id)))
+  const pair = usablePairs[Math.min(pairIndex, usablePairs.length - 1)]
+  // Fills in the form only; the endpoint check stays for the artist to tick.
+  const useBlockoutPair = () => {
+    if (!pair) return
+    const filled = blockoutPairEndpoints(pair, candidates)
+    setFirstFrameCandidateId(filled.firstFrameCandidateId)
+    setLastFrameCandidateId(filled.lastFrameCandidateId)
+    setBrief(filled.motionBrief)
+    setConfirmed(false)
+    setManifest(undefined)
+    setPreflight(undefined)
+  }
+  const prepare = async () => { setBusy(true); setError(undefined); try { const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (selectedAdapter) setPreflight(await studioApi.generationPreflight(prepared.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
   // After a blocked check (a model file ComfyUI lacks, say) the artist fixes
   // it outside Framewright and asks again; the frozen packet is unchanged.
   const recheck = async () => { if (!manifest || !selectedAdapter) return; setBusy(true); setError(undefined); try { setPreflight(await studioApi.generationPreflight(manifest.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not check the video packet again.') } finally { setBusy(false) } }
@@ -1401,9 +1449,20 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
   return <Dialog className="edit-dialog video-generation-dialog" onClose={onClose} labelledBy="video-generation-title">
     <header><div><p className="eyebrow">Shot endpoints to motion</p><h2 id="video-generation-title">Generate {shot.code} video</h2></div><button onClick={onClose} aria-label="Close video generator">×</button></header>
     <div className="edit-dialog-body">
-      <div className="video-endpoint-intro"><Film size={17} /><span><strong>MiniMax H3 · {qualityProfile.label} · {Math.max(1, Math.round(shot.durationFrames / project.framesPerSecond))} seconds</strong><small>{qualityProfile.detail} Any selected image revision can start the shot; an ending frame remains optional.</small></span></div>
+      <div className="video-endpoint-intro"><Film size={17} /><span><strong>MiniMax H3 · {qualityProfile.label} · {Math.max(1, Math.round(shot.durationFrames / project.framesPerSecond))} seconds</strong><small>{qualityProfile.detail} {follow ? 'The blockout take sets the motion, so there is no end frame.' : 'Any selected image revision can start the shot; an ending frame remains optional.'}</small></span></div>
       <div className="project-format-banner"><LockKeyhole size={16} /><span><strong>Project delivery · {project.deliveryWidth} × {project.deliveryHeight}</strong><small>{project.aspectRatio} · {project.framesPerSecond}fps · every Max take uses this exact canvas</small></span></div>
       <div className="video-quality-picker" role="radiogroup" aria-label="Video quality pass">{(Object.keys(VIDEO_QUALITY_PROFILES) as Exclude<VideoQuality, 'Max'>[]).map(value => { const item = VIDEO_QUALITY_PROFILES[value]; const canvas = videoProxyCanvas(project.deliveryWidth, project.deliveryHeight, value); return <button type="button" role="radio" aria-checked={quality === value} className={quality === value ? 'selected' : ''} key={value} onClick={() => { setQuality(value); setManifest(undefined) }}><span><strong>{value}</strong><small>{canvas.width} × {canvas.height}{value === 'High' ? ` → ${project.deliveryWidth} × ${project.deliveryHeight}` : ' proxy'}</small></span><em>{item.cost}</em></button> })}</div>
+      {offerFollow && <div className="video-follow-motion" data-testid="video-follow-motion">
+        <label className="video-follow-toggle"><input type="checkbox" checked={follow} onChange={event => chooseFollow(event.target.checked)} /><span><strong>Follow the animated blockout take (experimental)</strong><small>H3 takes the camera move, timing and blocking from the shot&apos;s blockout take, and its look from the start frame. The take decides where the shot lands, so there is no end frame.</small></span></label>
+        {follow && <FollowBlockoutPlan plan={motionPlan} />}
+      </div>}
+      {pair && !follow && <div className="video-blockout-pair" data-testid="video-blockout-pair">
+        <span><strong>Blockout pair · {describeBlockoutPair(pair)}</strong><small>A start draft and the end rendered to match it. Using it fills in both frames and a brief of what moved between their stills; you review both before anything is prepared.</small></span>
+        <button type="button" className="secondary compact" onClick={useBlockoutPair}>Use blockout pair</button>
+        {usablePairs.length > 1 && <select aria-label="Blockout pair" value={usablePairs.indexOf(pair)} onChange={event => setPairIndex(Number(event.target.value))}>
+          {usablePairs.map((item, index) => <option key={item.endCandidateId} value={index}>{describeBlockoutPair(item)}</option>)}
+        </select>}
+      </div>}
       <div className="video-anchor-row">
         <div className="video-anchor-card">
           <span>START FRAME · REQUIRED</span>
@@ -1411,24 +1470,40 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
           <small className="endpoint-resolution">{firstCandidate?.width && firstCandidate.height ? `Source ${firstCandidate.width} × ${firstCandidate.height}` : 'Current image source'} · center-cropped to {proxyCanvas.width} × {proxyCanvas.height}</small>
           <label>Start on<select aria-label="Start frame" value={firstFrameCandidateId ?? ''} onChange={event => chooseFirst(event.target.value)}><option value="" disabled={!shot.currentAssetId}>{shot.currentAssetId ? `Current frame · v${shot.version}${shot.approval === 'Ratified' ? ' · approved' : ' · working'}` : `Current frame unavailable · v${shot.version}`}</option>{candidates.filter(item => !item.isCurrent).map(item => <option key={item.id} value={item.id}>Shot revision v{item.version} · {item.stage}{item.approval === 'Ratified' ? ' · approved' : ' · working'}</option>)}</select></label>
         </div>
-        <div className={`video-anchor-card ${lastCandidate ? '' : 'optional-anchor'}`}>
+        {!follow && <div className={`video-anchor-card ${lastCandidate ? '' : 'optional-anchor'}`}>
           <span>END FRAME · OPTIONAL</span>
           {lastCandidate ? <CandidateArtwork candidate={lastCandidate} fallbackVariant={shot.visualVariant} /> : <div className="endpoint-empty"><Film size={24} /><strong>Motion-only ending</strong><small>Let motion settle naturally without forcing a second image.</small></div>}
           {lastCandidate && <small className="endpoint-resolution">Source {lastCandidate.width ?? '?'} × {lastCandidate.height ?? '?'} · center-cropped to {proxyCanvas.width} × {proxyCanvas.height}</small>}
           <label>Land on<select aria-label="End frame" value={lastFrameCandidateId ?? ''} onChange={event => chooseLast(event.target.value)}><option value="">No fixed end frame</option>{lastCandidates.map(item => <option key={item.id} value={item.id}>Shot revision v{item.version} · {item.stage}{item.approval === 'Ratified' ? ' · approved' : ' · working'}</option>)}</select></label>
-        </div>
+        </div>}
       </div>
-      {lastCandidates.length === 0 && <p className="endpoint-help"><CircleAlert size={14} />To use a fixed ending, create another still revision on {shot.code}. It will appear here automatically; approval is optional.</p>}
+      {lastCandidates.length === 0 && !follow && <p className="endpoint-help"><CircleAlert size={14} />To use a fixed ending, create another still revision on {shot.code}. It will appear here automatically; approval is optional.</p>}
       <label>Motion and directing brief<textarea value={brief} onChange={event => { setBrief(event.target.value); setManifest(undefined) }} /></label>
-      {lastFrameCandidateId && <label className="endpoint-confirm"><input type="checkbox" checked={confirmed} onChange={event => { setConfirmed(event.target.checked); setManifest(undefined) }} />I reviewed scale, composition, subject identity, and camera compatibility. This endpoint is a target, not a command to leap.</label>}
+      {lastFrameCandidateId && !follow && <label className="endpoint-confirm"><input type="checkbox" checked={confirmed} onChange={event => { setConfirmed(event.target.checked); setManifest(undefined) }} />I reviewed scale, composition, subject identity, and camera compatibility. This endpoint is a target, not a command to leap.</label>}
       <p className="safety-copy"><Music2 size={15} />The frozen video prompt explicitly excludes music, dialogue, voices, narration, and sound effects. Add them later on separate timeline tracks.</p>
-      {manifest && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
+      {manifest && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{follow ? `v${firstCandidate?.version ?? shot.version} + the blockout take's motion` : lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
       <GenerationPacketProof summary={preflight} />
-      <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{adapters.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>
+      <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{listedEngines.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
-    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest && preflight?.ready === false ? <button className="primary" onClick={() => void recheck()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button> : manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || Boolean(lastFrameCandidateId && !confirmed)}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : `Review ${quality} settings`}</button>}</footer>
+    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest && preflight?.ready === false ? <button className="primary" onClick={() => void recheck()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button> : manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || (follow ? !motionPlan || Boolean(motionPlan.refusal) : Boolean(lastFrameCandidateId && !confirmed))}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : `Review ${quality} settings`}</button>}</footer>
   </Dialog>
+}
+
+/** What following the blockout take would send, or why it cannot yet. */
+function FollowBlockoutPlan({ plan }: { plan?: BlockoutMotionPlanSummary }) {
+  if (!plan) return <p className="endpoint-help" role="status"><LoaderCircle size={14} />Reading the blockout take…</p>
+  const take = describeBlockoutTake(plan)
+  return <div className="video-follow-plan" data-testid="video-follow-plan">
+    {take && <p><strong>Blockout take</strong><span>{take}</span></p>}
+    {plan.refusal
+      ? <p className="endpoint-help" role="status"><CircleAlert size={14} />{plan.refusal}</p>
+      : <>
+        <ul aria-label="Pictures H3 receives">{plan.pictures.map(picture => <li key={picture.tag}><strong>{picture.tag}</strong><span>{picture.name}{picture.role === 'Start frame' ? '' : ` · ${picture.role}`}</span></li>)}</ul>
+        {plan.textOnly.length > 0 && <small>As words only: {plan.textOnly.join(', ')}.</small>}
+        <small>H3 has no keyframe input: the start frame sets the look but is not pinned as the first frame. The take&apos;s own grey look is never copied.</small>
+      </>}
+  </div>
 }
 
 const VIDEO_QUALITY_PROFILES: Record<Exclude<VideoQuality, 'Max'>, { label: string; short: string; detail: string; cost: string }> = {

@@ -68,6 +68,9 @@ workflows/*
 !workflows/current-frame-edit.json
 !workflows/h3-video-i2v.json
 !workflows/h3-video-t2v.json
+!workflows/cutout.json
+!workflows/new-angle.json
+!workflows/h3-video-reference.json
 models/
 checkpoints/
 loras/

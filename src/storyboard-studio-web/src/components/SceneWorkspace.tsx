@@ -4,8 +4,9 @@ import { studioApi } from '../api'
 import SceneLightingControls from './SceneLightingControls'
 import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
-import { PERSON_POSES } from '../scenePoses'
-import type { AssetSummary, DirectorSceneView, ModelClipSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
+import { JOINT_LABELS, PERSON_JOINTS, PERSON_POSES, poseWords, resolveTurns, turnJoint, type PersonJoint } from '../scenePoses'
+import { IDENTITY_MODES, castAppearances, castCharacters, castIsIncomplete, castPerson, cardRoleOf, describeCast, identityOf, setCardRole, type CardRole, type IdentityMode } from '../sceneCast'
+import type { AssetSummary, DirectorSceneView, ModelClipSummary, ReferenceSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
 
 // three.js loads only when a scene is actually opened.
 const SceneViewport = lazy(() => import('./SceneViewport'))
@@ -14,13 +15,17 @@ const axes = ['X', 'Y', 'Z'] as const
 
 /**
  * A planned stand-in as the artist reviews it before Build: a person names the
- * pose it will hold, and a card names the picture it will show, so nothing the
- * plan would build is left for the artist to discover afterwards.
+ * pose it will hold and whom it is cast as, and a card names the picture it
+ * will show, so nothing the plan would build is left for the artist to
+ * discover afterwards.
  */
-function describePlannedStandIn(item: SceneBlockoutItemSummary, images: readonly AssetSummary[]) {
+function describePlannedStandIn(item: SceneBlockoutItemSummary, images: readonly AssetSummary[], authorities: readonly ReferenceSummary[]) {
   const shape = item.placeholder?.shape ?? 'Box'
   const size = `${(item.placeholder?.size ?? []).map(value => value.toFixed(2)).join(' × ')} m`
-  if (shape === 'Person') return `Person stand-in ${size} · ${(item.placeholder?.pose ?? 'Neutral').toLowerCase()} pose`
+  if (shape === 'Person') {
+    const cast = describeCast(item.placeholder, authorities)
+    return `Person stand-in ${size} · ${(item.placeholder?.pose ?? 'Neutral').toLowerCase()} pose${cast ? ` · ${cast}` : ''}`
+  }
   if (shape === 'Card') {
     const picture = images.find(image => image.id === item.placeholder?.imageAssetId)?.displayName ?? 'a picture not in the library list'
     return `Image card ${size} showing ${picture}${item.placeholder?.imageUrl ? '' : ' · picture unavailable'}`
@@ -62,7 +67,7 @@ function interpolateCamera(start: SceneCameraSummary, end: SceneCameraSummary, r
  * is refused by the service and surfaced here, so newer work is never silently
  * overwritten.
  */
-export default function SceneWorkspace({ studio, onToast, proposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered }: {
+export default function SceneWorkspace({ studio, onToast, proposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered, initialSceneId }: {
   studio: StudioSnapshot
   onToast: (message: string) => void
   /** Bumped when a browser agent stages a scene proposal. */
@@ -75,11 +80,15 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
   onDirectorView?: (view: DirectorSceneView | undefined) => void
   onShotRendered?: (shotId: string) => void
   onTakeRendered?: (shotId: string) => void
+  /** The scene to open first, such as the one a shot's still came from; otherwise the first listed. */
+  initialSceneId?: string
 }) {
   const [list, setList] = useState<SceneListItem[]>([])
   const [scene, setScene] = useState<SceneSummary>()
   const [models, setModels] = useState<AssetSummary[]>([])
   const [selectedId, setSelectedId] = useState<string>()
+  // The joint the Pose handle and the joint fields turn on a person stand-in.
+  const [poseJoint, setPoseJoint] = useState<PersonJoint>('rightShoulder')
   const [dirty, setDirty] = useState(false)
   // Opening another scene or starting a new one replaces the one on screen.
   // With unsaved edits that used to discard them without a word.
@@ -172,7 +181,8 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
         setModels(assets.filter(asset => asset.kind === 'Model' && !asset.isArchived))
         setReferences(assets.filter(asset => asset.kind === 'Image' && !asset.isArchived))
         if (scenes.length > 0 && ticket === openSequence.current) {
-          const opened = await studioApi.scene(scenes[0].id)
+          const first = scenes.find(item => item.id === initialSceneId) ?? scenes[0]
+          const opened = await studioApi.scene(first.id)
           if (live && ticket === openSequence.current) {
             setScene(opened); setDirty(false); await loadDirection(opened.id); await loadProvenance(opened)
           }
@@ -182,7 +192,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
       } finally { if (live) setLoading(false) }
     })()
     return () => { live = false }
-  }, [loadDirection, loadProvenance])
+  }, [loadDirection, loadProvenance, initialSceneId])
 
   const open = async (sceneId: string) => {
     setError(undefined)
@@ -370,6 +380,16 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
 
   const selected = useMemo(() => scene?.instances.find(item => item.id === selectedId), [scene, selectedId])
   const reference = useMemo(() => references.find(asset => asset.id === referenceId), [references, referenceId])
+  // Revisions of one picture share its name, so a picture in a stack says
+  // which version it is and whether it is the current one: a cut out and the
+  // picture it came from are otherwise the same line.
+  const pictureLabel = useMemo(() => {
+    const stacks = new Map<string, number>()
+    for (const image of references) if (image.revisionFamilyId) stacks.set(image.revisionFamilyId, (stacks.get(image.revisionFamilyId) ?? 0) + 1)
+    return (image: AssetSummary) => image.revisionFamilyId && (stacks.get(image.revisionFamilyId) ?? 0) > 1
+      ? `${image.displayName} · v${image.revisionNumber ?? 1}${image.isCurrentRevision ? ' · current' : ''}`
+      : image.displayName
+  }, [references])
   const shot = useMemo(() => studio.shots.find(candidate => candidate.id === shotId), [shotId, studio.shots])
   const shotEnd = shot ? shotStart + shot.durationFrames / studio.project.framesPerSecond : shotStart
   const approvedBinding = useMemo(() => shotBindings.find(binding =>
@@ -651,6 +671,9 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                 onSelect={setSelectedId}
                 onPlaceNote={placeNote}
                 onTransform={(instanceId, transform) => editInstance(instanceId, item => ({ ...item, ...transform }))}
+                onPose={(instanceId, joints) => editInstance(instanceId, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, joints } } : item)}
+                poseJoint={poseJoint}
+                onPoseJoint={setPoseJoint}
                 onCaptureReady={capture => setCaptureStill(() => capture)}
                 onCameraChange={(camera: SceneCameraSummary) => lookThrough && shotCamera
                   ? setShotCamera(settleCamera(camera))
@@ -671,8 +694,9 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                     <small>{instance.placeholder?.shape === 'Card'
                       ? 'Image card'
                       : instance.placeholder
-                      ? `${instance.placeholder.shape} stand-in`
+                      ? `${instance.placeholder.shape} stand-in${instance.placeholder.joints ? ' · custom pose' : ''}`
                       : `${instance.assetName} · v${instance.revisionNumber}${instance.available ? '' : ' · unavailable'}`}
+                      {describeCast(instance.placeholder, studio.references) ? ` · ${describeCast(instance.placeholder, studio.references)}` : ''}
                       {instance.clip ? ` · ${instance.clip.clipName}` : instance.motion ? ' · turns on a pivot' : ''}</small>
                   </button>
                 </li>)}
@@ -691,7 +715,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                 <label>Add image card<select aria-label="Add image card" value="" disabled={busy || references.length === 0}
                   onChange={event => { const image = references.find(item => item.id === event.target.value); if (image) addImageCard(image) }}>
                   <option value="">{references.length === 0 ? 'No pictures in the library yet' : 'Choose a picture…'}</option>
-                  {references.map(image => <option key={image.id} value={image.id}>{image.displayName}</option>)}
+                  {references.map(image => <option key={image.id} value={image.id}>{pictureLabel(image)}</option>)}
                 </select></label>
               </div>
               <div className="scene-add">
@@ -710,10 +734,11 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
               <label>Name<input aria-label="Object name" value={selected.name} maxLength={120}
                 onChange={event => editInstance(selected.id, item => ({ ...item, name: event.target.value }))} /></label>
               <p className="model-note">{selected.placeholder?.shape === 'Card'
-                ? `Image card · ${references.find(image => image.id === selected.placeholder!.imageAssetId)?.displayName ?? 'picture not in the library list'}${selected.placeholder.imageUrl ? '' : ' · picture unavailable, shown blank'}`
+                ? `Image card · ${(() => { const image = references.find(item => item.id === selected.placeholder!.imageAssetId); return image ? pictureLabel(image) : 'picture not in the library list' })()}${selected.placeholder.imageUrl ? '' : ' · picture unavailable, shown blank'}`
                 : selected.placeholder
                 ? `${selected.placeholder.shape} stand-in · ${selected.placeholder.size.map(value => value.toFixed(2)).join(' × ')} m${selected.role ? ` · planned as ${selected.role}` : ''}`
-                : `${selected.assetName} · revision ${selected.revisionNumber}${selected.available ? '' : ' · model unavailable, shown as a placeholder'}`}</p>
+                : `${selected.assetName} · revision ${selected.revisionNumber}${selected.available ? '' : ' · model unavailable, shown as a placeholder'}`}
+                {describeCast(selected.placeholder, studio.references) ? ` · ${describeCast(selected.placeholder, studio.references)}` : ''}</p>
 
               {selected.placeholder && <div className="scene-replacement" data-testid="scene-replacement">
                 <label>Replace stand-in with<select aria-label="Replacement model" value={replacementId ?? ''}
@@ -753,10 +778,102 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
               {selected.placeholder?.shape === 'Person' && <label>Pose<select aria-label="Stand-in pose"
                 value={selected.placeholder.pose ?? 'Neutral'}
                 onChange={event => {
+                  // A preset is the whole pose: choosing one lets go of any joint turns.
                   const pose = event.target.value
-                  editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, pose } } : item)
+                  editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, pose, joints: null } } : item)
                 }}>
                 {PERSON_POSES.map(pose => <option key={pose} value={pose}>{pose}</option>)}
+              </select></label>}
+
+              {/* Joint by joint, the same turns the Pose handle in the view makes,
+                  from the keyboard or a touch screen. */}
+              {selected.placeholder?.shape === 'Person' && (() => {
+                const shape = selected.placeholder
+                const preset = shape.pose ?? 'Neutral'
+                const turn = resolveTurns(preset, shape.joints)[poseJoint]
+                const degrees = (radians: number) => Math.round(radians * 1800 / Math.PI) / 10 + 0
+                return <div className="scene-joints" data-testid="scene-joints" role="group" aria-label="Pose joints">
+                  <p className="model-note" data-testid="scene-pose-words">{shape.joints
+                    ? `Custom pose from ${preset}: ${poseWords(preset, shape.joints)}. Choosing a preset replaces it.`
+                    : `${preset} preset. Turn a joint here, or with Pose in the view, to make it your own.`}</p>
+                  <label>Joint<select aria-label="Pose joint" value={poseJoint}
+                    onChange={event => setPoseJoint(event.target.value as PersonJoint)}>
+                    {PERSON_JOINTS.map(joint => <option key={joint} value={joint}>{JOINT_LABELS[joint]}</option>)}
+                  </select></label>
+                  <div className="scene-vector">
+                    <span>Turn (degrees)</span>
+                    <div>
+                      {[0, 1, 2].map(axis => <label key={axis}>{'XYZ'[axis]}
+                        <input type="number" step={5} min={-180} max={180} aria-label={`Joint turn ${'XYZ'[axis]}`}
+                          value={degrees(turn[axis])}
+                          onChange={event => {
+                            // An emptied field is mid-edit, not a turn back to zero.
+                            if (event.target.value.trim() === '') return
+                            const value = Number(event.target.value)
+                            if (!Number.isFinite(value)) return
+                            const radians = Math.max(-180, Math.min(180, value)) * Math.PI / 180
+                            editInstance(selected.id, item => {
+                              if (item.placeholder?.shape !== 'Person') return item
+                              const next = [...resolveTurns(item.placeholder.pose, item.placeholder.joints)[poseJoint]] as [number, number, number]
+                              next[axis] = radians
+                              return { ...item, placeholder: { ...item.placeholder, joints: turnJoint(item.placeholder.pose, item.placeholder.joints, poseJoint, next) } }
+                            })
+                          }} />
+                      </label>)}
+                    </div>
+                  </div>
+                  <button type="button" className="secondary compact" disabled={!shape.joints}
+                    onClick={() => editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, joints: null } } : item)}>
+                    Reset to {preset}
+                  </button>
+                </div>
+              })()}
+
+              {/* Who the figure is, with the Sketch blocker's vocabulary. Casting
+                  changes only what a render from this blockout is told; the
+                  stand-in still draws as a figure. */}
+              {selected.placeholder?.shape === 'Person' && <div className="scene-cast" data-testid="scene-cast" role="group" aria-label="Cast this stand-in">
+                <label>Identity<select aria-label="Stand-in identity"
+                  value={identityOf(selected.placeholder)}
+                  onChange={event => {
+                    const identityMode = event.target.value as IdentityMode
+                    editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: castPerson(item.placeholder, { identityMode }) } : item)
+                  }}>
+                  {IDENTITY_MODES.map(mode => <option key={mode} value={mode}>{mode}</option>)}
+                </select></label>
+                {identityOf(selected.placeholder) === 'Exact character' && <label>Character<select aria-label="Stand-in character"
+                  value={selected.placeholder.characterReferenceId ?? ''}
+                  onChange={event => {
+                    const characterReferenceId = event.target.value || null
+                    editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: castPerson(item.placeholder, { characterReferenceId }) } : item)
+                  }}>
+                  <option value="">{castCharacters(studio.references).length === 0 ? 'No characters in this project yet' : 'Choose character…'}</option>
+                  {castCharacters(studio.references).map(reference => <option key={reference.id} value={reference.id}>{reference.name} · v{reference.version}</option>)}
+                  {selected.placeholder.characterReferenceId && !studio.references.some(reference => reference.id === selected.placeholder!.characterReferenceId)
+                    && <option value={selected.placeholder.characterReferenceId}>A character not in this project</option>}
+                </select></label>}
+                {castIsIncomplete(selected.placeholder) && <p className="model-note" role="status">Choose the character this figure is. The scene cannot be saved until it has one.</p>}
+                <label>Appearance / role<select aria-label="Stand-in appearance"
+                  value={selected.placeholder.wardrobeReferenceId ?? ''}
+                  onChange={event => {
+                    const wardrobeReferenceId = event.target.value || null
+                    editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: castPerson(item.placeholder, { wardrobeReferenceId }) } : item)
+                  }}>
+                  <option value="">Use shot direction</option>
+                  {castAppearances(studio.references).map(reference => <option key={reference.id} value={reference.id}>{reference.name} · v{reference.version}</option>)}
+                  {selected.placeholder.wardrobeReferenceId && !studio.references.some(reference => reference.id === selected.placeholder!.wardrobeReferenceId)
+                    && <option value={selected.placeholder.wardrobeReferenceId}>An appearance not in this project</option>}
+                </select><small>Transfers clothing, equipment, insignia, and demeanor, not the reference face.</small></label>
+              </div>}
+
+              {selected.placeholder?.shape === 'Card' && <label>In the finished frame<select aria-label="Image card in the finished frame"
+                value={cardRoleOf(selected.placeholder)}
+                onChange={event => {
+                  const role = event.target.value as CardRole
+                  editInstance(selected.id, item => item.placeholder ? { ...item, placeholder: setCardRole(item.placeholder, role) } : item)
+                }}>
+                <option value="Plate">Keep this picture as the background plate</option>
+                <option value="Replace">Replace it with the subject it stands in for</option>
               </select></label>}
 
               {(['position', 'rotation', 'scale'] as const).map(field => <div className="scene-vector" key={field}>
@@ -975,7 +1092,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
                     {plan.items.map(item => <li key={item.id}>
                       <span>{item.role}</span>
                       <small>
-                        {item.matchAssetName ? `matches ${item.matchAssetName}` : describePlannedStandIn(item, references)}
+                        {item.matchAssetName ? `matches ${item.matchAssetName}` : describePlannedStandIn(item, references, studio.references)}
                         {' · '}{item.confidence.toLowerCase()}
                         {item.motionIntent ? ` · ${item.motionIntent}` : ''}
                       </small>

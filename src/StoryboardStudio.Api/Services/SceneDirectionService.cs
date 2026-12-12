@@ -23,6 +23,8 @@ public sealed class SceneDirectionService(StudioDbContext db, IProjectScope proj
     private static readonly string[] ReadOnlyActions = ["get_director_context"];
     private static readonly string[] SelectedActions = ["propose_scene_edit", "get_director_context"];
     private static readonly string[] ReferenceActions = ["propose_scene_blockout", "get_director_context"];
+    private static readonly string[] CastCategories = ["Character", "Wardrobe", "Role"];
+    private const int MaxCastAuthorities = 40;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<RepositoryResult<IReadOnlyList<SceneAnnotationSummary>>> ListAnnotationsAsync(Guid sceneId, CancellationToken cancellationToken)
@@ -122,6 +124,24 @@ public sealed class SceneDirectionService(StudioDbContext db, IProjectScope proj
             .Where(x => pinnedAssetIds.Contains(x.Id))
             .Select(x => new { x.Id, x.DisplayName, x.RevisionNumber }).ToArrayAsync(cancellationToken);
 
+        // Each stand-in's cast is named, so an agent reads who a person is
+        // rather than guessing from the figure.
+        var castIds = instances
+            .SelectMany(instance => new[] { instance.PlaceholderCharacterReferenceId, instance.PlaceholderWardrobeReferenceId })
+            .Where(id => id is not null).Select(id => id!).Distinct(StringComparer.Ordinal).ToArray();
+        var castNames = castIds.Length == 0
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : await db.References.AsNoTracking().Where(x => castIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, x => x.Name, StringComparer.Ordinal, cancellationToken);
+        // The authorities a planned person can be cast as or wear, so an agent
+        // casts from the project's own characters instead of inventing ids.
+        var castAuthorities = await db.References.AsNoTracking()
+            .Where(x => CastCategories.Contains(x.Category))
+            .OrderBy(x => x.Category).ThenBy(x => x.Name).ThenBy(x => x.Id)
+            .Take(MaxCastAuthorities)
+            .Select(x => new { id = x.Id, x.Name, x.Category, version = x.CurrentVersion })
+            .ToArrayAsync(cancellationToken);
+
         var roundedTime = Math.Round(time, 4);
         return Success("scene_director_context",
             selected is null
@@ -156,7 +176,12 @@ public sealed class SceneDirectionService(StudioDbContext db, IProjectScope proj
                         size = new[] { selected.PlaceholderSizeX, selected.PlaceholderSizeY, selected.PlaceholderSizeZ },
                         pose = selected.PlaceholderShape == "Person" ? selected.PlaceholderPose ?? "Neutral" : null,
                         imageAssetId = selected.PlaceholderShape == "Card" ? selected.PlaceholderImageAssetId : null,
+                        // A pose turned joint by joint, as the blocking contract tells it:
+                        // the preset it is closest to and the limbs that differ.
+                        customPose = selected.PlaceholderShape == "Person" && PersonPose.FromJson(selected.PlaceholderJointsJson) is { } joints
+                            ? DescribeCustomPose(joints) : null,
                     },
+                    cast = DescribeCast(selected, castNames),
                     role = selected.Role,
                     revisionNumber = assetNames.FirstOrDefault(x => x.Id == selected.AssetId)?.RevisionNumber ?? 1,
                     position = new[] { selected.PositionX, selected.PositionY, selected.PositionZ },
@@ -169,11 +194,13 @@ public sealed class SceneDirectionService(StudioDbContext db, IProjectScope proj
                 {
                     instanceId = instance.Id, instance.Name, assetId = instance.AssetId,
                     position = new[] { instance.PositionX, instance.PositionY, instance.PositionZ },
+                    cast = DescribeCast(instance, castNames),
                 }).ToArray(),
                 annotations = selectedNotes.Select(note => new
                 {
                     note.Id, note.Body, note.Anchor, note.Stale, boundToAssetId = note.AssetId,
                 }).ToArray(),
+                castAuthorities,
                 reference = reference is null ? null : new
                 {
                     assetId = reference.Id, name = reference.DisplayName, contentHash = reference.ContentHash,
@@ -185,6 +212,31 @@ public sealed class SceneDirectionService(StudioDbContext db, IProjectScope proj
                 note = "Proposals name one instance. Applying one is the artist's action and changes nothing else in the scene.",
             });
     }
+
+    /// <summary>
+    /// A stand-in's cast as an agent reads it: who a person is and what it
+    /// wears, by id and name, or whether a card is kept as a plate or
+    /// replaced. Null for a model or a plain shape, which has no cast.
+    /// </summary>
+    private static object DescribeCustomPose(IReadOnlyDictionary<string, double[]> joints)
+    {
+        var (preset, changed) = PersonPose.Describe(joints);
+        return new { closeTo = preset, moved = changed };
+    }
+
+    private static object? DescribeCast(SceneInstanceRecord instance, IReadOnlyDictionary<string, string> names) => instance.PlaceholderShape switch
+    {
+        "Person" => new
+        {
+            identityMode = instance.PlaceholderIdentityMode ?? BlockingCast.UniquePerson,
+            characterReferenceId = instance.PlaceholderCharacterReferenceId,
+            characterName = instance.PlaceholderCharacterReferenceId is { } character ? names.GetValueOrDefault(character) : null,
+            wardrobeReferenceId = instance.PlaceholderWardrobeReferenceId,
+            wardrobeName = instance.PlaceholderWardrobeReferenceId is { } wardrobe ? names.GetValueOrDefault(wardrobe) : null,
+        },
+        "Card" => new { cardRole = instance.PlaceholderCardRole ?? SceneService.PlateCard },
+        _ => null,
+    };
 
     public async Task<WebMcpEnvelope> ProposeAsync(CreateSceneProposalRequest request, CancellationToken cancellationToken)
     {

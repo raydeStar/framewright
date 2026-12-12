@@ -24,7 +24,6 @@ public sealed class StudioRepository(
     private static readonly HashSet<string> HumanPoses = new(["Neutral", "Attention", "Seated", "Kneeling", "Prone", "Walking", "Running", "Pointing", "Reaching", "Conversation", "Custom"], StringComparer.Ordinal);
     private static readonly HashSet<string> HumanFacings = new(["Front", "Three-quarter left", "Three-quarter right", "Profile left", "Profile right", "Back"], StringComparer.Ordinal);
     private static readonly HashSet<string> HumanBuilds = new(["Neutral", "Slender", "Broad", "Compact", "Child"], StringComparer.Ordinal);
-    private static readonly HashSet<string> IdentityModes = new(["Unique person", "Exact character", "Anonymous"], StringComparer.Ordinal);
     public async Task<StudioSnapshot> GetSnapshotAsync(CancellationToken cancellationToken)
     {
         var comments = (await db.Comments.AsNoTracking().ToListAsync(cancellationToken)).OrderBy(x => x.CreatedAt).ToList();
@@ -1355,8 +1354,22 @@ public sealed class StudioRepository(
         return RepositoryResult<ShotSummary>.Ok(MapShot(shot, 0));
     }
 
-    public async Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, CancellationToken cancellationToken)
+    public Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, CancellationToken cancellationToken)
+        => PrepareManifestAsync(shotId, request, null, cancellationToken);
+
+    /// <summary>
+    /// Freezes a generation packet. With a scene blockout, the composition is
+    /// the scene still and always a blocking guide, never the current frame to
+    /// edit; the blocking contract is the scene's; the still's cast authorities
+    /// come before the shot's own; and the binding and the chosen engine are
+    /// frozen with it, so each engine gets its own manifest while identical
+    /// inputs still resolve to the same one. The sketch is not an input.
+    /// </summary>
+    internal async Task<RepositoryResult<GenerationManifestSummary>> PrepareManifestAsync(Guid shotId, PrepareGenerationManifestRequest request, SceneBlockoutSource? blockout, CancellationToken cancellationToken, NewAngleSource? newAngle = null)
     {
+        // Only New angle makes a new-angle packet, and it always says what it turns.
+        if ((request.Purpose == GenerationPurpose.NewAngle) != (newAngle is not null) || (newAngle is not null && blockout is not null))
+            return RepositoryResult<GenerationManifestSummary>.Invalid("A new angle is prepared only from New angle, with its picture and view.");
         var project = await db.Projects.AsNoTracking().SingleAsync(x => x.Id == projectScope.ProjectId, cancellationToken);
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
         if (shot is null) return RepositoryResult<GenerationManifestSummary>.NotFound();
@@ -1365,7 +1378,7 @@ public sealed class StudioRepository(
             return RepositoryResult<GenerationManifestSummary>.Conflict($"The shot changed from version {request.ExpectedShotVersion} to {shot.Version}. Refresh before preparing a manifest.");
         }
 
-        var sketch = await db.SketchDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ShotId == shotId, cancellationToken);
+        var sketch = blockout is not null || newAngle is not null ? null : await db.SketchDocuments.AsNoTracking().SingleOrDefaultAsync(x => x.ShotId == shotId, cancellationToken);
         if (sketch is null && request.ExpectedSketchRevision != 0)
             return RepositoryResult<GenerationManifestSummary>.Conflict("The composition sketch is no longer available. Refresh before preparing a manifest.");
         if (sketch is not null && sketch.Revision != request.ExpectedSketchRevision)
@@ -1405,6 +1418,10 @@ public sealed class StudioRepository(
             compositionAsset = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == compositionAssetId && x.Kind == AssetKind.Image.ToString(), cancellationToken);
             if (compositionAsset is null) return RepositoryResult<GenerationManifestSummary>.Conflict(request.CompositionAssetId is null ? "The saved composition asset is unavailable. Save the sketch again before preparing a manifest." : "The annotation guide is not an available image asset. Recreate it before preparing this change.");
         }
+        if (blockout is not null && (compositionAsset is null || compositionAsset.Id != blockout.StillAssetId || request.VideoEndpointRole is not null || request.MarkupRevision is not null))
+            return RepositoryResult<GenerationManifestSummary>.Invalid("A render from blockout uses the scene still as its only composition.");
+        if (newAngle is not null && (compositionAsset is null || compositionAsset.Id != newAngle.SourceAssetId || request.VideoEndpointRole is not null || request.MarkupRevision is not null))
+            return RepositoryResult<GenerationManifestSummary>.Invalid("A new angle uses its picture as its only composition.");
 
         var endpointRole = request.VideoEndpointRole?.Trim();
         if (endpointRole is not null && !string.Equals(endpointRole, "LastFrame", StringComparison.Ordinal))
@@ -1431,7 +1448,7 @@ public sealed class StudioRepository(
         // sketch—own composition and pose. Re-appending blocker directions here
         // can contradict a requested edit (for example, "look down" versus an
         // original "facing front" sketch object) and quietly erase the change.
-        var isCurrentFrameEdit = compositionAsset is not null
+        var isCurrentFrameEdit = blockout is null && newAngle is null && compositionAsset is not null
             && (compositionAsset.Id == shot.CurrentAssetId
                 || request.MarkupRevision is not null
                 || endpointRole is not null);
@@ -1439,24 +1456,38 @@ public sealed class StudioRepository(
         var gateError = ValidatePurposeGate(shot, request.Purpose);
         if (gateError is not null) return RepositoryResult<GenerationManifestSummary>.Conflict(gateError);
 
-        var referenceIds = (JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [])
+        var castReferenceIds = blockout?.CastReferenceIds ?? [];
+        var referenceIds = castReferenceIds
+            .Concat(JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [])
             .Where(referenceId => !string.IsNullOrWhiteSpace(referenceId))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var referenceRecords = await db.References.AsNoTracking().Where(x => referenceIds.Contains(x.Id)).ToListAsync(cancellationToken);
         var referenceById = referenceRecords.ToDictionary(reference => reference.Id, StringComparer.OrdinalIgnoreCase);
+        var missingCast = castReferenceIds.Where(id => !referenceById.ContainsKey(id)).ToArray();
+        if (missingCast.Length > 0)
+            return RepositoryResult<GenerationManifestSummary>.Conflict($"The still's cast names an authority this project no longer holds: {string.Join(", ", missingCast)}. Recast the stand-in and render the still again.");
         var missingReferences = referenceIds.Where(id => !referenceById.ContainsKey(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (missingReferences.Length > 0)
             return RepositoryResult<GenerationManifestSummary>.Conflict($"The shot's references are incomplete: {string.Join(", ", missingReferences)}.");
         var sketchContent = sketch is null
             ? new SketchContent([], [], [])
             : NormalizeSketch(JsonSerializer.Deserialize<SketchContent>(sketch.ContentJson, CanonicalJson) ?? new SketchContent([], [], []));
-        if (!isCurrentFrameEdit)
+        if (blockout is not null)
+        {
+            if (blockout.Contract.Length > 0) creativeBrief += "\n\n" + blockout.Contract;
+            if (blockout.Anchor is not null) creativeBrief += "\n\n" + SceneBlockoutWording.EndToMatch;
+        }
+        else if (newAngle is not null)
+            creativeBrief += "\n\n" + NewAngle.Contract(newAngle.Rotate, newAngle.Tilt, newAngle.Zoom);
+        else if (!isCurrentFrameEdit)
         {
             var blockingContract = BuildBlockingContract(sketchContent.Objects ?? [], referenceRecords);
             if (blockingContract.Length > 0) creativeBrief += "\n\n" + blockingContract;
         }
-        var referencePins = await db.Comments.AsNoTracking()
+        // Reference pins belong to a generated frame. A blockout's placement
+        // comes from its scene, so none are carried into it.
+        var referencePins = blockout is not null || newAngle is not null ? [] : await db.Comments.AsNoTracking()
             .Where(x => x.ShotId == shotId && x.Version == shot.Version && x.State == "Open" && x.ReferenceId != null)
             .ToListAsync(cancellationToken);
         referencePins = referencePins.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList();
@@ -1576,7 +1607,53 @@ public sealed class StudioRepository(
                 null,
                 frozenAuthorityInputs)
         };
-        var manifestJson = JsonSerializer.Serialize(manifestPayload, CanonicalJson);
+        string manifestJson;
+        if (newAngle is not null)
+        {
+            // The view is frozen as data and as the LoRA's own sentence, beside
+            // the picture's hash, so dispatch sends exactly what was prepared.
+            var node = JsonSerializer.SerializeToNode(manifestPayload, CanonicalJson)!.AsObject();
+            node["newAngle"] = JsonSerializer.SerializeToNode(new
+            {
+                newAngle.SourceAssetId,
+                SourceHash = compositionAsset!.ContentHash,
+                newAngle.Rotate,
+                Tilt = newAngle.Tilt.ToString(),
+                Zoom = newAngle.Zoom.ToString(),
+                View = NewAngle.Describe(newAngle.Rotate, newAngle.Tilt, newAngle.Zoom),
+                Prompt = NewAngle.Prompt(newAngle.Rotate, newAngle.Tilt, newAngle.Zoom),
+                Lora = NewAngle.LoraFile,
+            }, CanonicalJson);
+            manifestJson = node.ToJsonString(CanonicalJson);
+        }
+        else if (blockout is null) manifestJson = JsonSerializer.Serialize(manifestPayload, CanonicalJson);
+        else
+        {
+            // Lineage and the chosen engine are frozen inputs of a blockout
+            // render, so a second engine on the same still is its own packet.
+            var node = JsonSerializer.SerializeToNode(manifestPayload, CanonicalJson)!.AsObject();
+            node["sceneBlockout"] = JsonSerializer.SerializeToNode(new
+            {
+                blockout.BindingId,
+                blockout.SnapshotHash,
+                blockout.SceneId,
+                blockout.SceneVersion,
+                blockout.StillAssetId,
+                blockout.AdapterId,
+                blockout.CastReferenceIds,
+            }, CanonicalJson);
+            // An end to match also freezes the start draft it matches, by
+            // asset and hash, so dispatch can prove it is the same picture.
+            if (blockout.Anchor is { } anchor)
+                node["sceneBlockout"]!["continuityAnchor"] = JsonSerializer.SerializeToNode(new
+                {
+                    anchor.CandidateId,
+                    anchor.CandidateVersion,
+                    anchor.StartBindingId,
+                    Image = GenerationFrozenInputContract.Capture(anchor.Asset),
+                }, CanonicalJson);
+            manifestJson = node.ToJsonString(CanonicalJson);
+        }
         var manifestHash = Hash(manifestJson);
         var existingManifest = await db.GenerationManifests.AsNoTracking().SingleOrDefaultAsync(x => x.ManifestHash == manifestHash, cancellationToken);
         if (existingManifest is not null) return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(existingManifest));
@@ -1603,12 +1680,21 @@ public sealed class StudioRepository(
             CreatedAt = createdAt
         };
         db.GenerationManifests.Add(record);
-        AddAudit("GenerationManifestPrepared", "Shot", shotId.ToString(), new { record.Id, record.Route, record.Purpose, record.ManifestHash, record.ProviderCallMade, request.MarkupRevision });
+        AddAudit("GenerationManifestPrepared", "Shot", shotId.ToString(), new { record.Id, record.Route, record.Purpose, record.ManifestHash, record.ProviderCallMade, request.MarkupRevision, sceneBindingId = blockout?.BindingId, engine = blockout?.AdapterId, startCandidate = blockout?.Anchor?.CandidateId });
         await db.SaveChangesAsync(cancellationToken);
         return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(record));
     }
 
-    public async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoManifestAsync(Guid shotId, PrepareVideoManifestRequest request, CancellationToken cancellationToken)
+    public Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoManifestAsync(Guid shotId, PrepareVideoManifestRequest request, CancellationToken cancellationToken)
+        => PrepareVideoManifestAsync(shotId, request, null, cancellationToken);
+
+    /// <summary>
+    /// With <paramref name="motion"/>, the packet follows the blockout take: the
+    /// cast's references lead the authorities, there is no last frame, and the
+    /// take, its 24 fps copy, the pictures in tag order, and the tagged prompt are
+    /// frozen as <c>followBlockout</c>.
+    /// </summary>
+    internal async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoManifestAsync(Guid shotId, PrepareVideoManifestRequest request, BlockoutMotionSource? motion, CancellationToken cancellationToken)
     {
         var project = await db.Projects.AsNoTracking().SingleAsync(x => x.Id == projectScope.ProjectId, cancellationToken);
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
@@ -1633,6 +1719,8 @@ public sealed class StudioRepository(
         // followed by scaling to the selected project proxy canvas.
         AssetRecord? lastFrame = null;
         CandidateVersionRecord? lastCandidate = null;
+        if (motion is not null && request.LastFrameCandidateId is not null)
+            return RepositoryResult<GenerationManifestSummary>.Invalid("Follow blockout motion has no end frame: the blockout take decides where the shot lands.");
         if (request.LastFrameCandidateId is not null)
         {
             lastCandidate = await db.CandidateVersions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == request.LastFrameCandidateId && x.ShotId == shotId, cancellationToken);
@@ -1650,8 +1738,11 @@ public sealed class StudioRepository(
             // First and last anchors are normalized by the same center-crop path,
             // so differing source canvases do not create a mixed-resolution take.
         }
-        var referenceIds = JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [];
+        var referenceIds = motion is not null ? motion.ReferenceIds.ToArray() : JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [];
         var referenceRecords = await db.References.AsNoTracking().Where(x => referenceIds.Contains(x.Id)).ToListAsync(cancellationToken);
+        // The cast leads, in the order the take frames it.
+        if (motion is not null)
+            referenceRecords = [.. referenceIds.Select(id => referenceRecords.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase))).OfType<ReferenceRecord>()];
         var authorities = referenceRecords.Select(reference => new AuthorityBinding(reference.Id, reference.Name, reference.Category, reference.CurrentVersion)).ToArray();
         if (authorities.Length != referenceIds.Length) return RepositoryResult<GenerationManifestSummary>.Conflict("The shot's references are incomplete.");
         var authorityVersions = await db.ReferenceVersions.AsNoTracking()
@@ -1683,19 +1774,49 @@ public sealed class StudioRepository(
                 : null)).ToArray();
         var constraints = JsonSerializer.Deserialize<string[]>(shot.ConstraintsJson) ?? [];
         var motionBrief = WorldPromptContract.Build(project) + "\n\nVIDEO MOTION BRIEF:\n" + request.MotionBrief.Trim() + "\n\nVISUAL MOTION ONLY. Do not generate background music, dialogue, voices, narration, or sound effects. Preserve the selected first frame and locked world canon. A last frame is an optional compatibility-tested target, not permission to leap or ignore intermediate continuity.";
+        if (motion is not null) motionBrief += "\n\n" + BlockoutMotion.Contract(motion.ReferenceFrames, motion.FramesRead, motion.Reencoded, motion.TakeFramesPerSecond);
         var takeId = NormalizeTakeId(request.TakeId);
         var proxy = ProductionVideoContract.VideoCanvas(project.DeliveryWidth, project.DeliveryHeight, request.Quality);
         var seedPacket = JsonSerializer.Serialize(new { shot.Id, firstFrame.ContentHash, lastFrameHash = lastFrame?.ContentHash, motionBrief, authorities, constraints, takeId }, CanonicalJson);
+        // A different take is a different seed; an ordinary packet's seed is unchanged.
+        if (motion is not null) seedPacket += "|" + motion.Reference.ContentHash;
         var videoSeed = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes(seedPacket)), 0) & long.MaxValue;
         var payload = new { schemaVersion = 4, projectId = projectScope.ProjectId, projectFormat = new { project.AspectRatio, project.FramesPerSecond, deliveryWidth = project.DeliveryWidth, deliveryHeight = project.DeliveryHeight, project.ColorSpace, project.AudioSampleRate, fit = "cover-center-crop" }, videoCanvas = new { proxy.Width, proxy.Height }, worldSettings = WorldPromptContract.Snapshot(project), shot = new { shot.Id, shot.Code, version = shot.Version, shot.Description, shot.DurationFrames, shot.Camera, shot.Action }, firstFrame = new { firstFrame.Id, candidateId = firstCandidate?.Id, candidateVersion = firstCandidate?.Version, firstFrame.ContentHash, firstFrame.Width, firstFrame.Height }, lastFrame = lastFrame is null ? null : new { lastFrame.Id, candidateId = lastCandidate?.Id, candidateVersion = lastCandidate?.Version, lastFrame.ContentHash, lastFrame.Width, lastFrame.Height }, route = GenerationRoute.FastDraft.ToString(), purpose = GenerationPurpose.Video.ToString(), creativeBrief = motionBrief, authorities, constraints, endpointCompatibilityConfirmed = lastFrame is not null && request.ConfirmEndpointCompatibility, videoQuality = request.Quality.ToString(), videoSeed, videoTakeId = takeId, frozenInputs = new FrozenGenerationInputs(GenerationFrozenInputContract.Capture(firstFrame), lastFrame is null ? null : GenerationFrozenInputContract.Capture(lastFrame), frozenAuthorityInputs) };
-        var manifestJson = JsonSerializer.Serialize(payload, CanonicalJson); var manifestHash = Hash(manifestJson);
+        var manifestJson = JsonSerializer.Serialize(payload, CanonicalJson);
+        if (motion is not null)
+        {
+            var cast = motion.CastPictures.Select((picture, index) =>
+            {
+                var authority = selectedAuthorityVersions.Single(item => string.Equals(item.Authority.Id, picture.ReferenceId, StringComparison.OrdinalIgnoreCase));
+                var image = authorityImageAssets[authority.Version.ImageAssetId!.Value];
+                return new FollowBlockoutPicture($"<Picture {index + 2}>", authority.Authority.Category, authority.Authority.Id, image.Id, image.ContentHash, picture.Line);
+            });
+            FollowBlockoutPicture[] pictures = [new("<Picture 1>", "Start frame", null, firstFrame.Id, firstFrame.ContentHash, "is the first frame."), .. cast];
+            var node = JsonNode.Parse(manifestJson)!.AsObject();
+            node["followBlockout"] = JsonSerializer.SerializeToNode(new FollowBlockoutPacket(
+                ComfyUiBlockoutMotionAdapter.AdapterId,
+                new FollowBlockoutTake(motion.TakeJobId, motion.Take.Id, motion.Take.ContentHash, motion.BindingId, motion.TakeFramesPerSecond, motion.TakeFrameCount),
+                new FollowBlockoutVideo(GenerationFrozenInputContract.Capture(motion.Reference), BlockoutMotion.FramesPerSecond, motion.ReferenceFrames),
+                motion.Reencoded, motion.FramesRead, pictures,
+                BlockoutMotion.Prompt(request.MotionBrief, shot.Description, [.. motion.CastPictures.Select(item => item.Line)],
+                    [.. selectedAuthorityVersions
+                        .Where(item => !motion.CastPictures.Any(picture => string.Equals(picture.ReferenceId, item.Authority.Id, StringComparison.OrdinalIgnoreCase)))
+                        .Select(item => $"{item.Authority.Name} ({item.Authority.Category}) v{item.Authority.Version}: {item.Version.Description} LOCKED: {item.Version.LockedConstraint}")],
+                    constraints)), CanonicalJson);
+            manifestJson = node.ToJsonString(CanonicalJson);
+        }
+        var manifestHash = Hash(manifestJson);
         var existing = await db.GenerationManifests.AsNoTracking().SingleOrDefaultAsync(x => x.ManifestHash == manifestHash, cancellationToken); if (existing is not null) return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(existing));
         var record = new GenerationManifestRecord { Id = Guid.NewGuid(), ShotId = shot.Id, ShotCode = shot.Code, ShotVersion = shot.Version, SketchId = Guid.Empty, SketchRevision = 0, Route = GenerationRoute.FastDraft.ToString(), Purpose = GenerationPurpose.Video.ToString(), State = ManifestState.Prepared.ToString(), CreativeBrief = motionBrief, AuthoritiesJson = JsonSerializer.Serialize(authorities, CanonicalJson), ConstraintsJson = JsonSerializer.Serialize(constraints, CanonicalJson), ManifestJson = manifestJson, ManifestHash = manifestHash, ProviderCallMade = false, CompositionAssetId = firstFrame.Id, CompositionAssetHash = firstFrame.ContentHash, LastFrameAssetId = lastFrame?.Id, LastFrameAssetHash = lastFrame?.ContentHash, CreatedAt = timeProvider.GetUtcNow() };
         db.GenerationManifests.Add(record); AddAudit("VideoManifestPrepared", "Shot", shotId.ToString(), new { record.Id, record.ManifestHash, firstFrame = firstFrame.Id, firstFrameCandidate = firstCandidate?.Id, lastFrame = lastFrame?.Id, lastFrameCandidate = lastCandidate?.Id, quality = request.Quality, videoSeed, takeId, providerCallMade = false }); await db.SaveChangesAsync(cancellationToken);
         return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(record));
     }
 
-    public async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoPromotionManifestAsync(Guid shotId, Guid sourceJobId, int expectedShotVersion, CancellationToken cancellationToken)
+    /// <param name="followCast">For a follow-motion take: the references its figures name, derived
+    /// again from the take's frozen scene still (<see cref="BlockoutMotionService.CastReferenceIdsAsync"/>).
+    /// Without it a follow-motion take is not promoted.</param>
+    public async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoPromotionManifestAsync(Guid shotId, Guid sourceJobId, int expectedShotVersion, CancellationToken cancellationToken,
+        Func<Guid, CancellationToken, Task<IReadOnlyList<string>>>? followCast = null)
     {
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
         if (shot is null) return RepositoryResult<GenerationManifestSummary>.NotFound();
@@ -1707,6 +1828,12 @@ public sealed class StudioRepository(
         if (source is null || source.State != ManifestState.Completed.ToString()) return RepositoryResult<GenerationManifestSummary>.Conflict("The selected take no longer has a completed frozen video packet.");
         if (!string.Equals(source.ManifestHash, Hash(source.ManifestJson), StringComparison.Ordinal))
             return RepositoryResult<GenerationManifestSummary>.Conflict("The selected take's frozen packet failed its integrity check.");
+        // A follow-motion take is promoted like any other (B10, after the
+        // artist's positive verdict on B09). Its Max packet copies the frozen
+        // followBlockout section unchanged, so the same take, pictures and
+        // prompt are checked by hash again at dispatch, and dispatch sends it
+        // only to the follow-motion engine.
+        var follow = BlockoutMotion.Read(source.ManifestJson);
         var currentCandidate = await db.CandidateVersions.AsNoTracking()
             .SingleOrDefaultAsync(x => x.ShotId == shotId && x.IsCurrent, cancellationToken);
         if (currentCandidate?.SourceManifestId != source.Id)
@@ -1736,7 +1863,21 @@ public sealed class StudioRepository(
             !JsonNode.DeepEquals(payload["constraints"], constraintNode))
             return RepositoryResult<GenerationManifestSummary>.Conflict("The project world settings or frozen take packet changed. Generate a fresh review take before promoting to Max.");
 
-        var currentReferenceIds = JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [];
+        var shotReferenceIds = JsonSerializer.Deserialize<string[]>(shot.ReferenceIdsJson) ?? [];
+        // A follow-motion packet froze the cast its take's figures name, which
+        // the shot need not list, with the shot's own references, in one list
+        // built as BlockoutMotionService builds it. The cast is derived again
+        // from the take's frozen scene still, so the list must still be exactly
+        // that cast and the shot's references now: a reference the shot gained
+        // or dropped since the review refuses the take, as for any take.
+        var currentReferenceIds = shotReferenceIds;
+        if (follow is not null)
+        {
+            if (followCast is null)
+                return RepositoryResult<GenerationManifestSummary>.Invalid("A follow-motion take is promoted through its own route, which reads the take's cast again.");
+            currentReferenceIds = [.. (await followCast(follow.Take.BindingId, cancellationToken)).Concat(shotReferenceIds)
+                .Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        }
         var currentReferences = await db.References.AsNoTracking()
             .Where(reference => currentReferenceIds.Contains(reference.Id))
             .ToDictionaryAsync(reference => reference.Id, StringComparer.Ordinal, cancellationToken);
@@ -1765,7 +1906,12 @@ public sealed class StudioRepository(
             : null;
         var expectedFirstAssetId = firstCandidate?.AssetId ?? shot.CurrentAssetId;
         var expectedLastAssetId = lastCandidate?.AssetId;
-        if (source.CompositionAssetId != expectedFirstAssetId || source.LastFrameAssetId != expectedLastAssetId)
+        // A follow-motion take never used the shot's saved endpoints: Generate
+        // video's own Start on choice is frozen in its packet as <Picture 1>
+        // (checked by hash at dispatch), and the take, not an end frame,
+        // decides where it lands. So only an endpoint take is compared here.
+        if (follow is null
+            && (source.CompositionAssetId != expectedFirstAssetId || source.LastFrameAssetId != expectedLastAssetId))
             return RepositoryResult<GenerationManifestSummary>.Conflict("The selected video endpoints changed. Generate a fresh review take before promoting to Max.");
 
         var sourceQuality = ParseVideoQuality(payload["videoQuality"]?.GetValue<string>());
@@ -2141,8 +2287,7 @@ public sealed class StudioRepository(
                 if (!HumanPoses.Contains(item.Pose)) return $"Unsupported human pose: {item.Pose}.";
                 if (!HumanFacings.Contains(item.Facing)) return $"Unsupported human facing: {item.Facing}.";
                 if (!HumanBuilds.Contains(item.Build)) return $"Unsupported human build: {item.Build}.";
-                if (!IdentityModes.Contains(item.IdentityMode)) return $"Unsupported human identity mode: {item.IdentityMode}.";
-                if (item.IdentityMode == "Exact character" && string.IsNullOrWhiteSpace(item.CharacterReferenceId)) return "An exact-character blocker requires a character authority.";
+                if (BlockingCast.Validate("blocker", item.IdentityMode, item.CharacterReferenceId, item.WardrobeReferenceId) is { } castError) return castError;
                 if (item.Joints is null || item.Joints.Count is < 1 or > 24) return "A human blocker must contain between 1 and 24 joints.";
                 if (item.Joints.Select(joint => joint.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != item.Joints.Count) return "Human joint names must be unique.";
                 foreach (var joint in item.Joints)
@@ -2317,13 +2462,8 @@ public sealed class StudioRepository(
 
             var character = item.CharacterReferenceId is not null && authorityNames.TryGetValue(item.CharacterReferenceId, out var characterName) ? characterName : null;
             var wardrobe = item.WardrobeReferenceId is not null && authorityNames.TryGetValue(item.WardrobeReferenceId, out var wardrobeName) ? wardrobeName : null;
-            var identity = item.IdentityMode switch
-            {
-                "Exact character" when character is not null => $"preserve the exact identity from {character}",
-                "Anonymous" => "keep the face unreadable or anonymous",
-                _ => "create a distinct original person; do not copy a face from wardrobe, role, pose, or style references"
-            };
-            var clothing = wardrobe is null ? "use wardrobe described by the shot" : $"use {wardrobe} for clothing, equipment, insignia, and demeanor only";
+            var identity = BlockingCast.IdentityDirection(item.IdentityMode, character);
+            var clothing = BlockingCast.ClothingDirection(wardrobe);
             var visibility = item.FullBody ? "REQUIRED: keep the entire figure visible from head to toe with no cropped limbs" : "the figure may be cropped only as implied by the blocker";
             return $"- Human {index + 1}{(item.Label.Length > 0 ? $" '{item.Label}'" : string.Empty)}: {position}; {item.Pose.ToLowerInvariant()} pose; facing {item.Facing.ToLowerInvariant()}; {item.Build.ToLowerInvariant()} build; {identity}; {clothing}; {visibility}. Match the articulated silhouette and limb directions in the composition guide.";
         });
@@ -2339,7 +2479,7 @@ public sealed class StudioRepository(
     // immutable ratified history remains valuable without becoming a workflow lock.
     private static string? ValidatePurposeGate(ShotRecord shot, GenerationPurpose purpose) => purpose switch
     {
-        GenerationPurpose.Draft or GenerationPurpose.Final or GenerationPurpose.Video => null,
+        GenerationPurpose.Draft or GenerationPurpose.Final or GenerationPurpose.Video or GenerationPurpose.NewAngle => null,
         _ => "Unsupported generation purpose."
     };
 
@@ -2442,3 +2582,16 @@ public sealed record RepositoryResult<T>(T? Value, RepositoryResultKind Kind, st
     internal static RepositoryResult<T> Conflict(string error) => new(default, RepositoryResultKind.Conflict, error);
     internal static RepositoryResult<T> Unavailable(string error) => new(default, RepositoryResultKind.Unavailable, error);
 }
+
+/// <summary>
+/// The frozen facts of a render from a scene still: which still, which saved
+/// scene it shows, the blocking contract derived from it, its cast in contract
+/// order, and the engine the artist chose.
+/// </summary>
+internal sealed record SceneBlockoutSource(
+    Guid BindingId, string SnapshotHash, Guid SceneId, int SceneVersion, Guid StillAssetId,
+    string Contract, IReadOnlyList<string> CastReferenceIds, string AdapterId,
+    SceneBlockoutAnchorSource? Anchor = null);
+
+/// <summary>The finished start draft an end render from blockout matches, and the still it came from.</summary>
+internal sealed record SceneBlockoutAnchorSource(Guid CandidateId, int CandidateVersion, Guid StartBindingId, AssetRecord Asset);

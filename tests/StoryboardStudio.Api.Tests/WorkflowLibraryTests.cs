@@ -93,6 +93,29 @@ public sealed class WorkflowLibraryTests
             Assert.False(result.Valid);
             Assert.Contains(result.Problems, problem => problem.Contains("requires {{INPUT_IMAGE}}"));
             Assert.Contains(result.Problems, problem => problem.Contains("only has 0 reference placeholders"));
+
+            // A cut out works on the picture it is given, so it must be able to receive one.
+            File.WriteAllText(Path.Combine(root, "blind-cutout.json"),
+                """{"1":{"class_type":"SaveImage","inputs":{"filename_prefix":"x"}}}""");
+            var cutout = new WorkflowEntry("blind-cutout", "Blind cut out", "blind-cutout.json", "Image",
+                "Integrations:ComfyUi:CutoutWorkflowPath", "", [], [], ["SaveImage"], [], "image", ["cutout"], 0);
+            var blind = new WorkflowLibrary(root).Validate(cutout);
+            Assert.False(blind.Valid);
+            Assert.Contains(blind.Problems, problem => problem.Contains("requires {{INPUT_IMAGE}}"));
+            // So does a new angle: it turns the picture it is given.
+            var angle = new WorkflowEntry("blind-angle", "Blind new angle", "blind-cutout.json", "Image",
+                "Integrations:ComfyUi:NewAngleWorkflowPath", "", [], [], ["SaveImage"], [], "image", ["new-angle"], 0);
+            var unseen = new WorkflowLibrary(root).Validate(angle);
+            Assert.False(unseen.Valid);
+            Assert.Contains(unseen.Problems, problem => problem.Contains("requires {{INPUT_IMAGE}}"));
+            // A reference-to-video workflow follows a take, so it must be able to receive one.
+            File.WriteAllText(Path.Combine(root, "no-take.json"),
+                """{"1":{"class_type":"LoadImage","inputs":{"image":"{{INPUT_IMAGE}}"}},"2":{"class_type":"SaveVideo","inputs":{"filename_prefix":"x"}}}""");
+            var follow = new WorkflowEntry("no-take", "No take", "no-take.json", "Video",
+                "Integrations:ComfyUi:BlockoutMotionWorkflowPath", "", ["{{INPUT_IMAGE}}"], [], ["LoadImage", "SaveVideo"], [], "video", ["reference-to-video"], 0);
+            var takeless = new WorkflowLibrary(root).Validate(follow);
+            Assert.False(takeless.Valid);
+            Assert.Contains(takeless.Problems, problem => problem.Contains("requires {{REFERENCE_VIDEO}}"));
         }
         finally { Directory.Delete(root, recursive: true); }
     }

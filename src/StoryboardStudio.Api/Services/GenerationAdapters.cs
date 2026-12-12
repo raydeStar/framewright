@@ -43,7 +43,12 @@ public sealed record GenerationExecutionContext(
     int? VideoFramesPerSecond = null,
     int? VideoFrameCount = null,
     GenerationAttentionReporter? Attention = null,
-    string? DeliveryColorSpace = null)
+    string? DeliveryColorSpace = null,
+    bool IsSceneBlockout = false,
+    // The multiple-angles LoRA's sentence for a frozen new-angle packet.
+    string? NewAnglePrompt = null,
+    // The blockout take and tagged prompt of a frozen follow-motion packet.
+    BlockoutMotionInput? BlockoutMotion = null)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, null, cancellationToken) ?? Task.CompletedTask;
@@ -91,6 +96,87 @@ internal sealed record ReferenceDispatchDecision(
 /// execution. A provider may have fewer visual sockets than the frozen packet,
 /// but it may never make that decision by reparsing prompt prose.
 /// </summary>
+/// <summary>
+/// How every engine is told that the composition is a 3D blockout: a guide
+/// for camera and placement whose stand-ins are replaced, never artwork to
+/// keep. One wording for all engines, so they cannot drift apart.
+/// </summary>
+internal static class SceneBlockoutWording
+{
+    internal const string ImageOne = "- IMAGE 1: 3D BLOCKING GUIDE. Keep its camera, framing, horizon, and where each stand-in stands, how it is posed and turned, and how large it is. Its mannequins, blocks, and cards are placeholders: replace each with the subject the blocking contract names, except a card kept as the background plate. Never keep their plain colours, surfaces, or shapes; the approved Style authority sets the look.";
+
+    internal const string ComfyUiBaseRule = "- IMAGE 1 is a 3D blocking guide and the sole camera and layout base. Replace each mannequin, block, and card with the subject the blocking contract names, at its position, scale, pose, and facing; keep a card marked as the background plate. Never keep the stand-ins' plain colours, surfaces, or shapes.";
+
+    internal const string CodexIntroduction = "The first attached image is a 3D blocking guide: keep its camera and layout, and replace every stand-in with the subject the packet names. Apply the labeled authorities exactly where the packet directs.";
+
+    internal const string Composition = "THE COMPOSITION IMAGE IS A 3D BLOCKING RENDER OF THIS SHOT, NOT ARTWORK TO PRESERVE. Its plain mannequins, blocks, and cards mark only where each subject stands, how it is posed and turned, and how large it sits in frame, through the exact shot camera. Replace every stand-in with a fully realized character or subject in the project's approved visual language, as the blocking contract assigns, while preserving camera, lens, horizon, framing, position, pose, facing, and scale. Keep only a card the contract marks as the background plate. No mannequin, plain block, flat card, grid, or untextured placeholder surface may remain. Authority images and locked constraints control identity and world truth.";
+
+    /// <summary>How each engine labels the start draft an end render matches.</summary>
+    internal const string ContinuityRole = "CONTINUITY ANCHOR: the finished start frame of this same shot. Match its people's faces, hair, and build, their clothing, the place, the light, the colour, and the rendering exactly. Change only what the blocking guide moved: where each subject now stands, how it is posed and turned, and the camera. Never paste it, blend it, or return it unchanged.";
+
+    /// <summary>Frozen into an end render's brief, so every engine is told the same.</summary>
+    internal const string EndToMatch = "END FRAME CONTINUITY CONTRACT:\n"
+        + "- This frame is a later moment of the same shot as the attached start frame, its continuity anchor.\n"
+        + "- Keep everything the start frame establishes: each person's identity and clothing, the place, the light, the colour, and the rendering.\n"
+        + "- The 3D blocking guide alone decides where each subject now stands, how it is posed and turned, and the camera. Follow it wherever it differs from the start frame.\n"
+        + "- One clean frame: never a split screen, a pair, a montage, an overlay, or the start frame returned unchanged.";
+}
+
+/// <summary>
+/// The start draft an end render from blockout matches. It is frozen in the
+/// manifest's sceneBlockout object, checked against its content hash at
+/// dispatch like every other input, and bound ahead of every authority as the
+/// first visual reference, under its own Continuity category.
+/// </summary>
+internal static class SceneBlockoutContinuity
+{
+    internal const string Category = "Continuity";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    internal static AuthorityBinding Binding(Guid candidateId, int version) =>
+        new($"continuity-{candidateId:N}", "Start frame", Category, version, SourceOrder: -1);
+
+    internal static bool Is(AuthorityBinding binding) => binding.Category.Equals(Category, StringComparison.OrdinalIgnoreCase);
+
+    internal sealed record Anchor(Guid CandidateId, int CandidateVersion, Guid StartBindingId, FrozenGenerationImageInput Image)
+    {
+        public AuthorityBinding Binding => SceneBlockoutContinuity.Binding(CandidateId, CandidateVersion);
+    }
+
+    /// <summary>The scene still a render from blockout was frozen from, or null for any other packet.</summary>
+    internal static Guid? SourceBinding(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("bindingId", out var binding)
+                && binding.TryGetGuid(out var id)
+                ? id
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The start draft a manifest was frozen to match, or null for any other packet.</summary>
+    internal static Anchor? Read(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("continuityAnchor", out var anchor)
+                && anchor.ValueKind == JsonValueKind.Object
+                ? anchor.Deserialize<Anchor>(Json)
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+}
+
 internal static class GenerationReferenceDispatchPlanner
 {
     internal static IReadOnlyList<(AuthorityBinding Binding, AssetRecord Asset, string Path, ReferenceDispatchDecision Decision)> PlanImages(
@@ -115,7 +201,8 @@ internal static class GenerationReferenceDispatchPlanner
     {
         visualCapacity = Math.Max(0, visualCapacity);
         var ordered = references
-            .OrderBy(item => IsStyle(item.Binding) ? 0 : item.Binding.IsPinned ? 1 : 2)
+            // An end render's start frame comes first, so it always has a socket.
+            .OrderBy(item => SceneBlockoutContinuity.Is(item.Binding) ? -1 : IsStyle(item.Binding) ? 0 : item.Binding.IsPinned ? 1 : 2)
             .ThenBy(item => CategoryPriority(item.Binding.Category))
             .ThenBy(item => item.Binding.SourceOrder)
             .ThenBy(item => item.Binding.Id, StringComparer.Ordinal)
@@ -174,6 +261,22 @@ internal static class GenerationReferenceDispatchPlanner
         // carry the structured boolean and never depend on this prose.
         return legacyCreativeBrief.Contains("\n\nCURRENT FRAME EDIT:", StringComparison.Ordinal)
             || legacyCreativeBrief.Contains("\n\nFRAME EDIT GUIDE:", StringComparison.Ordinal);
+    }
+
+    /// <summary>The engine a render from blockout was frozen for, or null for any other packet.</summary>
+    internal static string? SceneBlockoutAdapter(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            if (document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("adapterId", out var adapter)
+                && adapter.ValueKind == JsonValueKind.String)
+                return adapter.GetString();
+        }
+        catch (JsonException) { }
+        return null;
     }
 
     internal static bool IsMarkupEditManifest(string manifestJson, string legacyCreativeBrief)
@@ -575,7 +678,9 @@ public sealed class OpenAiImageGenerationAdapter(IHttpClientFactory clients, ICo
         using var form = new MultipartFormDataContent();
         var imageMap = new List<string>();
         if (context.CompositionPath is not null && context.Composition is not null)
-            imageMap.Add("- IMAGE 1: CURRENT VISUAL BASE. Preserve composition, cast, camera, and unmentioned content; approved Style authority overrides conflicting rendering style.");
+            imageMap.Add(context.IsSceneBlockout
+                ? SceneBlockoutWording.ImageOne
+                : "- IMAGE 1: CURRENT VISUAL BASE. Preserve composition, cast, camera, and unmentioned content; approved Style authority overrides conflicting rendering style.");
         foreach (var reference in visualReferences)
         {
             var number = imageMap.Count + 1;
@@ -681,6 +786,7 @@ public sealed class OpenAiImageGenerationAdapter(IHttpClientFactory clients, ICo
 
     private static string OpenAiReferenceRole(string category) => category.ToLowerInvariant() switch
     {
+        "continuity" => SceneBlockoutWording.ContinuityRole,
         "style" => "Apply this exemplar's rendering language globally; do not depict its subject or copy its composition.",
         "character" or "identity" => "Use for the exact person's identity, facial structure, hair, proportions, skin tone, and approved marks only.",
         "face" => "Use only for facial identity and approved facial marks; do not inherit pose, wardrobe, crop, or background.",
@@ -887,6 +993,8 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
             && (reference.Binding.Placements?.Count ?? 0) > 1);
         var baseFrameRule = context.CompositionPath is null
             ? "- Compose a new frame from the brief; attached authorities supply evidence only."
+            : context.IsSceneBlockout
+                ? SceneBlockoutWording.ComfyUiBaseRule
             : hasRepeatedAnchors
                 ? "- IMAGE 1 is the sole composition and camera base. Preserve every explicit subject slot in that layout. Repeated spatial anchors deliberately require separate members of the same approved role; apply the authority consistently to each anchored member."
                 : "- IMAGE 1 is the sole composition and camera base. Edit the existing people in that frame; an attached identity portrait does not by itself request an extra person.";
@@ -912,6 +1020,7 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
 
     private static string ReferenceRole(string category) => category.ToLowerInvariant() switch
     {
+        "continuity" => SceneBlockoutWording.ContinuityRole,
         "character" or "identity" => "Use this exact approved identity, facial structure, hair, proportions, skin tone, and distinctive marks for the assigned character. Preserve small marks on the specified anatomical side; do not borrow clothing from this image unless separately approved.",
         "face" => "Use only the approved facial identity and facial marks. Do not inherit pose, wardrobe, crop, or background.",
         "wardrobe" or "outfit" => "Use this exact approved clothing silhouette, materials, colors, accessories, and anatomical-side placement for the assigned character. Do not replace or reinterpret the character's separately approved face.",
@@ -948,7 +1057,7 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
         }
     }
 
-    private static bool TryFindImage(JsonElement history, string promptId, out (string FileName, string Subfolder, string Type) file)
+    internal static bool TryFindImage(JsonElement history, string promptId, out (string FileName, string Subfolder, string Type) file)
     {
         file = default;
         if (!history.TryGetProperty(promptId, out var entry) || !entry.TryGetProperty("outputs", out var outputs)) return false;
@@ -998,7 +1107,7 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
             await context.ReportAsync(40, "Reconnected to the existing ComfyUI video job", cancellationToken);
             await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
             resumed?.Track(existingPromptId);
-            return await DownloadExistingVideoAsync(client, endpoint, existingPromptId, context, resumed, cancellationToken);
+            return await DownloadVideoAsync(client, endpoint, existingPromptId, context, configuration, resumed, cancellationToken);
         }
         if (new FileInfo(WorkflowPath!).Length > ComfyUi.MaxWorkflowBytes) throw new GenerationDispatchException("The configured H3 workflow exceeds the 5 MB safety limit.");
         var raw = await File.ReadAllTextAsync(WorkflowPath!, cancellationToken);
@@ -1060,11 +1169,12 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
 
         watch?.Track(promptId);
         await context.ReportSubmittedAsync(38, "Submitted to ComfyUI", promptId, cancellationToken);
-        return await DownloadExistingVideoAsync(client, endpoint, promptId, context, watch, cancellationToken);
+        return await DownloadVideoAsync(client, endpoint, promptId, context, configuration, watch, cancellationToken);
     }
 
-    private async Task<GenerationAdapterOutput> DownloadExistingVideoAsync(
-        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, IComfyUiProgressWatch? watch, CancellationToken cancellationToken)
+    /// <summary>Waits for an H3 prompt's video and downloads it; shared by every H3 route.</summary>
+    internal static async Task<GenerationAdapterOutput> DownloadVideoAsync(
+        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, IConfiguration configuration, IComfyUiProgressWatch? watch, CancellationToken cancellationToken)
     {
 
         var file = await ComfyUiPolling.AwaitOutputAsync(
@@ -1080,7 +1190,7 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
         file = default; if (!history.TryGetProperty(promptId, out var entry) || !entry.TryGetProperty("outputs", out var outputs)) return false; foreach (var node in outputs.EnumerateObject()) foreach (var property in new[] { "videos", "gifs", "images" }) { if (!node.Value.TryGetProperty(property, out var items) || items.ValueKind != JsonValueKind.Array) continue; foreach (var item in items.EnumerateArray()) { var name = item.TryGetProperty("filename", out var filename) ? filename.GetString() : null; if (string.IsNullOrWhiteSpace(name)) continue; var extension = Path.GetExtension(name); if (!extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)) continue; file = (name, item.TryGetProperty("subfolder", out var subfolder) ? subfolder.GetString() ?? "" : "", item.TryGetProperty("type", out var type) ? type.GetString() ?? "output" : "output"); return true; } }
         return false;
     }
-    private sealed record VideoProfile(string Label, int Width, int Height, int Steps, int OutputWidth, int OutputHeight)
+    internal sealed record VideoProfile(string Label, int Width, int Height, int Steps, int OutputWidth, int OutputHeight)
     {
         public static VideoProfile For(VideoQuality quality, int? width, int? height, int? deliveryWidth, int? deliveryHeight)
         {

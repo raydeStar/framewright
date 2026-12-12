@@ -69,6 +69,7 @@ builder.Services.AddScoped<SfxReviewService>();
 builder.Services.AddSingleton<AssetEventHub>();
 builder.Services.AddSingleton<IVideoMediaProbe, FfprobeVideoMediaProbe>();
 builder.Services.AddSingleton<IVideoDeliveryConverter, FfmpegVideoDeliveryConverter>();
+builder.Services.AddSingleton<IVideoFrameRateConverter, FfmpegVideoFrameRateConverter>();
 builder.Services.AddScoped<AuthorityLibraryService>();
 builder.Services.AddScoped<ContinuityService>();
 builder.Services.AddScoped<WebMcpStoryboardService>();
@@ -77,6 +78,8 @@ builder.Services.AddScoped<SceneDirectionService>();
 builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
 builder.Services.AddScoped<SceneShotService>();
+builder.Services.AddScoped<SceneBlockingService>();
+builder.Services.AddScoped<SceneBlockoutRenderService>();
 builder.Services.AddScoped<SceneRenderService>();
 builder.Services.AddSingleton<ISceneVideoEncoder, FfmpegSceneVideoEncoder>();
 // Blender is optional and found lazily, the first time the compiler is asked
@@ -112,6 +115,9 @@ builder.Services.AddScoped<MusicGenerationService>();
 builder.Services.AddScoped<MusicCompositionService>();
 builder.Services.AddScoped<AudioGenerationJobService>();
 builder.Services.AddScoped<AssetImageGenerationService>();
+builder.Services.AddScoped<ImageCutoutService>();
+builder.Services.AddScoped<NewAngleService>();
+builder.Services.AddScoped<BlockoutMotionService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -122,6 +128,9 @@ if (builder.Configuration.GetValue("Integrations:ComfyUi:LiveProgress", true))
 builder.Services.AddSingleton<IGenerationAdapter, LocalProofGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiVideoGenerationAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiCutoutAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiNewAngleAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiBlockoutMotionAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
@@ -330,8 +339,10 @@ app.MapPost("/api/setup/comfyui/test", async (ComfyUiConnectionTestRequest reque
     {
         var workflows = await installCheck.CheckConfiguredAsync(new Uri(request.Endpoint.Trim().TrimEnd('/') + "/"), inventory.Token);
         var missing = workflows.Count(item => item.State == "Missing");
+        var mismatched = workflows.Count(item => item.State == "Mismatch");
         if (missing > 0) detail += $" {missing} of {workflows.Count} workflows need files or nodes that ComfyUI doesn't have yet.";
-        else if (workflows.Count > 0 && workflows.All(item => item.State == "Ready")) detail += " It has everything the configured workflows use.";
+        if (mismatched > 0) detail += $" {mismatched} of {workflows.Count} workflow{(mismatched == 1 ? " leaves" : "s leave")} out inputs that ComfyUI's nodes require, so ComfyUI would refuse {(mismatched == 1 ? "it" : "them")}.";
+        if (missing == 0 && mismatched == 0 && workflows.Count > 0 && workflows.All(item => item.State == "Ready")) detail += " It has everything the configured workflows use.";
         return Results.Ok(new ComfyUiConnectionTest(true, detail, workflows));
     }
     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -507,6 +518,19 @@ app.MapPost("/api/assets/generate-image", async Task<IResult> (
 {
     if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
     var result = await generation.EnqueueAsync(request, cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
+// Cut out: what it can do for this picture (asking ComfyUI's own lists, read
+// only), and the explicit click that queues it. The picture stays in its stack.
+app.MapGet("/api/assets/{assetId:guid}/cutout-readiness", async Task<IResult> (Guid assetId, ImageCutoutService cutouts, CancellationToken cancellationToken)
+    => ToHttpResult(await cutouts.ReadinessAsync(assetId, cancellationToken)));
+app.MapPost("/api/assets/{assetId:guid}/cutout", async Task<IResult> (
+    Guid assetId, ImageCutoutService cutouts, GenerationJobSignal queue, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var result = await cutouts.EnqueueAsync(assetId, cancellationToken);
     if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
     await queue.QueueAsync(result.Value.Id, cancellationToken);
     return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
@@ -689,6 +713,43 @@ app.MapPut("/api/scenes/{sceneId:guid}", async Task<IResult> (Guid sceneId, Save
 app.MapGet("/api/scenes/{sceneId:guid}/shot-stills", async (
     Guid sceneId, SceneShotService sceneShots, CancellationToken cancellationToken)
     => Results.Ok(await sceneShots.ListAsync(sceneId, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/scene-stills", async (
+    Guid shotId, SceneShotService sceneShots, CancellationToken cancellationToken)
+    => Results.Ok(await sceneShots.ListForShotAsync(shotId, cancellationToken)));
+// What a render from one scene still would be told about its objects. Read
+// only: it is derived from the still's frozen snapshot and starts no work.
+app.MapGet("/api/scene-stills/{bindingId:guid}/blocking", async Task<IResult> (
+    Guid bindingId, SceneBlockingService blocking, CancellationToken cancellationToken)
+    => ToHttpResult(await blocking.DeriveAsync(bindingId, cancellationToken)));
+// What each engine would receive from this still, and the drafts from the
+// scene's other stills it can be rendered to match. Read only.
+app.MapGet("/api/scene-stills/{bindingId:guid}/render-plan", async Task<IResult> (
+    Guid bindingId, Guid? startCandidateId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PlanAsync(bindingId, cancellationToken, startCandidateId)));
+// Each end draft rendered to match a start draft, with the motion between
+// their stills in words. Read only: a video is prepared separately.
+app.MapGet("/api/shots/{shotId:guid}/blockout-pairs", async Task<IResult> (
+    Guid shotId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PairsAsync(shotId, cancellationToken)));
+// Freezes a render from blockout for one engine. Nothing is sent to a
+// provider until the manifest is dispatched.
+app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Task<IResult> (
+    Guid bindingId, RenderFromBlockoutRequest request, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PrepareAsync(bindingId, request, cancellationToken)));
+// Follow blockout motion: what it would send (read only), and its frozen
+// video packet. Preparing may add a 24 fps copy of the take to the library;
+// neither sends anything to a provider.
+app.MapGet("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
+    Guid shotId, Guid? startCandidateId, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PlanAsync(shotId, startCandidateId, cancellationToken)));
+app.MapPost("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
+    Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken)));
+// New angle prepares a frozen packet on the target shot and sends nothing;
+// Generate dispatches it through the ordinary preflight and queue.
+app.MapPost("/api/shots/{shotId:guid}/new-angle", async Task<IResult> (
+    Guid shotId, NewAngleRequest request, NewAngleService newAngles, CancellationToken cancellationToken)
+    => ToHttpResult(await newAngles.PrepareAsync(shotId, request, cancellationToken)));
 app.MapPost("/api/scenes/{sceneId:guid}/shot-stills", async Task<IResult> (
     Guid sceneId, HttpContext context, SceneShotService sceneShots, CancellationToken cancellationToken) =>
 {
@@ -1447,10 +1508,10 @@ app.MapPost("/api/shots/{shotId:guid}/video-manifests/prepare", async Task<IResu
     ToHttpResult(await repository.PrepareVideoManifestAsync(shotId, request, cancellationToken)));
 
 app.MapPost("/api/shots/{shotId:guid}/video-jobs/{jobId:guid}/promote", async Task<IResult> (
-    Guid shotId, Guid jobId, PromoteVideoTakeRequest request, StudioRepository repository,
+    Guid shotId, Guid jobId, PromoteVideoTakeRequest request, StudioRepository repository, BlockoutMotionService motion,
     GenerationOrchestrator orchestrator, GenerationJobSignal queue, CancellationToken cancellationToken) =>
 {
-    var prepared = await repository.PrepareVideoPromotionManifestAsync(shotId, jobId, request.ExpectedShotVersion, cancellationToken);
+    var prepared = await repository.PrepareVideoPromotionManifestAsync(shotId, jobId, request.ExpectedShotVersion, cancellationToken, motion.CastReferenceIdsAsync);
     if (prepared.Kind != RepositoryResultKind.Ok || prepared.Value is null) return ToHttpResult(prepared);
     var dispatched = await orchestrator.DispatchPromotionAsync(prepared.Value.Id,
         new DispatchManifestRequest(prepared.Value.ManifestHash, request.AdapterId), cancellationToken);

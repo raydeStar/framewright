@@ -51,7 +51,11 @@ public enum GenerationPurpose
 {
     Draft,
     Final,
-    Video
+    Video,
+    // A library picture with its background removed; never a shot render.
+    Cutout,
+    // A picture seen from another place around its subject, as a draft on a shot.
+    NewAngle
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -119,12 +123,29 @@ public sealed record SceneEnvironmentSummary(double KeyIntensity, double KeyYaw,
 /// as it did before people and cards existed and frozen snapshots of those
 /// scenes are unchanged. A card's picture URL and content hash are the
 /// service's description of the image; a save sends only its asset id.
+/// <para>
+/// A person may also be cast, with the Sketch blocker's vocabulary: an
+/// <see cref="IdentityMode"/> of "Exact character" (which names
+/// <see cref="CharacterReferenceId"/>) or "Anonymous", and an optional
+/// appearance or role authority in <see cref="WardrobeReferenceId"/>. An uncast
+/// person ("Unique person" with no appearance authority) leaves all three
+/// out. A card's <see cref="CardRole"/> is "Replace" when it stands in for a
+/// subject the finished frame should render; the default, a background plate
+/// to keep, is left out.
+/// </para>
 /// </summary>
 public sealed record ScenePlaceholderSummary(string Shape, double[] Size,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Pose = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ImageAssetId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageUrl = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageContentHash = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageContentHash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
+    // A Person's custom pose: an XYZ turn in radians for every joint. Null for a
+    // preset, which Pose names; with turns, Pose is the preset it started from.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, double[]>? Joints = null);
 
 /// <summary>
 /// One placed object. It is either pinned to an exact model revision or drawn
@@ -171,6 +192,132 @@ public sealed record SceneShotBindingSummary(
     SceneCameraSummary Camera, double StartTime, double EndTime, double StillTime,
     int DeliveryWidth, int DeliveryHeight, int FramesPerSecond, string ColorSpace,
     string SnapshotHash, Guid StillAssetId, string StillAssetUrl, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// One object as a scene still shows it, derived by the service from the
+/// still's frozen snapshot. Position and size are fractions of the frame (0,0
+/// top left) and describe the part the frame shows. <see cref="Cropped"/> names
+/// the frame edges the object crosses, and "camera" when part of it is behind
+/// the lens. Kind is the stand-in shape, or "Model" for a library model.
+/// </summary>
+public sealed record SceneBlockingObjectSummary(
+    Guid InstanceId, string Name, string Kind,
+    double CentreAcross, double CentreDown, double Width, double Height,
+    string[] Cropped,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Pose = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Facing = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FullBody = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
+    bool MovesDuringShot = false,
+    // For a custom pose: the limbs that differ from Pose, the nearest preset.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PoseChanges = null,
+    // For an object turning on a pivot: the still's time, in seconds, at which
+    // its placement was worked out. Null when the placement is the saved one.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PlacedAt = null);
+
+/// <summary>An object of the saved scene that the still does not show, and why.</summary>
+public sealed record SceneBlockingOmissionSummary(Guid InstanceId, string Name, string Reason);
+
+/// <summary>
+/// What a render from this scene still would tell the generator about its
+/// objects: the frame-placed objects, the ones left out, the floor stand-ins,
+/// and the contract text. Derived from the binding's frozen snapshot only, so
+/// later scene edits never reach an older still; deriving it starts no work.
+/// </summary>
+public sealed record SceneBlockingContractSummary(
+    Guid BindingId, Guid SceneId, string SceneName, int SceneVersion, string ShotCode, string SnapshotHash,
+    SceneBlockingObjectSummary[] Objects, SceneBlockingOmissionSummary[] Omitted, string[] Grounds, string Contract);
+
+/// <summary>
+/// Render a finished draft from one scene still with the chosen engine.
+/// ExpectedShotVersion is the shot version the artist saw; a later draft made
+/// from the same still does not make the still stale. StartCandidateId makes
+/// it an end to match: a finished draft of this shot, rendered from another
+/// still of the same scene, is attached first as the continuity anchor.
+/// </summary>
+public sealed record RenderFromBlockoutRequest(int ExpectedShotVersion, string AdapterId, Guid? StartCandidateId = null);
+
+/// <summary>
+/// B06: see a picture from another place around its subject, as a draft on
+/// the target shot. Rotate is degrees around the subject from its front,
+/// toward its right, snapped to 45; tilt and zoom are the heights and
+/// distances the multiple-angles LoRA learned. Preparing sends nothing.
+/// </summary>
+public sealed record NewAngleRequest(int ExpectedShotVersion, Guid SourceAssetId, int Rotate, NewAngleTilt Tilt, NewAngleZoom Zoom);
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NewAngleTilt { Low, Level, High, Top }
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NewAngleZoom { Wide, Medium, Close }
+
+/// <summary>
+/// B09 (experimental, off by default): a video that takes its camera move and
+/// blocking from the shot's animated blockout take, through H3's reference
+/// node. The take is &lt;Video 1&gt;, the start frame &lt;Picture 1&gt;, and
+/// the cast follows. Preparing sends nothing. Since B10 its takes promote to
+/// Max like any video take.
+/// </summary>
+public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null);
+
+/// <summary>The shot's newest animated blockout take: its rate and length as rendered.</summary>
+public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt);
+
+/// <summary>One picture H3 would receive, by the tag the prompt calls it.</summary>
+public sealed record BlockoutMotionPictureSummary(string Tag, string Name, string Role, string? ReferenceId = null, Guid? AssetId = null);
+
+/// <summary>
+/// What Follow blockout motion would send, read without saving or sending
+/// anything: the take, whether it is re-encoded to 24 fps first, how many of
+/// its frames H3 reads, the pictures in tag order, and the references that
+/// travel as text only. Refusal says why it cannot be prepared yet.
+/// </summary>
+public sealed record BlockoutMotionPlanSummary(
+    bool Enabled, BlockoutMotionTakeSummary? Take, bool Reencode, int ReferenceFrames, int FramesRead,
+    BlockoutMotionPictureSummary[] Pictures, string[] TextOnly, string? Refusal);
+
+/// <summary>
+/// A finished draft of this shot rendered from another still of the same
+/// scene, which an end render from this still can match.
+/// </summary>
+public sealed record SceneBlockoutStartDraftSummary(Guid CandidateId, int Version, Guid BindingId, double StillTime, Guid AssetId, string AssetUrl);
+
+/// <summary>
+/// A start draft and the end draft rendered to match it, with a motion brief
+/// worked out from the two stills' frozen scenes and cameras: which stand-ins
+/// moved, from where to where in frame, and how the camera changed. Reading
+/// it saves nothing; the brief is plain words the artist may edit.
+/// </summary>
+public sealed record SceneBlockoutPairSummary(
+    Guid StartCandidateId, int StartVersion, Guid StartBindingId, double StartStillTime,
+    Guid EndCandidateId, int EndVersion, Guid EndBindingId, double EndStillTime,
+    string MotionBrief);
+
+/// <summary>
+/// One engine a render from blockout can use, and what it would receive: how
+/// many reference images, and which authorities travel as images or as text
+/// only. Reading it prepares nothing.
+/// </summary>
+public sealed record SceneBlockoutEngineSummary(
+    string AdapterId, string Name, bool CanDispatch, string Detail,
+    int MaxReferenceImages, GenerationPreflightReference[] References);
+
+/// <summary>
+/// What Render from blockout would use for one scene still, engine by
+/// engine. CurrentSceneVersion is the scene's saved version now: newer than
+/// SceneVersion means the still is older than the scene, and null means the
+/// scene is gone. The still itself never changes.
+/// </summary>
+public sealed record SceneBlockoutRenderPlanSummary(
+    Guid BindingId, Guid ShotId, Guid SceneId, int SceneVersion, int? CurrentSceneVersion,
+    SceneBlockoutEngineSummary[] Engines,
+    // Finished drafts from this scene's other stills that this still can be
+    // rendered to match, newest first; and the one the engines' lists assume.
+    SceneBlockoutStartDraftSummary[]? StartDrafts = null,
+    Guid? StartCandidateId = null);
 
 /// <summary>
 /// Starts a deterministic animated take from one accepted scene still. The
@@ -236,7 +383,8 @@ public sealed record ProposeSceneBlockoutItemRequest(
     string Role, Guid? MatchAssetId, string? Shape, double[]? Size,
     double[]? Position, double[]? Rotation, double[]? Scale,
     string? MotionIntent, string? Confidence, string? Note,
-    string? Pose = null, Guid? ImageAssetId = null);
+    string? Pose = null, Guid? ImageAssetId = null,
+    string? IdentityMode = null, string? CharacterReferenceId = null, string? WardrobeReferenceId = null);
 
 public sealed record ProposeSceneBlockoutRequest(
     Guid ReferenceAssetId, string ObservedReferenceHash, string Title, string Summary,

@@ -4,10 +4,13 @@ using Microsoft.Extensions.Configuration.EnvironmentVariables;
 
 namespace StoryboardStudio.Api.Services;
 
-public sealed record ComfyUiGenerationSetup(string Endpoint, bool ImagesEnabled, bool VideoEnabled, IReadOnlyList<string> Locked);
+public sealed record ComfyUiGenerationSetup(string Endpoint, bool ImagesEnabled, bool VideoEnabled, IReadOnlyList<string> Locked, bool CutoutEnabled = false, bool NewAngleEnabled = false, bool BlockoutMotionEnabled = false);
 public sealed record CodexGenerationSetup(bool OneClickImages, IReadOnlyList<string> Locked);
 public sealed record GenerationSetupSummary(bool CanManageHere, ComfyUiGenerationSetup ComfyUi, CodexGenerationSetup Codex);
-public sealed record GenerationSetupChange(string ComfyUiEndpoint, bool ComfyUiImagesEnabled, bool ComfyUiVideoEnabled, bool CodexOneClickImages);
+/// <param name="ComfyUiCutoutEnabled">Left out (null) keeps the saved choice, so a caller that predates the switch never turns it off.</param>
+/// <param name="ComfyUiNewAngleEnabled">Left out (null) keeps the saved choice, as for Cut out.</param>
+/// <param name="ComfyUiBlockoutMotionEnabled">Left out (null) keeps the saved choice, as for Cut out.</param>
+public sealed record GenerationSetupChange(string ComfyUiEndpoint, bool ComfyUiImagesEnabled, bool ComfyUiVideoEnabled, bool CodexOneClickImages, bool? ComfyUiCutoutEnabled = null, bool? ComfyUiNewAngleEnabled = null, bool? ComfyUiBlockoutMotionEnabled = null);
 public sealed record ComfyUiConnectionTestRequest(string Endpoint);
 public sealed record ComfyUiConnectionTest(bool Reachable, string Detail, IReadOnlyList<ComfyUiWorkflowReadiness>? Workflows = null);
 
@@ -28,6 +31,7 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
     public const string ComfyUiEndpointKey = "Integrations:ComfyUi:Endpoint";
     public const string ComfyUiImagesKey = "Integrations:ComfyUi:SubmissionEnabled";
     public const string ComfyUiVideoKey = "Integrations:ComfyUi:VideoSubmissionEnabled";
+    public const string ComfyUiCutoutKey = "Integrations:ComfyUi:CutoutEnabled";
     public const string CodexOneClickKey = "Integrations:Codex:NonInteractiveImageEnabled";
     private const string DefaultComfyUiEndpoint = "http://127.0.0.1:8188";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -41,6 +45,9 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
     public string ComfyUiEndpoint => ResolveString(ComfyUiEndpointKey, Read().ComfyUiEndpoint) ?? DefaultComfyUiEndpoint;
     public bool ComfyUiImagesEnabled => ResolveBool(ComfyUiImagesKey, Read().ComfyUiImagesEnabled);
     public bool ComfyUiVideoEnabled => ResolveBool(ComfyUiVideoKey, Read().ComfyUiVideoEnabled);
+    public bool ComfyUiCutoutEnabled => ResolveBool(ComfyUiCutoutKey, Read().ComfyUiCutoutEnabled);
+    public bool ComfyUiNewAngleEnabled => ResolveBool(NewAngle.EnabledKey, Read().ComfyUiNewAngleEnabled);
+    public bool ComfyUiBlockoutMotionEnabled => ResolveBool(BlockoutMotion.EnabledKey, Read().ComfyUiBlockoutMotionEnabled);
     public bool CodexOneClickImages => ResolveBool(CodexOneClickKey, Read().CodexOneClickImages);
 
     public GenerationSetupSummary Describe(bool canManageHere)
@@ -49,9 +56,12 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
         if (IsExternallySet(ComfyUiEndpointKey)) comfyLocked.Add("endpoint");
         if (IsExternallySet(ComfyUiImagesKey)) comfyLocked.Add("imagesEnabled");
         if (IsExternallySet(ComfyUiVideoKey)) comfyLocked.Add("videoEnabled");
+        if (IsExternallySet(ComfyUiCutoutKey)) comfyLocked.Add("cutoutEnabled");
+        if (IsExternallySet(NewAngle.EnabledKey)) comfyLocked.Add("newAngleEnabled");
+        if (IsExternallySet(BlockoutMotion.EnabledKey)) comfyLocked.Add("blockoutMotionEnabled");
         var codexLocked = IsExternallySet(CodexOneClickKey) ? new[] { "oneClickImages" } : [];
         return new(canManageHere,
-            new ComfyUiGenerationSetup(ComfyUiEndpoint, ComfyUiImagesEnabled, ComfyUiVideoEnabled, comfyLocked),
+            new ComfyUiGenerationSetup(ComfyUiEndpoint, ComfyUiImagesEnabled, ComfyUiVideoEnabled, comfyLocked, ComfyUiCutoutEnabled, ComfyUiNewAngleEnabled, ComfyUiBlockoutMotionEnabled),
             new CodexGenerationSetup(CodexOneClickImages, codexLocked));
     }
 
@@ -71,7 +81,10 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
     {
         var endpointProblem = ValidateEndpoint(change.ComfyUiEndpoint);
         if (endpointProblem is not null) return endpointProblem;
-        var next = new StoredSettings(change.ComfyUiEndpoint.Trim().TrimEnd('/'), change.ComfyUiImagesEnabled, change.ComfyUiVideoEnabled, change.CodexOneClickImages);
+        var next = new StoredSettings(change.ComfyUiEndpoint.Trim().TrimEnd('/'), change.ComfyUiImagesEnabled, change.ComfyUiVideoEnabled, change.CodexOneClickImages,
+            change.ComfyUiCutoutEnabled ?? Read().ComfyUiCutoutEnabled,
+            change.ComfyUiNewAngleEnabled ?? Read().ComfyUiNewAngleEnabled,
+            change.ComfyUiBlockoutMotionEnabled ?? Read().ComfyUiBlockoutMotionEnabled);
         lock (gate)
         {
             var path = SettingsPath;
@@ -115,7 +128,9 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
             provider is EnvironmentVariablesConfigurationProvider or CommandLineConfigurationProvider
             && provider.TryGet(key, out _));
 
-    private sealed record StoredSettings(string? ComfyUiEndpoint, bool? ComfyUiImagesEnabled, bool? ComfyUiVideoEnabled, bool? CodexOneClickImages)
+    // A settings file saved before a switch existed reads that switch as unset,
+    // so it falls back to its configured default: off.
+    private sealed record StoredSettings(string? ComfyUiEndpoint, bool? ComfyUiImagesEnabled, bool? ComfyUiVideoEnabled, bool? CodexOneClickImages, bool? ComfyUiCutoutEnabled = null, bool? ComfyUiNewAngleEnabled = null, bool? ComfyUiBlockoutMotionEnabled = null)
     {
         public static readonly StoredSettings Empty = new(null, null, null, null);
     }

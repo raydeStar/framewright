@@ -1719,6 +1719,14 @@ public sealed class StudioApiTests : IClassFixture<StudioApiFactory>
             await db.SaveChangesAsync();
             var repository = scope.ServiceProvider.GetRequiredService<StudioRepository>();
             var liveShot = await db.Shots.SingleAsync(x => x.Id == shot.Id);
+            // The shot's saved endpoints moved after the review render: this take
+            // no longer lands where the shot now says, so it is not promoted.
+            liveShot.VideoLastFrameCandidateId = null;
+            await db.SaveChangesAsync();
+            var movedEndpoints = await repository.PrepareVideoPromotionManifestAsync(shot.Id, sourceJobId, shot.Version, CancellationToken.None);
+            Assert.Equal(RepositoryResultKind.Conflict, movedEndpoints.Kind);
+            Assert.Contains("video endpoints changed", movedEndpoints.Error, StringComparison.Ordinal);
+            liveShot.VideoLastFrameCandidateId = lastCandidateId;
             liveShot.Description += " This edit happened after the review render.";
             liveShot.DurationFrames += 13;
             await db.SaveChangesAsync();

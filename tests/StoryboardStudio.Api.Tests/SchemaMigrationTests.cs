@@ -541,4 +541,254 @@ public sealed class SchemaMigrationTests
             if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task StandInCastV28UpgradesAWorkstationWhoseStandInsCannotBeCast()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-schema-cast", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        var databasePath = Path.Combine(dataRoot, "test.db");
+        var camera = new SceneCameraSummary(0.9, 0.42, 6, [0, 0.5, 0], 38);
+        var lighting = new SceneEnvironmentSummary(2.2, 0.8, 0.9, 1.4);
+        var porter = new ScenePlaceholderSummary("Person", [0.5, 1.75, 0.3], "Seated");
+
+        try
+        {
+            Guid sceneId;
+            Guid imageId;
+            var personId = Guid.NewGuid();
+            var cardId = Guid.NewGuid();
+            using (var baselineFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var baselineClient = baselineFactory.CreateClient())
+            {
+                imageId = (await AssetUploads.ImageAsync(baselineClient, "before-cast.png")).Id;
+                var created = await baselineClient.PostAsJsonAsync("/api/scenes", new { name = "Before casting" });
+                created.EnsureSuccessStatusCode();
+                sceneId = (await created.Content.ReadFromJsonAsync<SceneSummary>())!.Id;
+                (await baselineClient.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(1, "Before casting", camera, lighting,
+                [
+                    new SaveSceneInstanceRequest(personId, null, "Porter", [0, 0.875, 0], [0, 0, 0], [1, 1, 1], porter),
+                    new SaveSceneInstanceRequest(cardId, null, "Backdrop", [0, 1, -3], [0, 0, 0], [1, 1, 1],
+                        new ScenePlaceholderSummary("Card", [4, 2, 0.01], ImageAssetId: imageId)),
+                ]))).EnsureSuccessStatusCode();
+            }
+
+            // Reproduce a workstation that recorded v27 and never saw v28.
+            await using (var legacy = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                await legacy.OpenAsync();
+                await using var downgrade = legacy.CreateCommand();
+                downgrade.CommandText = """
+                    DELETE FROM "SchemaMigrations" WHERE "Id" = '20261210-stand-in-cast-v28';
+                    ALTER TABLE "SceneInstances" DROP COLUMN "PlaceholderIdentityMode";
+                    ALTER TABLE "SceneInstances" DROP COLUMN "PlaceholderCharacterReferenceId";
+                    ALTER TABLE "SceneInstances" DROP COLUMN "PlaceholderWardrobeReferenceId";
+                    ALTER TABLE "SceneInstances" DROP COLUMN "PlaceholderCardRole";
+                    """;
+                await downgrade.ExecuteNonQueryAsync();
+            }
+
+            using (var upgradedFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var upgradedClient = upgradedFactory.CreateClient())
+            {
+                Assert.Equal(HttpStatusCode.OK, (await upgradedClient.GetAsync("/health/ready")).StatusCode);
+                // The person and card from before come back uncast and kept.
+                var scene = (await upgradedClient.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!;
+                var person = Assert.Single(scene.Instances, x => x.Id == personId).Placeholder!;
+                Assert.Equal("Seated", person.Pose);
+                Assert.Null(person.IdentityMode);
+                Assert.Null(person.CharacterReferenceId);
+                Assert.Null(person.WardrobeReferenceId);
+                Assert.Null(Assert.Single(scene.Instances, x => x.Id == cardId).Placeholder!.CardRole);
+
+                // And the upgraded scene can be cast at once.
+                var authority = await upgradedClient.PostAsJsonAsync("/api/references", new CreateReferenceRequest(
+                    "Porter", "Character", "The harbour porter.", "Same face in every shot.", "#8ea6cc"));
+                authority.EnsureSuccessStatusCode();
+                var characterId = (await authority.Content.ReadFromJsonAsync<ReferenceSummary>())!.Id;
+                var saved = await upgradedClient.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(scene.Version, scene.Name, camera, lighting,
+                [
+                    new SaveSceneInstanceRequest(personId, null, "Porter", [0, 0.875, 0], [0, 0, 0], [1, 1, 1],
+                        porter with { IdentityMode = "Exact character", CharacterReferenceId = characterId }),
+                    new SaveSceneInstanceRequest(cardId, null, "Backdrop", [0, 1, -3], [0, 0, 0], [1, 1, 1],
+                        new ScenePlaceholderSummary("Card", [4, 2, 0.01], ImageAssetId: imageId, CardRole: "Replace")),
+                ]));
+                Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+                var reopened = (await saved.Content.ReadFromJsonAsync<SceneSummary>())!;
+                Assert.Equal(characterId, Assert.Single(reopened.Instances, x => x.Id == personId).Placeholder!.CharacterReferenceId);
+                Assert.Equal("Replace", Assert.Single(reopened.Instances, x => x.Id == cardId).Placeholder!.CardRole);
+            }
+
+            await using var verified = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            await verified.OpenAsync();
+            await using var ledger = verified.CreateCommand();
+            ledger.CommandText = "SELECT COUNT(*) FROM \"SchemaMigrations\" WHERE \"Id\" = '20261210-stand-in-cast-v28';";
+            Assert.Equal(1L, (long)(await ledger.ExecuteScalarAsync() ?? 0L));
+            Assert.NotEmpty(Directory.EnumerateFiles(dataRoot, "*stand-in-cast-v28*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BlockoutPlanCastV29UpgradesAWorkstationWhosePlansCannotCast()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-schema-plan-cast", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        var databasePath = Path.Combine(dataRoot, "test.db");
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        try
+        {
+            Guid planId;
+            using (var baselineFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var baselineClient = baselineFactory.CreateClient())
+            {
+                var reference = await AssetUploads.ImageAsync(baselineClient, "before-plan-cast.png");
+                var proposed = await baselineClient.PostAsJsonAsync("/api/webmcp/scene-blockouts", new
+                {
+                    referenceAssetId = reference.Id, observedReferenceHash = reference.ContentHash,
+                    title = "Before plan casting", summary = "A porter read off the reference.",
+                    items = new object[] { new { role = "Porter", shape = "Person", size = (double[])[0.5, 1.75, 0.3], pose = "Seated" } },
+                    idempotencyKey = "before-plan-cast",
+                });
+                proposed.EnsureSuccessStatusCode();
+                using var envelope = (await proposed.Content.ReadFromJsonAsync<JsonDocument>())!;
+                Assert.True(envelope.RootElement.GetProperty("ok").GetBoolean());
+                planId = envelope.RootElement.GetProperty("data").GetProperty("id").GetGuid();
+            }
+
+            // Reproduce a workstation that recorded v28 and never saw v29.
+            await using (var legacy = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                await legacy.OpenAsync();
+                await using var downgrade = legacy.CreateCommand();
+                downgrade.CommandText = """
+                    DELETE FROM "SchemaMigrations" WHERE "Id" = '20261210-blockout-plan-cast-v29';
+                    ALTER TABLE "SceneBlockoutItems" DROP COLUMN "PlaceholderIdentityMode";
+                    ALTER TABLE "SceneBlockoutItems" DROP COLUMN "PlaceholderCharacterReferenceId";
+                    ALTER TABLE "SceneBlockoutItems" DROP COLUMN "PlaceholderWardrobeReferenceId";
+                    """;
+                await downgrade.ExecuteNonQueryAsync();
+            }
+
+            using (var upgradedFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var upgradedClient = upgradedFactory.CreateClient())
+            {
+                Assert.Equal(HttpStatusCode.OK, (await upgradedClient.GetAsync("/health/ready")).StatusCode);
+                // The plan from before comes back with its porter uncast and seated.
+                var plan = (await upgradedClient.GetFromJsonAsync<SceneBlockoutPlanSummary>($"/api/scene-blockouts/{planId}", web))!;
+                var porter = Assert.Single(plan.Items).Placeholder!;
+                Assert.Equal("Seated", porter.Pose);
+                Assert.Null(porter.IdentityMode);
+                Assert.Null(porter.CharacterReferenceId);
+                Assert.Null(porter.WardrobeReferenceId);
+
+                // It still builds, and a new plan can cast at once.
+                Assert.Equal(HttpStatusCode.OK, (await upgradedClient.PostAsJsonAsync($"/api/scene-blockouts/{planId}/apply", new { sceneName = "Porter" })).StatusCode);
+                var authority = await upgradedClient.PostAsJsonAsync("/api/references", new CreateReferenceRequest(
+                    "Porter", "Character", "The harbour porter.", "Same face in every shot.", "#8ea6cc"));
+                authority.EnsureSuccessStatusCode();
+                var characterId = (await authority.Content.ReadFromJsonAsync<ReferenceSummary>())!.Id;
+                var reference = await AssetUploads.ImageAsync(upgradedClient, "after-plan-cast.png");
+                var cast = await upgradedClient.PostAsJsonAsync("/api/webmcp/scene-blockouts", new
+                {
+                    referenceAssetId = reference.Id, observedReferenceHash = reference.ContentHash,
+                    title = "After plan casting", summary = "The same porter, cast.",
+                    items = new object[] { new { role = "Porter", shape = "Person", size = (double[])[0.5, 1.75, 0.3], identityMode = "Exact character", characterReferenceId = characterId } },
+                    idempotencyKey = "after-plan-cast",
+                });
+                cast.EnsureSuccessStatusCode();
+                using var envelope = (await cast.Content.ReadFromJsonAsync<JsonDocument>())!;
+                Assert.True(envelope.RootElement.GetProperty("ok").GetBoolean(), envelope.RootElement.GetProperty("message").GetString());
+                Assert.Equal(characterId, envelope.RootElement.GetProperty("data").GetProperty("items")[0].GetProperty("placeholder").GetProperty("characterReferenceId").GetString());
+            }
+
+            await using var verified = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            await verified.OpenAsync();
+            await using var ledger = verified.CreateCommand();
+            ledger.CommandText = "SELECT COUNT(*) FROM \"SchemaMigrations\" WHERE \"Id\" = '20261210-blockout-plan-cast-v29';";
+            Assert.Equal(1L, (long)(await ledger.ExecuteScalarAsync() ?? 0L));
+            Assert.NotEmpty(Directory.EnumerateFiles(dataRoot, "*blockout-plan-cast-v29*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StandInJointsV30UpgradesAWorkstationWhosePeopleCannotHoldACustomPose()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-schema-joints", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        var databasePath = Path.Combine(dataRoot, "test.db");
+        var camera = new SceneCameraSummary(0.9, 0.42, 6, [0, 0.5, 0], 38);
+        var lighting = new SceneEnvironmentSummary(2.2, 0.8, 0.9, 1.4);
+        var porter = new ScenePlaceholderSummary("Person", [0.5, 1.75, 0.3], "Seated");
+
+        try
+        {
+            Guid sceneId;
+            var personId = Guid.NewGuid();
+            using (var baselineFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var baselineClient = baselineFactory.CreateClient())
+            {
+                var created = await baselineClient.PostAsJsonAsync("/api/scenes", new { name = "Before joints" });
+                created.EnsureSuccessStatusCode();
+                sceneId = (await created.Content.ReadFromJsonAsync<SceneSummary>())!.Id;
+                (await baselineClient.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(1, "Before joints", camera, lighting,
+                [
+                    new SaveSceneInstanceRequest(personId, null, "Porter", [0, 0.875, 0], [0, 0, 0], [1, 1, 1], porter),
+                ]))).EnsureSuccessStatusCode();
+            }
+
+            // Reproduce a workstation that recorded v29 and never saw v30.
+            await using (var legacy = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                await legacy.OpenAsync();
+                await using var downgrade = legacy.CreateCommand();
+                downgrade.CommandText = """
+                    DELETE FROM "SchemaMigrations" WHERE "Id" = '20261210-stand-in-joint-pose-v30';
+                    ALTER TABLE "SceneInstances" DROP COLUMN "PlaceholderJointsJson";
+                    """;
+                await downgrade.ExecuteNonQueryAsync();
+            }
+
+            using (var upgradedFactory = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var upgradedClient = upgradedFactory.CreateClient())
+            {
+                Assert.Equal(HttpStatusCode.OK, (await upgradedClient.GetAsync("/health/ready")).StatusCode);
+                // The porter from before comes back seated, as a preset.
+                var scene = (await upgradedClient.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!;
+                var person = Assert.Single(scene.Instances, x => x.Id == personId).Placeholder!;
+                Assert.Equal("Seated", person.Pose);
+                Assert.Null(person.Joints);
+
+                // And the upgraded figure can be posed joint by joint at once.
+                var joints = PersonPose.Joints.ToDictionary(x => x, x => PersonPose.PresetTurn("Seated", x).ToArray());
+                joints["neck"] = [0, 0.6, 0];
+                var saved = await upgradedClient.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(scene.Version, scene.Name, camera, lighting,
+                [
+                    new SaveSceneInstanceRequest(personId, null, "Porter", [0, 0.875, 0], [0, 0, 0], [1, 1, 1], porter with { Joints = joints }),
+                ]));
+                Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+                var reopened = (await upgradedClient.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!;
+                Assert.Equal([0, 0.6, 0], Assert.Single(reopened.Instances).Placeholder!.Joints!["neck"]);
+            }
+
+            await using var verified = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            await verified.OpenAsync();
+            await using var ledger = verified.CreateCommand();
+            ledger.CommandText = "SELECT COUNT(*) FROM \"SchemaMigrations\" WHERE \"Id\" = '20261210-stand-in-joint-pose-v30';";
+            Assert.Equal(1L, (long)(await ledger.ExecuteScalarAsync() ?? 0L));
+            Assert.NotEmpty(Directory.EnumerateFiles(dataRoot, "*stand-in-joint-pose-v30*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
 }
