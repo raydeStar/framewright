@@ -542,8 +542,14 @@ audio run (D5); no change to what a follow take sends or how it is reviewed.
 ### Next action
 
 The branch is merged with GitHub's `main` at `c9bac6e` and the full gate
-passed there (B10 row). Pushing it and opening the pull request wait on the
-artist's word.
+passed there (B10 row). At the artist's word it went up as pull request #64
+into `main`, to land there once CI passes. CI's first browser run failed one
+tablet journey (`scene-setup.spec.ts`, the image card's cutout): clicking
+Focus can scroll a tablet's page, so a click at a corner measured beforehand
+missed the stage. `600b2f5` clicks the stage element itself, which brings it
+into view first. The next run's browser job ran out of its 45 minutes because
+the Ubuntu package mirror took 22 minutes to install the browsers; no
+journey had failed by then.
 
 The artist's front-end QA of B01-B10 on this branch (section 6), with no
 provider needed except where it says so.
