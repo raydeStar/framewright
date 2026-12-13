@@ -17,6 +17,41 @@ artifacts under an ignored workstation directory. Existing MiniMax-generated or
 imported audio remains playable in Assets and on the Music lane, but it does not
 gain composition metadata retroactively.
 
+## Listening in Assets
+
+Open a rendered song in **Assets → Audio**. **Change cover** links an image from
+the same project to this recording. Import new artwork into the library first.
+Recordings that share a cover appear together under **Tracks**. For imported
+audio, choose **Music player & cover art** in the inspector. **Review & details**
+keeps review decisions, placements and time-pinned feedback on the same audio
+clock. Saving a cover or a listening cue does not render, approve or replace audio.
+
+Select a line, a section or a bar to seek. Scrolling the guide pauses automatic
+scrolling. **Follow** resumes it. The moving strip reads the written lead
+melody and chords of the matching render revision. It uses the instrumental
+voice during vocal rests. This is a guide to the score with approximate timing.
+The actual performance may stretch phrases or skip bars. Unrecognized notation
+keeps the section text and the downloadable ABC source.
+
+**Review & details → Add a listening cue** stamps the playhead into the existing
+Notes field. Choose **Save details** to keep the edit. You can also paste
+line-timed LRC text into Notes, alongside ordinary prose.
+
+```text
+Listen for the return of the opening piano.
+[00:00.00]#1 Intro
+[00:12.45]#2 Verse
+[00:12.45]The morning train is late again
+[00:15.60]And I have time to spare
+[00:19.00]
+[00:26.20]★ Piano returns
+```
+
+- A star marks a highlight that seeks and plays. A timestamp alone clears the active lyric for a break.
+- Numbered chapter cues pin sections in written order, starting at 1. Use the end time of the recording for a final section omitted in performance. Unpinned spans are divided by bar count.
+- Timed lyrics take precedence over written lyrics. With only written lyrics the player labels the timing as estimated. Instrumentals have no empty lyric tab.
+- The existing 2,000-character Notes limit applies. There is no audio upload for analysis. The browser draws a waveform locally for decodable files up to six minutes and 48 MiB. Other files retain a seek bar.
+
 ## What is stored
 
 Each composition revision preserves:
