@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowLeft, ArrowRight, BadgeCheck, Box, Check, CheckSquare, Clapperboard, Download, Folder, FolderOpen, GitCompare, Grid2X2, Image, ImagePlus, Library, List, ListChecks, LoaderCircle, Music2, PackageCheck, Pause, PenLine, Play, Plus, Search, SlidersHorizontal, Sparkles, Upload, Video, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
+import { trackTitle } from '../musicGuide'
+import MusicPlayer, { CueTools, type Listening } from './MusicPlayer'
 import ModelFromReference from './ModelFromReference'
 import CutOutPicture from './CutOutPicture'
 import NewAnglePicture from './NewAnglePicture'
@@ -61,6 +63,8 @@ export default function AssetWorkspace({ studio, initialAssetId, initialRoute = 
     if (next.has(assetId)) next.delete(assetId); else next.add(assetId)
     return next
   })
+  const [listeningId, setListeningId] = useState<string>()
+  const [autoStart, setAutoStart] = useState<string>()
   const [selectedId, setSelectedId] = useState<string | undefined>(initialAssetId ?? initialRoute.assetId)
   // The address follows the library, so a refresh comes back to this view,
   // filter and open asset rather than the front page.
@@ -126,6 +130,7 @@ export default function AssetWorkspace({ studio, initialAssetId, initialRoute = 
     }).catch(reason => setError(reason instanceof Error ? reason.message : 'Could not refresh generated assets.'))
   }, [onToast, refresh, studio.jobs])
 
+  const images = useMemo(() => new Map(assets.filter(a => a.kind === 'Image').map(a => [a.id, a])), [assets])
   const selected = assets.find(asset => asset.id === selectedId)
   const libraryAssets = useMemo(() => assets.filter(asset => !asset.revisionFamilyId || asset.isCurrentRevision), [assets])
   // Each card's newest revision: what "Newest" sorts by and the date a card shows.
@@ -261,7 +266,7 @@ export default function AssetWorkspace({ studio, initialAssetId, initialRoute = 
   // it came from, so Back returns there rather than to the grid.
   const [cameFrom, setCameFrom] = useState<string>()
   const openLinked = (assetId: string) => { setCameFrom(selectedId); setSelectedId(assetId) }
-  const closeAsset = () => { director.onDirectorMode(false); setSelectedId(cameFrom); setCameFrom(undefined) }
+  const closeAsset = () => { setListeningId(undefined); setAutoStart(undefined); director.onDirectorMode(false); setSelectedId(cameFrom); setCameFrom(undefined) }
   // Quick review from a kind's view (Models, say) reviews that kind alone.
   const reviewKind = reviewKindOfView(view)
   const pendingCount = reviewQueue(assets, 'Pending', undefined, reviewKind).length
@@ -269,6 +274,15 @@ export default function AssetWorkspace({ studio, initialAssetId, initialRoute = 
     library={assets} onOpenAsset={openLinked} stepper={stepper} revisionSignal={revisionSignal} />
   if (selected?.kind === 'Image') return <ImageRevisionWorkspace key={selected.id} {...director} asset={selected} onJobQueued={onJobQueued} collections={collections} shots={studio.shots} references={generationReferences} onBack={closeAsset} onOpenGeneration={onOpenGeneration} onChanged={announce} onEditAuthority={onEditAuthority}
     library={assets} onOpenAsset={openLinked} stepper={stepper} />
+  const listening = selected?.kind === 'Audio' && (selected.source === 'YuE2 music' || selected.referenceAssetId || listeningId === selected.id || /^\[\d+:[0-5]\d/m.test(selected.notes))
+  const inspector = selected && <AssetInspector key={selected.id} {...director}
+    onListen={() => setListeningId(selected.id)}
+    listening={listening ? {
+      assets, autoStart: autoStart === selected.id,
+      onCover: updated => { setAssets(current => current.map(a => a.id === updated.id ? updated : a)); setListeningId(updated.id); onToast('Cover art saved.') },
+      onSwitch: (id, play) => { setAutoStart(play ? id : undefined); setListeningId(id); setSelectedId(id) },
+    } : undefined} asset={selected} collections={collections} onReviewed={async (updated, message) => { setAssets(current => current.map(item => item.id === updated.id ? updated : item)); await announce(message) }} placements={placements.filter(item => item.assetId === selected.id)} originJob={studio.jobs.find(job => job.outputAssetId === selected.id && job.workType === 'Shot')} shots={studio.shots} onClose={closeAsset} onSaved={updated => { setAssets(current => current.map(item => item.id === updated.id ? updated : item)); void announce(`${updated.displayName} metadata saved.`).catch(() => setError('Details saved. Reload to refresh the library.')) }} onPlacementsChanged={() => void refresh()} onOpenGeneration={() => onOpenGeneration({ id: crypto.randomUUID(), name: `${selected.displayName} variation`, initialPrompt: `Create a new reusable variation of ${selected.displayName}. Preserve its defining identity and design while following my composition notes.`, route: 'fast', underlayAssetId: selected.id, references: generationReferences, revisionFamilyId: selected.revisionFamilyId, parentAssetId: selected.id })} onOpenSequence={onOpenSequence} />
+  if (listening) return <main className="workspace listening-workspace">{inspector}</main>
   // After the full views, so "Full inspection" from quick review opens one and
   // its back button lands in quick review again.
   if (reviewing) return <QuickReviewWorkspace assets={assets} kind={reviewKind} onKind={kind => setView(viewOfReviewKind(kind))} session={reviewSession.current} onSession={keepReviewSession}
@@ -331,10 +345,10 @@ export default function AssetWorkspace({ studio, initialAssetId, initialRoute = 
           <button type="button" className="secondary compact" disabled={picked.size === 0} onClick={() => setPicked(new Set())}>Clear</button>
         </div>}
         {loading ? <div className="asset-loading"><LoaderCircle className="spin" /><span>Opening the media pool…</span></div> : view === 'authorities' ? <AuthorityLibrary references={studio.references} query={normalized} onEdit={onEditAuthority} /> : visible.length === 0 ? <AssetEmpty view={view} query={query} onCreate={() => setCreateOpen(true)} onImport={() => fileRef.current?.click()} /> : <div className={`asset-items ${layout}`}>
-          {visible.map(asset => <AssetCard key={asset.id} asset={asset} newest={newestRevisionOf(asset, newest)} usage={usage.get(asset.id)} hasPoster={postered.has(asset.id)} selected={selectedId === asset.id} onSelect={() => setSelectedId(asset.id)} onDirect={() => { setSelectedId(asset.id); director.onDirectorMode(true) }} pickable={selecting} picked={picked.has(asset.id)} onPick={() => togglePicked(asset.id)} />)}
+          {visible.map(asset => <AssetCard key={asset.id} asset={asset} cover={asset.kind === 'Audio' && asset.referenceAssetId ? images.get(asset.referenceAssetId) : undefined} newest={newestRevisionOf(asset, newest)} usage={usage.get(asset.id)} hasPoster={postered.has(asset.id)} selected={selectedId === asset.id} onSelect={() => setSelectedId(asset.id)} onDirect={() => { setSelectedId(asset.id); director.onDirectorMode(true) }} pickable={selecting} picked={picked.has(asset.id)} onPick={() => togglePicked(asset.id)} />)}
         </div>}
       </section>
-      {selected && <AssetInspector {...director} asset={selected} collections={collections} onReviewed={async (updated, message) => { setAssets(current => current.map(item => item.id === updated.id ? updated : item)); await announce(message) }} placements={placements.filter(item => item.assetId === selected.id)} originJob={studio.jobs.find(job => job.outputAssetId === selected.id && job.workType === 'Shot')} shots={studio.shots} onClose={closeAsset} onSaved={updated => { setAssets(current => current.map(item => item.id === updated.id ? updated : item)); void refresh(); onToast(`${updated.displayName} metadata saved.`) }} onPlacementsChanged={() => void refresh()} onOpenGeneration={() => onOpenGeneration({ id: crypto.randomUUID(), name: `${selected.displayName} variation`, initialPrompt: `Create a new reusable variation of ${selected.displayName}. Preserve its defining identity and design while following my composition notes.`, route: 'fast', underlayAssetId: selected.id, references: generationReferences, revisionFamilyId: selected.revisionFamilyId, parentAssetId: selected.id })} onOpenSequence={onOpenSequence} />}
+      {inspector}
     </div>
     {createOpen && <CreateAssetLauncher references={generationReferences} onOpenMusic={studio.shots.length > 0 ? () => { setCreateOpen(false); onOpenSequence() } : undefined} onClose={() => setCreateOpen(false)} onImport={() => { setCreateOpen(false); fileRef.current?.click() }} onOpenGeneration={draft => { setCreateOpen(false); onOpenGeneration(draft) }} onJobQueued={onJobQueued} />}
     {shipping && <ShipDialog source={shipping} onClose={() => setShipping(undefined)} onShipped={message => { onToast(message); void refresh() }} />}
@@ -342,14 +356,15 @@ export default function AssetWorkspace({ studio, initialAssetId, initialRoute = 
   </main>
 }
 
-function AssetCard({ asset, newest, usage, hasPoster, selected, onSelect, onDirect, pickable, picked, onPick }: { asset: AssetSummary; newest: NewestRevision; usage?: AssetUsageSummary; hasPoster: boolean; selected: boolean; onSelect: () => void; onDirect: () => void; pickable: boolean; picked: boolean; onPick: () => void }) {
+function AssetCard({ asset, cover, newest, usage, hasPoster, selected, onSelect, onDirect, pickable, picked, onPick }: { asset: AssetSummary; cover?: AssetSummary; newest: NewestRevision; usage?: AssetUsageSummary; hasPoster: boolean; selected: boolean; onSelect: () => void; onDirect: () => void; pickable: boolean; picked: boolean; onPick: () => void }) {
   const [playing, setPlaying] = useState(false)
+  const label = (asset.kind === 'Audio' && trackTitle(asset.notes)) || asset.displayName
   return <article className={`asset-card ${selected ? 'selected' : ''}${picked ? ' picked' : ''}`} draggable={!asset.isArchived} onDragStart={event => { event.dataTransfer.setData('text/asset-id', asset.id); event.dataTransfer.effectAllowed = 'move' }}>
     {pickable && <label className="asset-card-pick"><input type="checkbox" checked={picked} onChange={onPick} aria-label={`Select ${asset.displayName}`} /></label>}
-    <button className="asset-card-open" onClick={onSelect} aria-label={`Open ${asset.displayName}`}>
-      <div className={`asset-thumbnail ${asset.kind.toLowerCase()}`}>{asset.kind === 'Image' ? <img src={asset.contentUrl} alt="" /> : asset.kind === 'Video' ? <video src={asset.contentUrl} muted preload="metadata" /> : asset.kind === 'Model' ? (hasPoster ? <img src={`/api/assets/${asset.id}/poster`} alt="" /> : <Box size={26} />) : <><Music2 /><div className="asset-wave">{[2,5,3,7,4,8,3,6,2,5,7,3].map((height, index) => <i key={index} style={{ height: `${height * 8}%` }} />)}</div></>}<span>{asset.kind}</span></div>
+    <button className="asset-card-open" onClick={onSelect} aria-label={`Open ${label}`}>
+      <div className={`asset-thumbnail ${asset.kind.toLowerCase()}`}>{asset.kind === 'Image' ? <img src={asset.contentUrl} alt="" /> : asset.kind === 'Video' ? <video src={asset.contentUrl} muted preload="metadata" /> : asset.kind === 'Model' ? (hasPoster ? <img src={`/api/assets/${asset.id}/poster`} alt="" /> : <Box size={26} />) : cover ? <img className="record-card-cover" src={cover.contentUrl} alt="" loading="lazy" /> : <><Music2 /><div className="asset-wave">{[2,5,3,7,4,8,3,6,2,5,7,3].map((height, index) => <i key={index} style={{ height: `${height * 8}%` }} />)}</div></>}<span>{asset.kind}</span></div>
       <div className="asset-card-copy">
-        <strong title={asset.displayName}>{asset.displayName}</strong>
+        <strong title={asset.displayName}>{label}</strong>
         <small>{describeAsset(asset)}</small>
         {/* When its newest revision was made: what Newest sorts by. A stack
             says which revision that was, which need not be the one shown. */}
@@ -445,9 +460,10 @@ function ImageRevisionWorkspace({ asset, collections, shots, references, onBack,
   </main>
 }
 
-function AssetInspector({ asset, collections, placements, originJob, shots, onClose, onSaved, onReviewed, onPlacementsChanged, onOpenGeneration, onOpenSequence, ...director }: AssetDirectorControls & { asset: AssetSummary; collections: AssetCollectionSummary[]; placements: AssetPlacementSummary[]; originJob?: JobSummary; shots: ShotSummary[]; onClose: () => void; onSaved: (asset: AssetSummary) => void; onReviewed: (asset: AssetSummary, message: string) => Promise<void>; onPlacementsChanged: () => void; onOpenGeneration: () => void; onOpenSequence: () => void }) {
+function AssetInspector({ asset, listening, onListen, collections, placements, originJob, shots, onClose, onSaved, onReviewed, onPlacementsChanged, onOpenGeneration, onOpenSequence, ...director }: AssetDirectorControls & { asset: AssetSummary; listening?: Listening; onListen: () => void; collections: AssetCollectionSummary[]; placements: AssetPlacementSummary[]; originJob?: JobSummary; shots: ShotSummary[]; onClose: () => void; onSaved: (asset: AssetSummary) => void; onReviewed: (asset: AssetSummary, message: string) => Promise<void>; onPlacementsChanged: () => void; onOpenGeneration: () => void; onOpenSequence: () => void }) {
   const [name, setName] = useState(asset.displayName); const [collectionId, setCollectionId] = useState(asset.collectionId ?? ''); const [tagText, setTagText] = useState(asset.tags.join(', ')); const [notes, setNotes] = useState(asset.notes); const [shotId, setShotId] = useState(shots[0]?.id ?? ''); const [busy, setBusy] = useState(false); const [error, setError] = useState<string>()
-  useEffect(() => { setName(asset.displayName); setCollectionId(asset.collectionId ?? ''); setTagText(asset.tags.join(', ')); setNotes(asset.notes); setError(undefined) }, [asset])
+  const savedTags = asset.tags.join(', ')
+  useEffect(() => { setName(asset.displayName); setCollectionId(asset.collectionId ?? ''); setTagText(savedTags); setNotes(asset.notes); setError(undefined) }, [asset.displayName, asset.collectionId, asset.notes, savedTags])
   useAssetDirectorView(asset, director)
   // The player a timed note is read from and sent back to.
   const media = useRef<HTMLMediaElement | null>(null)
@@ -457,12 +473,14 @@ function AssetInspector({ asset, collections, placements, originJob, shots, onCl
   const save = async () => { setBusy(true); setError(undefined); try { onSaved(await studioApi.updateAsset(asset.id, { displayName: name.trim(), collectionId: collectionId || undefined, tags, notes })) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save asset details.') } finally { setBusy(false) } }
   const place = async () => { if (!shotId) return; setBusy(true); setError(undefined); try { const role = asset.kind === 'Image' ? 'Image guide' : asset.kind === 'Video' ? 'Video take' : 'Audio cue'; await studioApi.placeAsset(asset.id, shotId, role); onPlacementsChanged() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not add this asset to the shot.') } finally { setBusy(false) } }
   const archive = async () => { setBusy(true); try { onSaved(asset.isArchived ? await studioApi.restoreAsset(asset.id) : await studioApi.archiveAsset(asset.id)); onClose() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update archive state.') } finally { setBusy(false) } }
-  return <aside className="asset-inspector" aria-label={`${asset.displayName} details`}>
-    <header><span><small>{asset.kind} · {asset.source}</small><strong>{asset.displayName}</strong></span><DirectorModeButton active={director.directorMode} onClick={() => director.onDirectorMode(!director.directorMode)} /><button onClick={onClose} aria-label="Close asset details"><X /></button></header>
-    <div className="asset-inspector-scroll">
-      <div className={`asset-preview ${asset.kind.toLowerCase()}`}>{asset.kind === 'Image' ? <img src={asset.contentUrl} alt={asset.displayName} /> : asset.kind === 'Video' ? <video ref={element => { media.current = element }} controls src={asset.contentUrl} data-testid="asset-player" onLoadedMetadata={event => setMediaLength(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : undefined)} /> : <audio ref={element => { media.current = element }} controls src={asset.contentUrl} data-testid="asset-player" onLoadedMetadata={event => setMediaLength(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : undefined)} />}</div>
-      <ReviewDecisionPanel asset={asset} onDecided={onReviewed} />
-      {asset.kind !== 'Image' && <AssetNotesPanel assetId={asset.id}
+  const [draftNote, setDraftNote] = useState(false)
+  const [draftReason, setDraftReason] = useState(false)
+  const [draftCue, setDraftCue] = useState(false)
+  const dirty = draftNote || draftReason || draftCue || name !== asset.displayName || tagText !== savedTags ||
+    notes !== asset.notes || collectionId !== (asset.collectionId ?? '')
+  const details = <>
+      <ReviewDecisionPanel asset={asset} onDecided={onReviewed} onDraftChange={setDraftReason} />
+      {asset.kind !== 'Image' && <AssetNotesPanel assetId={asset.id} onDraftChange={setDraftNote}
         capture={() => media.current ? { timeSeconds: Math.round(media.current.currentTime * 1000) / 1000 } : undefined}
         attachLabel="Attach to this moment"
         duration={mediaLength ?? asset.durationSeconds ?? undefined}
@@ -470,6 +488,7 @@ function AssetInspector({ asset, collections, placements, originJob, shots, onCl
       <label>Name<input value={name} maxLength={120} onChange={event => setName(event.target.value)} /></label>
       <label>Collection<select value={collectionId} onChange={event => setCollectionId(event.target.value)}><option value="">Unfiled</option>{collections.map(collection => <option key={collection.id} value={collection.id}>{collection.name}</option>)}</select></label>
       <label>Tags <small>comma separated</small><input value={tagText} onChange={event => setTagText(event.target.value)} placeholder="character, exterior, tension" /></label>
+      {asset.kind === 'Audio' && <CueTools time={() => media.current?.currentTime ?? 0} notes={notes} change={setNotes} onDraftChange={setDraftCue}/>}
       <label>Notes<textarea value={notes} maxLength={2000} onChange={event => setNotes(event.target.value)} placeholder="Usage, licensing, continuity, or editorial notes" /></label>
       <dl className="asset-facts"><div><dt>Source file</dt><dd>{asset.originalFileName}</dd></div><div><dt>Size</dt><dd>{formatSize(asset.bytes)}</dd></div>{asset.width && <div><dt>Dimensions</dt><dd>{asset.width} × {asset.height}</dd></div>}{asset.durationSeconds && <div><dt>Duration</dt><dd>{formatDuration(asset.durationSeconds)}</dd></div>}<div><dt>Content ID</dt><dd>{asset.contentHash.slice(0, 12)}…</dd></div></dl>
       <button className="primary asset-save" onClick={() => void save()} disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save details'}</button>
@@ -479,6 +498,20 @@ function AssetInspector({ asset, collections, placements, originJob, shots, onCl
       </section>
       <button className="asset-archive" onClick={() => void archive()} disabled={busy}><Archive size={15} />{asset.isArchived ? 'Restore to library' : 'Archive asset'}</button>
       {error && <p className="form-error" role="alert">{error}</p>}
+  </>
+  if (listening) return <aside className="record-inspector" aria-label={`${asset.displayName} details`}>
+    <MusicPlayer {...listening} asset={asset} media={media} details={details} onDuration={setMediaLength} onClose={onClose}
+      dirty={dirty}
+      directorMode={director.directorMode} onDirectorMode={director.onDirectorMode}/>
+  </aside>
+  return <aside className="asset-inspector" aria-label={`${asset.displayName} details`}>
+    <header><span><small>{asset.kind} · {asset.source}</small><strong>{asset.displayName}</strong></span><DirectorModeButton active={director.directorMode} onClick={() => director.onDirectorMode(!director.directorMode)} /><button onClick={onClose} aria-label="Close asset details"><X /></button></header>
+    <div className="asset-inspector-scroll">
+      <div className={`asset-preview ${asset.kind.toLowerCase()}`}>{asset.kind === 'Image' ? <img src={asset.contentUrl} alt={asset.displayName} /> : asset.kind === 'Video' ? <video ref={element => { media.current = element }} controls src={asset.contentUrl} data-testid="asset-player" onLoadedMetadata={event => setMediaLength(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : undefined)} /> : <audio ref={element => { media.current = element }} controls src={asset.contentUrl} data-testid="asset-player" onLoadedMetadata={event => setMediaLength(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : undefined)} />}</div>
+      {asset.kind === 'Audio' && <button type="button" className="secondary" onClick={() => {
+        if (!dirty || window.confirm('Discard unsaved details and open the player?')) onListen()
+      }}><Music2 size={16}/>Music player &amp; cover art</button>}
+      {details}
     </div>
   </aside>
 }
