@@ -254,6 +254,15 @@ test('music player retains a chosen cover, follows timed lyrics and uses the sam
   await page.getByRole('button', { name: 'Review & details' }).click()
   const review = page.getByTestId('asset-notes')
   await review.getByTestId('asset-note-text').fill('Keep the second beat.')
+  await page.getByRole('button', { name: 'Review & details' }).click()
+  await page.locator('.record-lyric').first().click()
+  const leave = page.waitForEvent('dialog')
+  const returnToLibrary = page.getByRole('button', { name: 'Asset library', exact: true }).click()
+  const prompt = await leave
+  await prompt.dismiss()
+  await returnToLibrary
+  await page.getByRole('button', { name: 'Review & details' }).click()
+  await expect(review.getByTestId('asset-note-text')).toHaveValue('Keep the second beat.')
   await review.getByTestId('asset-note-add').click()
   await expect(review.getByTestId('asset-note')).toContainText('At 0:01.2')
   await page.getByRole('button', { name: 'Review & details' }).click()

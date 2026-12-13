@@ -156,8 +156,12 @@ function Chapter({ part, active, jump }: { part: Passage; active: boolean; jump:
   </button>
 }
 
-export function CueTools({ time, notes, change }: { time: () => number; notes: string; change: (notes: string) => void }) {
+export function CueTools({ time, notes, change, onDraftChange }: {
+  time: () => number; notes: string; change: (notes: string) => void; onDraftChange: (dirty: boolean) => void
+}) {
   const [value, setValue] = useState('')
+  const hasDraft = !!value.trim()
+  useEffect(() => { onDraftChange(hasDraft) }, [hasDraft, onDraftChange])
   const [mode, setMode] = useState('★ ')
   const line = mode + value.trim()
   const tooLong = notes.length + line.length + 11 > 2000
@@ -298,7 +302,9 @@ export default function MusicPlayer({ asset, assets, autoStart, onSwitch, onCove
           </div>}
         </section>
       </div>
-      {edit && !directorMode && <div className="record-details asset-inspector-scroll">{details}</div>}
+      {/* Closing the drawer to seek must preserve the comment and the
+          moment captured when its author started typing. */}
+      <div hidden={!edit || directorMode} className="record-details asset-inspector-scroll">{details}</div>
     </div>
     {picker && <ChooseCover asset={asset} assets={assets} done={onCover} close={() => setPicker(false)}/>}
   </div>

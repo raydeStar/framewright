@@ -473,9 +473,14 @@ function AssetInspector({ asset, listening, onListen, collections, placements, o
   const save = async () => { setBusy(true); setError(undefined); try { onSaved(await studioApi.updateAsset(asset.id, { displayName: name.trim(), collectionId: collectionId || undefined, tags, notes })) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save asset details.') } finally { setBusy(false) } }
   const place = async () => { if (!shotId) return; setBusy(true); setError(undefined); try { const role = asset.kind === 'Image' ? 'Image guide' : asset.kind === 'Video' ? 'Video take' : 'Audio cue'; await studioApi.placeAsset(asset.id, shotId, role); onPlacementsChanged() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not add this asset to the shot.') } finally { setBusy(false) } }
   const archive = async () => { setBusy(true); try { onSaved(asset.isArchived ? await studioApi.restoreAsset(asset.id) : await studioApi.archiveAsset(asset.id)); onClose() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update archive state.') } finally { setBusy(false) } }
+  const [draftNote, setDraftNote] = useState(false)
+  const [draftReason, setDraftReason] = useState(false)
+  const [draftCue, setDraftCue] = useState(false)
+  const dirty = draftNote || draftReason || draftCue || name !== asset.displayName || tagText !== savedTags ||
+    notes !== asset.notes || collectionId !== (asset.collectionId ?? '')
   const details = <>
-      <ReviewDecisionPanel asset={asset} onDecided={onReviewed} />
-      {asset.kind !== 'Image' && <AssetNotesPanel assetId={asset.id}
+      <ReviewDecisionPanel asset={asset} onDecided={onReviewed} onDraftChange={setDraftReason} />
+      {asset.kind !== 'Image' && <AssetNotesPanel assetId={asset.id} onDraftChange={setDraftNote}
         capture={() => media.current ? { timeSeconds: Math.round(media.current.currentTime * 1000) / 1000 } : undefined}
         attachLabel="Attach to this moment"
         duration={mediaLength ?? asset.durationSeconds ?? undefined}
@@ -483,7 +488,7 @@ function AssetInspector({ asset, listening, onListen, collections, placements, o
       <label>Name<input value={name} maxLength={120} onChange={event => setName(event.target.value)} /></label>
       <label>Collection<select value={collectionId} onChange={event => setCollectionId(event.target.value)}><option value="">Unfiled</option>{collections.map(collection => <option key={collection.id} value={collection.id}>{collection.name}</option>)}</select></label>
       <label>Tags <small>comma separated</small><input value={tagText} onChange={event => setTagText(event.target.value)} placeholder="character, exterior, tension" /></label>
-      {asset.kind === 'Audio' && <CueTools time={() => media.current?.currentTime ?? 0} notes={notes} change={setNotes}/>}
+      {asset.kind === 'Audio' && <CueTools time={() => media.current?.currentTime ?? 0} notes={notes} change={setNotes} onDraftChange={setDraftCue}/>}
       <label>Notes<textarea value={notes} maxLength={2000} onChange={event => setNotes(event.target.value)} placeholder="Usage, licensing, continuity, or editorial notes" /></label>
       <dl className="asset-facts"><div><dt>Source file</dt><dd>{asset.originalFileName}</dd></div><div><dt>Size</dt><dd>{formatSize(asset.bytes)}</dd></div>{asset.width && <div><dt>Dimensions</dt><dd>{asset.width} × {asset.height}</dd></div>}{asset.durationSeconds && <div><dt>Duration</dt><dd>{formatDuration(asset.durationSeconds)}</dd></div>}<div><dt>Content ID</dt><dd>{asset.contentHash.slice(0, 12)}…</dd></div></dl>
       <button className="primary asset-save" onClick={() => void save()} disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save details'}</button>
@@ -496,14 +501,16 @@ function AssetInspector({ asset, listening, onListen, collections, placements, o
   </>
   if (listening) return <aside className="record-inspector" aria-label={`${asset.displayName} details`}>
     <MusicPlayer {...listening} asset={asset} media={media} details={details} onDuration={setMediaLength} onClose={onClose}
-      dirty={name !== asset.displayName || tagText !== savedTags || notes !== asset.notes || collectionId !== (asset.collectionId ?? '')}
+      dirty={dirty}
       directorMode={director.directorMode} onDirectorMode={director.onDirectorMode}/>
   </aside>
   return <aside className="asset-inspector" aria-label={`${asset.displayName} details`}>
     <header><span><small>{asset.kind} · {asset.source}</small><strong>{asset.displayName}</strong></span><DirectorModeButton active={director.directorMode} onClick={() => director.onDirectorMode(!director.directorMode)} /><button onClick={onClose} aria-label="Close asset details"><X /></button></header>
     <div className="asset-inspector-scroll">
       <div className={`asset-preview ${asset.kind.toLowerCase()}`}>{asset.kind === 'Image' ? <img src={asset.contentUrl} alt={asset.displayName} /> : asset.kind === 'Video' ? <video ref={element => { media.current = element }} controls src={asset.contentUrl} data-testid="asset-player" onLoadedMetadata={event => setMediaLength(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : undefined)} /> : <audio ref={element => { media.current = element }} controls src={asset.contentUrl} data-testid="asset-player" onLoadedMetadata={event => setMediaLength(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : undefined)} />}</div>
-      {asset.kind === 'Audio' && <button type="button" className="secondary" onClick={onListen}><Music2 size={16}/>Music player &amp; cover art</button>}
+      {asset.kind === 'Audio' && <button type="button" className="secondary" onClick={() => {
+        if (!dirty || window.confirm('Discard unsaved details and open the player?')) onListen()
+      }}><Music2 size={16}/>Music player &amp; cover art</button>}
       {details}
     </div>
   </aside>
