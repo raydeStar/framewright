@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readBook, stamp, clock, scoreFor, readBars, musicGuide, nowPlaying } from '../src/musicGuide.ts'
+import { trackTitle, readBook, stamp, clock, scoreFor, readBars, musicGuide, nowPlaying } from '../src/musicGuide.ts'
 import type { MusicCompositionRevisionSummary, MusicCompositionSummary } from '../src/types.ts'
 
 const abc = 'X:1\nM:4/4\nL:1/32\nK:Dm\nV: Vocal\n"Dm"z32|"Bb"B8=B8B8z8|\nV: Ins\nD4F4A8d8^c8|z32|\n'
@@ -26,6 +26,10 @@ test('timestamped lyric lines, breaks, chapters and listening cues stay distinct
   assert.equal(guide.moments[0].text,'Drop')
   assert.equal(stamp(59.999),'[01:00.00]')
   assert.equal(clock(61.9),'1:01')
+  const description = '[ti:04 · Prelude]\r\nThe short take.'
+  assert.equal(trackTitle(description),'04 · Prelude')
+  assert.equal(readBook(description,40).description,'The short take.')
+  assert.equal(trackTitle('A note [ti:04]'),undefined)
 })
 
 test('melody chooses the sung part or the instrumental on a rest and respects accidentals', () => {

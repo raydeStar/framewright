@@ -109,3 +109,32 @@ dialog.studio-dialog.record-picker[open] {display:block;margin:auto;height:auto;
   .record-tabs button.record-follow {padding-inline:6px}
   .record-guide {height:485px}
 }
+
+/* Keep transport and score in view on laptop screens as well as tall monitors. */
+.record-view .record-cover-action {padding-inline:11px}
+.record-view .record-cover-action svg {margin:0}
+@media (max-height:910px) {
+  .record-content {padding-block:17px;gap:4vw}
+  .record-deck {gap:12px}
+  .record-sleeve {width:min(100%,40vh)}
+  .record-info h1 {font-size:clamp(24px,2.4vw,36px);margin:6px 0}
+  .record-desc {font-size:14px}
+  .record-guide {gap:10px}
+  .record-star {margin-top:4px}
+  .record-seek {height:44px}
+}
+@media (max-height:790px) {
+  .record-sleeve {width:min(100%,35vh)}
+  .record-content {padding-block:14px}
+  .record-controls .record-play {height:48px;width:48px}
+  .record-times {margin:3px 0}
+  .record-view > header {min-height:50px;padding-block:5px}
+  .record-score {padding-top:10px;gap:5px}
+  .record-roll button svg {height:55px}
+  .record-info h1 {font-size:26px}
+}
+@media (max-height:690px) {
+  .record-sleeve {width:min(100%,29vh)}
+  .record-deck {gap:8px}
+  .record-seek {height:34px}
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowLeft, ArrowRight, BadgeCheck, Box, Check, CheckSquare, Clapperboard, Download, Folder, FolderOpen, GitCompare, Grid2X2, Image, ImagePlus, Library, List, ListChecks, LoaderCircle, Music2, PackageCheck, Pause, PenLine, Play, Plus, Search, SlidersHorizontal, Sparkles, Upload, Video, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
+import { trackTitle } from '../musicGuide'
 import MusicPlayer, { CueTools, type Listening } from './MusicPlayer'
 import ModelFromReference from './ModelFromReference'
 import CutOutPicture from './CutOutPicture'
@@ -357,12 +358,13 @@ export default function AssetWorkspace({ studio, initialAssetId, initialRoute = 
 
 function AssetCard({ asset, cover, newest, usage, hasPoster, selected, onSelect, onDirect, pickable, picked, onPick }: { asset: AssetSummary; cover?: AssetSummary; newest: NewestRevision; usage?: AssetUsageSummary; hasPoster: boolean; selected: boolean; onSelect: () => void; onDirect: () => void; pickable: boolean; picked: boolean; onPick: () => void }) {
   const [playing, setPlaying] = useState(false)
+  const label = (asset.kind === 'Audio' && trackTitle(asset.notes)) || asset.displayName
   return <article className={`asset-card ${selected ? 'selected' : ''}${picked ? ' picked' : ''}`} draggable={!asset.isArchived} onDragStart={event => { event.dataTransfer.setData('text/asset-id', asset.id); event.dataTransfer.effectAllowed = 'move' }}>
     {pickable && <label className="asset-card-pick"><input type="checkbox" checked={picked} onChange={onPick} aria-label={`Select ${asset.displayName}`} /></label>}
-    <button className="asset-card-open" onClick={onSelect} aria-label={`Open ${asset.displayName}`}>
+    <button className="asset-card-open" onClick={onSelect} aria-label={`Open ${label}`}>
       <div className={`asset-thumbnail ${asset.kind.toLowerCase()}`}>{asset.kind === 'Image' ? <img src={asset.contentUrl} alt="" /> : asset.kind === 'Video' ? <video src={asset.contentUrl} muted preload="metadata" /> : asset.kind === 'Model' ? (hasPoster ? <img src={`/api/assets/${asset.id}/poster`} alt="" /> : <Box size={26} />) : cover ? <img className="record-card-cover" src={cover.contentUrl} alt="" loading="lazy" /> : <><Music2 /><div className="asset-wave">{[2,5,3,7,4,8,3,6,2,5,7,3].map((height, index) => <i key={index} style={{ height: `${height * 8}%` }} />)}</div></>}<span>{asset.kind}</span></div>
       <div className="asset-card-copy">
-        <strong title={asset.displayName}>{asset.displayName}</strong>
+        <strong title={asset.displayName}>{label}</strong>
         <small>{describeAsset(asset)}</small>
         {/* When its newest revision was made: what Newest sorts by. A stack
             says which revision that was, which need not be the one shown. */}

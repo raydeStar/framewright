@@ -38,6 +38,7 @@ Notes field. Choose **Save details** to keep the edit. You can also paste
 line-timed LRC text into Notes, alongside ordinary prose.
 
 ```text
+[ti:04 · The platform]
 Listen for the return of the opening piano.
 [00:00.00]#1 Intro
 [00:12.45]#2 Verse
@@ -47,6 +48,7 @@ Listen for the return of the opening piano.
 [00:26.20]★ Piano returns
 ```
 
+- An optional LRC title (`[ti:Title]`) labels the card and the player while preserving the file and asset names.
 - A star marks a highlight that seeks and plays. A timestamp alone clears the active lyric for a break.
 - Numbered chapter cues pin sections in written order, starting at 1. Use the end time of the recording for a final section omitted in performance. Unpinned spans are divided by bar count.
 - Timed lyrics take precedence over written lyrics. With only written lyrics the player labels the timing as estimated. Instrumentals have no empty lyric tab.

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, ImagePlus, ListMusic, Music2, Pause, Play, Repeat1, Star, X } from 'lucide-react'
 import type { AssetSummary, MusicCompositionRevisionSummary } from '../types'
 import { studioApi } from '../api'
-import { clock, musicGuide, nowPlaying, readBook, scoreFor, stamp, type Passage } from '../musicGuide'
+import { clock, musicGuide, nowPlaying, readBook, scoreFor, stamp, trackTitle, type Passage } from '../musicGuide'
 import Dialog from './Dialog'
 import { DirectorModeButton } from './AssetDirectorMode'
 import './musicPlayer.css'
@@ -150,7 +150,7 @@ function FollowList({ index, follow, items, onBrowse }: { index: number; follow:
 function Chapter({ part, active, jump }: { part: Passage; active: boolean; jump: (at: number) => void }) {
   const skipped = part.at >= part.end
   return <button type="button" className="record-section" disabled={skipped} aria-current={active} onClick={() => jump(part.at)}>
-    <small>{skipped ? 'Score only' : clock(part.at)} · {part.text} · {part.bars.length} bars</small>
+    <small>{skipped ? 'Score only' : clock(part.at)} · {part.text} · {part.bars.length} {part.bars.length === 1 ? 'bar' : 'bars'}</small>
     <span>{part.note || part.bars.map(b => b.chord).filter(Boolean).join('  ')}</span>
     {skipped && <span>{part.lyrics.join(' · ')}</span>}
   </button>
@@ -201,8 +201,9 @@ export default function MusicPlayer({ asset, assets, autoStart, onSwitch, onCove
   const part = nowPlaying(passages, elapsed)
   const lyric = lines.findLastIndex(l => elapsed >= l.at)
   const position = tracks.findIndex(a => a.id === asset.id)
-  const tab = active ?? (lines.length ? 'Lyrics' : passages.length ? 'Score notes' : 'Tracks')
-  const title = revision?.composition.title || asset.displayName
+  const available = active === 'Lyrics' ? lines.length : active === 'Score notes' ? passages.length : active === 'Tracks'
+  const tab = available ? active : lines.length ? 'Lyrics' : passages.length ? 'Score notes' : 'Tracks'
+  const title = trackTitle(asset.notes) || revision?.composition.title || asset.displayName
   const tune = revision?.composition
   const progress = duration ? Math.min(100, elapsed / duration * 100) : 0
   const skip = (offset: number) => tracks[(position + offset + tracks.length) % tracks.length]
@@ -230,6 +231,7 @@ export default function MusicPlayer({ asset, assets, autoStart, onSwitch, onCove
     <header>
       <button type="button" className="secondary" onClick={() => { if (!dirty || window.confirm('Discard unsaved details and return to the library?')) onClose() }}><ArrowLeft size={16} />Asset library</button>
       <span>{album}</span>
+      {cover && !directorMode && <button type="button" className="secondary record-cover-action" onClick={() => setPicker(true)} aria-label="Change cover" title="Change cover"><ImagePlus size={17}/></button>}
       {!directorMode && <button type="button" className="secondary" aria-expanded={edit} onClick={() => setEdit(!edit)}>Review &amp; details{dirty ? ' •' : ''}</button>}
       <DirectorModeButton active={directorMode} onClick={() => onDirectorMode(!directorMode)} />
     </header>
@@ -237,7 +239,7 @@ export default function MusicPlayer({ asset, assets, autoStart, onSwitch, onCove
       <div className="record-content">
         <section className="record-deck" aria-label="Music player">
           <div className="record-sleeve">{cover ? <img src={cover.contentUrl} alt={album + ' cover'} /> : <Music2 size={60} />}
-            {!directorMode && <button type="button" onClick={() => setPicker(true)}><ImagePlus size={15} />{cover ? 'Change cover' : 'Add cover'}</button>}
+            {!directorMode && !cover && <button type="button" onClick={() => setPicker(true)}><ImagePlus size={15} />Add cover</button>}
           </div>
           <div className="record-info">
             <p className="record-meta">{tune ? [tune.key, tune.meter, tune.tempo + ' BPM'].filter(Boolean).join('   ·   ') : asset.source}</p>
@@ -288,7 +290,7 @@ export default function MusicPlayer({ asset, assets, autoStart, onSwitch, onCove
           {tab === 'Tracks' && <FollowList key="tracks" index={position} follow={true} onBrowse={() => {}} items={
             tracks.map((a, i) => <button key={a.id} className="record-track" aria-current={asset.id === a.id}
               onClick={() => asset.id === a.id ? play() : navigate(a.id, true)}>
-              <small>{String(i + 1).padStart(2, '0')}</small><span>{a.displayName}</span><small>{clock(a.durationSeconds ?? 0)}</small>
+              <small>{String(i + 1).padStart(2, '0')}</small><span title={a.displayName}>{trackTitle(a.notes) || a.displayName}</span><small>{clock(a.durationSeconds ?? 0)}</small>
             </button>)} />}
           {part && <ScoreLine current={part} jump={jump}/>}
           {revision && <div className="record-meta"><span>Score revision {revision.revisionNumber}</span>

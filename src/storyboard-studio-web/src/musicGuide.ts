@@ -25,11 +25,18 @@ export function stamp(seconds: number) {
   return '[' + clock(Math.floor(n / 100)).padStart(5, '0') + '.' + String(n % 100).padStart(2, '0') + ']'
 }
 
+// LRC titles are an optional display label. Keep filenames and revision
+// identifiers available to the inspector and to pipeline integrations.
+export function trackTitle(notes: string) {
+  return /^\[ti:([^\]\r\n]+)\][ \t]*$/im.exec(notes)?.[1].trim() || undefined
+}
+
 // The artist can paste ordinary timed lyrics in Notes. A star bookmarks a
 // listening cue, and a numbered chapter pins a bar group to this performance.
 export function readBook(notes: string, duration: number): SongBook {
   const words: Cue[] = [], chapters: Chapter[] = [], moments: Cue[] = [], prose: string[] = []
   for (const line of notes.split(/\r?\n/)) {
+    if (trackTitle(line)) continue
     const times = line.match(/^(?:\[\d{1,4}:[0-5]\d(?:[.:]\d{1,3})?\])+/)
     if (!times) { if (line.trim()) prose.push(line.trim()); continue }
     const text = line.slice(times[0].length).trim()
