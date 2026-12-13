@@ -238,6 +238,7 @@ test('music player retains a chosen cover, follows timed lyrics and uses the sam
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Two measures' })).toBeVisible()
   await page.getByRole('button', { name: 'Score notes' }).click()
+  await page.locator('.record-section').filter({ hasText: 'Strings' }).click()
   const bar = page.getByRole('button', { name: 'Bar 2 D F♯4 D4' })
   await bar.click()
   await expect(bar).toHaveAttribute('aria-current', 'true')
