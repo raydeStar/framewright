@@ -19,6 +19,8 @@ gain composition metadata retroactively.
 
 ## Listening in Assets
 
+[Desktop lyric view](screenshots/framewright-music-lyrics.jpg) · [Tablet score view](screenshots/framewright-music-score.jpg)
+
 Open a rendered song in **Assets → Audio**. **Change cover** links an image from
 the same project to this recording. Import new artwork into the library first.
 Recordings that share a cover appear together under **Tracks**. For imported
