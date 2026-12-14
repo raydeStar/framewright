@@ -3,6 +3,7 @@ import { Download, Play, Plus, Save, Trash2 } from 'lucide-react'
 import { studioApi } from '../api'
 import type { AssetSummary, JobSummary, MusicCompositionDocument, MusicCompositionRevisionSummary, MusicCompositionSummary, MusicRenderSummary, MusicSection } from '../types'
 import ListeningRoom from './ListeningRoom'
+import { canAudition } from '../listening'
 import ScoreAudition from './ScoreAudition'
 import './localScore.css'
 
@@ -50,8 +51,7 @@ function Audition({ takes, parts, place, recall, duration }: { duration: number;
   const loadChoices = async () => {
     setMeasuring(true); setWarning('')
     try {
-      const audio = (await studioApi.assets()).filter(t => t.kind === 'Audio' && t.bytes <= 160000000 &&
-        (t.durationSeconds ?? 0) >= duration-.025 && (t.durationSeconds ?? 0) <= 360 &&
+      const audio = (await studioApi.assets()).filter(t => canAudition(t,duration-.025) &&
         !takes.some(item => t.id === item.assetId))
       setReferences(audio)
     } catch { setWarning('The audio library could not be loaded.') }
@@ -151,8 +151,7 @@ export default function LocalScore({ selected, revision, onSelect, onSave, onSta
   const check = () => { void studioApi.localMusicStatus().then(setStatus).catch(() => setStatus({ ready:false, detail:'Local instruments could not be reached.' })) }
   useEffect(() => { check() }, [])
   useEffect(()=>{
-    if (!selected) void studioApi.assets().then(list=>setReferenceList(list.filter(t=>t.kind==='Audio'&&!t.isArchived&&
-      t.bytes<=160000000&&(t.durationSeconds??0)>=1&&(t.durationSeconds??0)<=360))).catch(()=>setError('Cannot read project audio.'))
+    if (!selected) void studioApi.assets().then(list=>setReferenceList(list.filter(t=>canAudition(t,1)))).catch(()=>setError('Cannot read project audio.'))
   },[selected])
   const estimate = async () => {
     const song=referenceList.find(t=>t.id===asset)

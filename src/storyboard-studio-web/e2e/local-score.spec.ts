@@ -54,7 +54,7 @@ test('the sequence opens one local editor and keeps the sequence after reload', 
 test('the listening room compares project recordings even with generation off', async ({page}) => {
   const assets = ['Low', 'High'].map((displayName,i)=>({
     id:'clip'+i, projectId:'test', kind:'Audio', displayName, originalFileName:'tune.wav',
-    bytes:192044, durationSeconds:2, contentUrl:'/test-tone-'+i+'.wav'
+    bytes:192044, durationSeconds:i?2:null, contentUrl:'/test-tone-'+i+'.wav'
   }))
   await page.route('**/api/assets', route=>route.fulfill({json:assets}))
   await page.route('**/test-tone-*.wav', route=>{

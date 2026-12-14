@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, Download, Headphones, X } from 'lucide-react'
 import { studioApi } from '../api'
-import { balance, measureRecording } from '../listening'
+import { balance, canAudition, measureRecording } from '../listening'
 import type { AssetSummary, MusicCompositionDocument } from '../types'
 import Dialog from './Dialog'
 import ScoreAudition from './ScoreAudition'
@@ -9,8 +9,32 @@ import './listeningRoom.css'
 
 const letters = 'ABCD'
 const name = (a:AssetSummary)=>a.displayName || a.originalFileName
-const supported = (a:AssetSummary)=> a.kind==='Audio' && !a.isArchived && a.bytes<=160000000 &&
-  (a.durationSeconds ?? 0)>=.4 && (a.durationSeconds ?? 0)<=360
+async function checkDuration(file:Blob,signal:AbortSignal) {
+  const media=new Audio()
+  const url=URL.createObjectURL(file)
+  try {
+    const seconds=await new Promise<number>((resolve,reject)=>{
+      const fail=()=>reject(Error('Could not read this recording. Try a WAV or FLAC.'))
+      const timeout=setTimeout(()=>abort(),15000)
+      const cleanup=()=>{
+        clearTimeout(timeout)
+        signal.removeEventListener('abort',abort)
+      }
+      const abort=()=>{cleanup();fail()}
+      signal.addEventListener('abort',abort,{once:true})
+      media.onloadedmetadata=()=>{cleanup();resolve(media.duration)}
+      media.onerror=abort
+      media.preload='metadata'
+      media.src=url
+      if(signal.aborted)abort()
+    })
+    if(!Number.isFinite(seconds) || seconds<.4 || seconds>360.025) throw Error('Choose music between 0.4 seconds and six minutes.')
+  } finally {
+    media.onloadedmetadata=null;media.onerror=null
+    media.removeAttribute('src')
+    URL.revokeObjectURL(url)
+  }
+}
 interface Props {
   title:string
   scope:string
@@ -42,7 +66,10 @@ function Transport({assets,side,select,tempo,meter,doc,at}:{
         setInfo('Loading '+letters[buffers.length]+' · '+name(a))
         const resp=await fetch(a.contentUrl,{signal:abort.signal})
         if(!resp.ok) throw Error('One of these takes is unavailable. Select another recording.')
-        const audio=await decoder.decodeAudioData(await resp.arrayBuffer())
+        const file=await resp.blob()
+        if(a.durationSeconds==null) await checkDuration(file,abort.signal)
+        if(abort.signal.aborted)return
+        const audio=await decoder.decodeAudioData(await file.arrayBuffer())
         if(audio.duration>360.025 || audio.numberOfChannels>2) throw Error('Choose mono or stereo music up to six minutes.')
         buffers.push(audio)
       }
@@ -101,7 +128,7 @@ function Room({title,scope,initial,document:doc,close,deepLink,labels}:Props & {
     let live=true
     void studioApi.assets().then(list=>{
       if(!live)return
-      const all=list.filter(supported).map(asset=>{
+      const all=list.filter(a=>canAudition(a)).map(asset=>{
         const label=selection.labels?.[asset.id]
         return label ? {...asset,displayName:label} : asset
       })

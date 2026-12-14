@@ -1,3 +1,10 @@
+// Audio imports such as WAV and MP3 can arrive without a duration in the catalog.
+// The player reads their metadata before decoding. The CPU tool checks file frames.
+export function canAudition(a:{kind:string;bytes:number;isArchived:boolean;durationSeconds?:number|null}, minimum=.4) {
+  return a.kind==='Audio' && !a.isArchived && a.bytes<=160000000 &&
+    (a.durationSeconds==null || (a.durationSeconds>=minimum && a.durationSeconds<=360))
+}
+
 /** Measure decoded stereo PCM at 48 kHz, including only the common playable window.
  * The 400 ms K-weighted blocks and relative gate follow tools/score/mix.py.
  * Playback uses attenuation only. The exported file is never processed here. */

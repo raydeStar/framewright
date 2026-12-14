@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { balance, measureRecording, cursor, eightBars } from '../src/listening.ts'
+import { balance, measureRecording, cursor, eightBars, canAudition } from '../src/listening.ts'
+
+test('imports with no duration reach the media check while known oversized or archived files stay out', ()=>{
+  const song = {kind:'Audio',bytes:7000000,isArchived:false,durationSeconds:null}
+  assert.ok(canAudition(song,1))
+  assert.ok(!canAudition({...song, isArchived:true}))
+  assert.ok(!canAudition({...song, kind:'Video'}))
+  assert.ok(!canAudition({...song, bytes:160000001}))
+  assert.ok(!canAudition({...song, durationSeconds:361}))
+  assert.ok(!canAudition({...song, durationSeconds:.5},1))
+})
 
 test('level matching only turns down, with stereo energy and a shared time window', () => {
   const wave = (gain:number) => Float32Array.from({length:96000},(_,i)=>gain*Math.sin(2*Math.PI*i/48))
