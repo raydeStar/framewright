@@ -23,7 +23,7 @@ interface SfxUndo { name: string; made: AssetReviewDecision; decision: AssetRevi
  * The decisions go to Framewright's own store with the asset review values,
  * so whoever regenerates rejected sounds reads them over the same API.
  */
-export default function SfxReviewWorkspace({ onToast }: { onToast: (message: string) => void }) {
+export default function SfxReviewWorkspace({ onToast, onLibrary }: { onLibrary: () => void; onToast: (message: string) => void }) {
   const [board, setBoard] = useState<SfxReviewBoard>()
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<SfxFilter>('Pending')
@@ -64,6 +64,7 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
   }, [currentName, filter, queue])
   const current = index >= 0 ? queue[index] : undefined
   const take = current ? current.takes.find(item => item.sha256 === chosenTake[current.name]) ?? openingTake(current) : undefined
+  const needsSources = Boolean(board && !board.sources.listPath)
   const showDone = finished || queue.length === 0
   // A sound the list marks as a loop is previewed looping whatever its take's
   // manifest says, so a bed or a machine hum is heard the way the game plays it.
@@ -234,7 +235,7 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
 
   return <main className="workspace quick-review sfx-review" data-testid="sfx-review">
     <header className="quick-review-header">
-      <div className="quick-review-title"><p className="eyebrow">Sound review</p><h1>{showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
+      <div className="quick-review-title"><p className="eyebrow">Sound review</p><h1>{needsSources ? 'Sound effects' : showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
       <div className="quick-review-filters" role="group" aria-label="Show">
         {FILTERS.map(item => <button key={item.id} type="button" aria-pressed={filter === item.id} className={filter === item.id ? 'is-on' : undefined}
           data-testid={`sfx-filter-${item.id}`} onClick={() => chooseFilter(item.id)}>
@@ -259,9 +260,13 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
     <div className="quick-review-layout">
       <section className="quick-review-stage sfx-review-stage" aria-live="polite">
         {sourcesOpen && board && <SourcesForm board={board} onSaved={next => { setBoard(next); setSourcesOpen(false); setCurrentName(undefined); setKept(new Set()) }} />}
-        {board?.listError && <p className="asset-error" role="alert">{board.listError}</p>}
+        {!needsSources && board?.listError && <p className="asset-error" role="alert">{board.listError}</p>}
         {board && board.manifestErrors.length > 0 && <p className="asset-error" role="alert">Some MOSS runs could not be read: {board.manifestErrors.join('; ')}</p>}
-        {showDone
+        {needsSources ? <section className="empty-stage sound-start">
+          <h2>Review a batch of sound effects</h2>
+          <p>Choose a MOSS list and its take folders above to audition effects. For songs, recordings and imported sound, use the audio library.</p>
+          <button className="secondary" onClick={onLibrary}>Open audio library</button>
+        </section> : showDone
           ? <div className="quick-review-done" data-testid="sfx-done">
               <Check size={30} />
               <h2>{queue.length === 0 ? `No ${filterLabel} sounds` : `No ${filterLabel} sounds left`}</h2>

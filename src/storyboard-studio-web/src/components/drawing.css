@@ -1,0 +1,129 @@
+/* Keep the canvas in the available space. Zoom moves the paper,
+   while tools and the inspector stay attached to the workspace. */
+.shot-workspace.sketch-workspace {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 1fr) clamp(304px, 24vw, 366px);
+  background: var(--surface-sunken);
+}
+.sketch-workspace .sketch-center { grid-template-rows: 54px minmax(0,1fr) 52px; padding: 0; min-width: 0; min-height: 0; }
+.sketch-workspace .sketch-stage-shell {
+  padding: 0; overflow: hidden; background-color: #101318;
+  background-image: radial-gradient(#2c333c .75px, transparent 1px); background-size: 18px 18px;
+}
+.sketch-workspace .sketch-stage { background-color: #262e36; }
+.drawing-pad .sketch-stage { background: #f7f5ef; box-shadow: 0 14px 38px #05060980; }
+.drawing-pad .sketch-stage > img { opacity: 1; filter: none; object-fit: contain; }
+.drawing-pad :is(.sketch-paper, .sketch-safe-frame, .sketch-stage-meta) { display: none; }
+.sketch-stage canvas[data-tool=hand] { cursor: grab; }
+.sketch-stage canvas[data-tool=hand]:active { cursor: grabbing; }
+.sketch-stage canvas[data-tool=text] { cursor: text; }
+.sketch-stage canvas[data-tool=select] { cursor: default; }
+.sketch-workspace .sketch-toolbar { display: flex; align-items: center; gap: 14px; padding: 0 10px; }
+.sketch-toolbar .canvas-title { flex: 1; min-width: 0; justify-content: start; }
+.sketch-toolbar .canvas-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sketch-toolbar .canvas-title em { display: none; }
+.sketch-toolbar .sketch-toolbar-actions { margin-left: auto; flex-shrink: 0; }
+.sketch-workspace .sketch-controls { padding: 0 9px; gap: 5px; }
+.sketch-controls .canvas-zoom { display: flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.canvas-zoom output { width: 43px; text-align: center; color: var(--text); font-size: 12px; }
+.sketch-controls .canvas-zoom button, .sketch-toolbar button.ink-tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 34px; height: 34px; border-radius: 6px; padding-inline: 7px; font-size: 12px;
+}
+.sketch-toolbar button.ink-tab[aria-pressed=true], .ink-tools button[aria-pressed=true], .ink-tools button[aria-expanded=true] {
+  background: var(--accent-bg); color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.drawing-sidebar button, .sketch-toolbar .ink-tab, .ink-layers button, .ink-colors button {
+  appearance: none; background: transparent; color: var(--muted); border: 1px solid transparent; cursor: pointer;
+}
+.drawing-sidebar { background: var(--surface-inset); border-right: 1px solid var(--line); overflow: auto; padding: 8px; }
+.drawing-sidebar button { width: 100%; min-height: 39px; display: flex; gap: 9px; align-items: center; padding: 0 9px; font-size: 13px; border-radius: 6px; color: var(--muted); }
+.drawing-back { font-weight: 620; }
+.drawing-sidebar button kbd { margin-left: auto; font-size: 11px; color: var(--quiet); }
+.ink-tools { display: grid; gap: 3px; border-block: 1px solid var(--line); padding-block: 11px; margin-block: 8px; }
+.ink-indicator i { display: inline-flex; width: 24px; height: 24px; border-radius: 5px; box-shadow: inset 0 0 0 1px #ffffff50, 4px 4px var(--line); }
+.drawing-inspector { display: grid; min-width: 0; min-height: 0; grid-template-rows: auto minmax(0,1fr) auto; background: var(--surface-panel); border-left: 1px solid var(--line); font-size: 13px; }
+.drawing-inspector > header, .ink-layers header, .ink-layers label, .ink-layers footer, .drawing-inspector > footer > div { display: flex; align-items: center; gap: 9px; }
+.drawing-inspector > header { padding: 8px 14px; min-height: 54px; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.drawing-inspector > header p { margin: 0; }
+.drawing-inspector > header .secondary { min-height: 32px; font-size: 12px; }
+.draw-scroll { min-width: 0; overflow: auto; }
+.draw-brush, .draw-stack, .drawing-inspector > footer { padding: 16px; }
+.draw-brush, .drawing-inspector > footer { background: var(--surface-toolbar); }
+.draw-brush { border-bottom: 1px solid var(--line); }
+.drawing-inspector label { color: var(--muted); font-weight: 550; font-size: 12px; }
+.drawing-name { display: grid; gap: 7px; margin-bottom: 16px; }
+.drawing-name input, .ink-layers input[type=text], .layer-list input { width: 100%; min-width: 0; padding: 9px; background: var(--surface-sunken); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font-size: 14px; }
+.ink-options { display: grid; gap: 13px; }
+.ink-options label { display: grid; grid-template-columns: 56px minmax(0,1fr) 50px; gap: 8px; align-items: center; }
+.ink-options label.ink-picker { display: flex; }
+.ink-picker input { width: 50px; height: 30px; padding: 0; background: transparent; border: none; cursor: pointer; }
+.ink-picker code { color: var(--quiet); font-size: 12px; }
+.ink-options output, .ink-layers output { text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.ink-options output { grid-area: 1 / 3; }
+.ink-options input[type=range], .ink-layers input[type=range] { min-width: 0; width: 100%; accent-color: var(--accent); margin: 0; }
+.ink-colors { display: grid; grid-template-columns: repeat(8,1fr); gap: 7px; padding: 1px; }
+.ink-colors button { height: 24px; width: 100%; min-width: 0; border-radius: 5px; box-shadow: inset 0 0 0 1px #ffffff24; }
+.ink-colors button[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drawing-inspector p:not(.eyebrow) { font-size: 12px; line-height: 1.45; color: var(--quiet); margin: 0; }
+.ink-layers { display: grid; gap: 12px; }
+.ink-layers header span { margin-left: auto; color: var(--quiet); font-size: 12px; }
+.ink-layers button { display: inline-grid; place-items: center; min-height: 34px; min-width: 34px; border-radius: 6px; color: var(--muted); }
+.ink-layers svg { width: 16px; height: 16px; }
+.ink-layers label { white-space: nowrap; }
+.ink-layers label output { min-width: 35px; }
+.ink-layers header button { background: var(--accent-bg); color: var(--accent); }
+.layer-list { max-height: 234px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.layer-list > div { display: grid; grid-template-columns: 36px minmax(0,1fr) 36px; gap: 6px; align-items: center; padding: 4px; }
+.layer-list > div + div { border-top: 1px solid var(--line); }
+.layer-list .is-selected { background: var(--accent-bg); color: var(--accent-strong); }
+.layer-list button.layer-name { min-width: 0; justify-items: start; gap: 3px; padding: 6px 0; color: inherit; }
+.layer-name strong, .layer-name small { text-align: left; overflow: hidden; text-overflow: ellipsis; max-width: 100%; white-space: nowrap; }
+.layer-name small { font-size: 11px; color: var(--muted); }
+.ink-layers footer { justify-content: space-between; gap: 4px; }
+.ink-layers footer button { background: var(--surface-inset); border: 1px solid var(--line); }
+.drawing-inspector .draw-stack .ink-help { margin-top: 12px; }
+.drawing-inspector > footer { border-top: 1px solid var(--line); }
+.drawing-inspector > footer > div { margin-top: 9px; }
+.drawing-inspector > footer .primary { flex: 1; }
+.drawing-alert { position: absolute; bottom: 64px; left: 12px; right: 12px; padding: 12px; background: var(--surface-overlay); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; font-size: 13px; z-index: 10; }
+:is(.ink-tools, .ink-layers, .canvas-zoom, .drawing-sidebar) button:not(:disabled):hover { color: var(--text); background-color: var(--surface-3); }
+@media (max-width: 1350px) {
+  .sketch-toolbar .canvas-title > span { display: none; }
+  .sketch-controls .blocking-count { display: none; }
+}
+@media (max-width: 1200px) {
+  .shot-workspace.sketch-workspace { grid-template-columns: 62px minmax(0, 1fr) 305px; }
+  .drawing-sidebar button { justify-content: center; min-height: 41px; }
+  .drawing-sidebar :is(span,kbd), .sketch-controls > button span { display: none; }
+  .sketch-toolbar .save-state { display: inline-flex; margin: 0; }
+  .sketch-toolbar .canvas-title strong { display: block; }
+}
+@media (max-width: 980px) and (min-width: 861px), (max-width: 660px) {
+  .sketch-workspace .sketch-toolbar { gap: 4px; }
+  .sketch-workspace .sketch-controls { overflow: auto; }
+  .sketch-controls .canvas-zoom span, .sketch-toolbar :is(.canvas-title, .ink-tab span) { display: none; }
+}
+@media (max-width: 915px) and (min-width: 861px), (max-width: 570px) {
+  .sketch-toolbar .save-state { padding: 4px; font-size: 0; gap: 0; }
+}
+@media (max-width: 860px) {
+  .shot-workspace.sketch-workspace { grid-template-columns: 60px minmax(0, 1fr); grid-template-rows: minmax(0,1fr) min(40vh, 360px); }
+  .sketch-workspace .drawing-sidebar { grid-area: 1 / 1; }
+  .sketch-workspace .sketch-center { grid-area: 1 / 2; padding-bottom: 0; }
+  .sketch-workspace :is(.drawing-inspector, .sketch-inspector) { position: static; grid-area: 2 / 1 / auto / -1; height: 100%; border-top: 1px solid var(--line); }
+  .draw-scroll { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+  .draw-brush, .draw-stack, .drawing-inspector > footer { padding: 11px; }
+  .ink-options { gap: 7px; }
+  .drawing-name { margin-bottom: 9px; }
+  .ink-picker input { height: 32px; }
+  .ink-picker code { display: none; }
+  .ink-layers { gap: 7px; }
+  .ink-tools button, .ink-layers button { min-height: 41px; }
+  .drawing-inspector > footer { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .drawing-inspector > footer > div { margin: 0; }
+}
+@media (max-width: 620px) {
+  .draw-scroll { display: block; }
+  .drawing-inspector > footer p:not([role=alert]) { display: none; }
+}

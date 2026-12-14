@@ -67,7 +67,7 @@ function interpolateCamera(start: SceneCameraSummary, end: SceneCameraSummary, r
  * is refused by the service and surfaced here, so newer work is never silently
  * overwritten.
  */
-export default function SceneWorkspace({ studio, onToast, proposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered, initialSceneId }: {
+export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered, initialSceneId }: {
   studio: StudioSnapshot
   onToast: (message: string) => void
   /** Bumped when a browser agent stages a scene proposal. */
@@ -81,6 +81,7 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
   onShotRendered?: (shotId: string) => void
   onTakeRendered?: (shotId: string) => void
   /** The scene to open first, such as the one a shot's still came from; otherwise the first listed. */
+  onTool: import('../studioTools').OpenTool
   initialSceneId?: string
 }) {
   const [list, setList] = useState<SceneListItem[]>([])
@@ -652,7 +653,12 @@ export default function SceneWorkspace({ studio, onToast, proposalSignal, blocko
     {error && <p className="asset-error" role="alert" data-testid="scene-error">{error}</p>}
 
     {!scene
-      ? <div className="scene-empty"><Box size={28} /><p>Create a scene, then place models from the library into it.</p></div>
+      ? <div className="scene-empty"><section className="empty-stage">
+          <Box size={34} /><p className="eyebrow">3D workspace</p><h2>Stage your first scene</h2>
+          <p>Block out the action, place models from Assets and frame a camera. You can start with stand-ins.</p>
+          <button className="primary" disabled={busy} onClick={() => guardLeave('start a new scene', () => void create())}>Create a scene</button>
+          <div><button className="secondary" onClick={() => onTool('models')}>Browse models</button><button className="secondary" onClick={() => onTool('model')}>Image to 3D</button></div>
+        </section></div>
       : <div className="scene-layout">
           <section className="scene-stage-shell">
             <Suspense fallback={<div className="asset-loading"><LoaderCircle className="spin" /><span>Opening the scene view…</span></div>}>

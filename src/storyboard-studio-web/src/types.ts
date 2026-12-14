@@ -54,7 +54,9 @@ export interface CodexAssistResponse { mode: string; headline: string; message: 
 export interface ImprovedGenerationDirection { originalText: string; improvedText: string; summary: string; live: boolean }
 export interface ShotIntentSuggestion { title: string; description: string; durationFrames: number; camera: string; action: string; referenceIds: string[]; constraints: string[]; live: boolean; detail: string }
 export interface SketchPoint { x: number; y: number; pressure: number }
-export interface SketchStroke { id: string; points: SketchPoint[]; color: string; width: number }
+export interface SketchInkLayer { id: string; name: string; visible: boolean; locked: boolean; opacity: number }
+export interface SketchBrush { layerId: string; opacity: number; erase: boolean; canvasWidth: number }
+export interface SketchStroke { id: string; points: SketchPoint[]; color: string; width: number; brush?: SketchBrush }
 export interface SketchLabel { id: string; x: number; y: number; text: string }
 export type SketchObjectKind = 'Human' | 'Chair' | 'Table' | 'Doorway' | 'Arrow' | 'Block'
 export interface SketchJoint { name: string; x: number; y: number }
@@ -78,7 +80,7 @@ export interface SketchObject {
   wardrobeReferenceId?: string
   joints: SketchJoint[]
 }
-export interface SketchContent { strokes: SketchStroke[]; labels: SketchLabel[]; objects: SketchObject[] }
+export interface SketchContent { strokes: SketchStroke[]; labels: SketchLabel[]; objects: SketchObject[]; layers?: SketchInkLayer[] }
 export interface SketchDocumentSummary { id: string; shotId: string; revision: number; creativeBrief: string; content: SketchContent; underlayAssetId?: string; compositionAssetId?: string; contentHash: string; updatedAt: string }
 export interface FrameMarkupSummary { id: string; shotId: string; version: number; revision: number; strokes: SketchStroke[]; contentHash: string; updatedAt: string }
 export type ContinuityCheckState = 'Pass' | 'Info' | 'Review' | 'Block'
@@ -144,7 +146,7 @@ export interface AssetUsageSummary { assetId: string; shots: number; scenes: num
 export interface AssetPlacementSummary { id: string; assetId: string; shotId: string; shotCode: string; shotTitle: string; role: string; createdAt: string }
 export interface AssetGenerationReference { id: string; assetId: string; label: string; detail: string; imageUrl: string; source: 'Shot' | 'Asset' | 'Authority' }
 export interface RevisionGenerationSource { label: string; version: number; description: string; lockedConstraint: string; imageAssetId?: string; imageUrl?: string; visualVariant: number }
-export interface AssetGenerationDraft { id: string; name: string; initialPrompt: string; route: 'fast' | 'precision'; underlayAssetId?: string; references: AssetGenerationReference[]; destination?: 'asset' | 'authority'; revisionSource?: RevisionGenerationSource; revisionFamilyId?: string; parentAssetId?: string }
+export interface AssetGenerationDraft { id: string; drawingPad?: boolean; name: string; initialPrompt: string; route: 'fast' | 'precision'; underlayAssetId?: string; references: AssetGenerationReference[]; destination?: 'asset' | 'authority'; revisionSource?: RevisionGenerationSource; revisionFamilyId?: string; parentAssetId?: string }
 export interface GenerationAdapterSummary { id: string; name: string; kind: string; state: string; detail: string; canDispatch: boolean; routes: GenerationRoute[]; purposes: GenerationPurpose[] }
 export interface DraftWorkflowSummary { id: string; name: string; mode: string; summary: string; usesComposition: boolean; capabilities: string[]; maxReferenceImages: number }
 export interface GenerationPreflightReference { id: string; name: string; category: string; version: number; hasApprovedImage: boolean; willBindVisually: boolean; detail: string }

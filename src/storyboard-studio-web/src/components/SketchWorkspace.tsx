@@ -1,24 +1,32 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { BadgeCheck, Check, CircleAlert, Cloud, Cpu, Eye, EyeOff, FileCheck2, Gauge, Grid3X3, ImagePlus, LockKeyhole, MousePointer2, PenLine, Plus, Redo2, Sparkles, Trash2, Type, Undo2, Upload, UserRound, WandSparkles } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent as ReactDragEvent } from 'react'
+import { BadgeCheck, Check, CircleAlert, Cloud, Cpu, Eye, EyeOff, FileCheck2, Gauge, Grid3X3, ImagePlus, LockKeyhole, ArrowLeft, Download, Layers3, PenLine, Save, Scan, Redo2, Sparkles, Trash2, ZoomIn, ZoomOut, Undo2, Upload, UserRound, WandSparkles } from 'lucide-react'
 import { studioApi } from '../api'
 import Artwork from './Artwork'
 import { BlockingInspector, BlockingLayer, BlockingPalette } from './BlockingKit'
 import { createBlockingObject, drawBlockingObjects } from './blockingKitModel'
-import type { AssetGenerationDraft, DraftWorkflowSummary, GenerationAdapterSummary, GenerationPurpose, GenerationRoute, PosePresetSummary, ReferenceSummary, ShotSummary, SketchContent, SketchObject, SketchObjectKind, SketchPoint, SketchStroke } from '../types'
+import type { AssetGenerationDraft, DraftWorkflowSummary, GenerationAdapterSummary, GenerationPurpose, GenerationRoute, PosePresetSummary, ReferenceSummary, ShotSummary, SketchContent, SketchObject, SketchObjectKind } from '../types'
+import { createInkPainter, layersOf, type SketchTool } from '../ink'
+import { InkLayers, InkTools, PaintOptions } from './InkControls'
+import { useInkCanvas } from './useInkCanvas'
+import './drawing.css'
 
-type SketchTool = 'select' | 'pen' | 'text'
 type DraftRoute = 'fast' | 'precision'
-type Point = SketchPoint
-type Stroke = SketchStroke
+type PadInfo = { assetName: string; prompt: string; underlayAssetId?: string; showUnderlay: boolean; aspect?: number }
 type SketchDocument = SketchContent
 type SaveState = { phase: 'loading' | 'dirty' | 'saving' | 'saved' | 'error'; at?: number; error?: string }
 type ReferenceDirection = { role: string; note: string }
 
 const EMPTY_DOCUMENT: SketchDocument = { strokes: [], labels: [], objects: [] }
-// The sketch surface is intentionally dark; production ink must read at a
-// glance on a tablet in a bright room. These are drawing colors, not the
-// paper-text token used elsewhere in the interface.
-const COLORS = ['#f4e4c1', '#e67e5f', '#71c3d4']
+const toolKeys: Record<string, SketchTool> = { b: 'pen', p: 'pen', e: 'eraser', v: 'select', t: 'text', i: 'sample', h: 'hand', l: 'line', r: 'rectangle', o: 'ellipse' }
+
+function readPad(id: string): PadInfo | undefined {
+  try {
+    const info = JSON.parse(localStorage.getItem(storageKey(id)) ?? '{}').padInfo as PadInfo | undefined
+    if (!info || typeof info.assetName !== 'string' || typeof info.prompt !== 'string') return
+    if (info.underlayAssetId && !/^[a-f0-9-]{36}$/i.test(info.underlayAssetId)) return
+    return info
+  } catch { return }
+}
 
 const storageKey = (shotId: string) => `storyboard-sketch:${shotId}`
 
@@ -33,12 +41,12 @@ function restoreDocument(shotId: string): SketchDocument {
     const raw = localStorage.getItem(key)
     if (!raw) return EMPTY_DOCUMENT
     const parsed = JSON.parse(raw) as Partial<SketchDocument>
-    return Array.isArray(parsed.strokes) && Array.isArray(parsed.labels) ? { strokes: parsed.strokes, labels: parsed.labels, objects: Array.isArray(parsed.objects) ? parsed.objects : [] } : EMPTY_DOCUMENT
+    return Array.isArray(parsed.strokes) && Array.isArray(parsed.labels) ? normalizeDocument(parsed as SketchDocument) : EMPTY_DOCUMENT
   } catch { return EMPTY_DOCUMENT }
 }
 
 function normalizeDocument(document: SketchContent): SketchDocument {
-  return { strokes: document.strokes ?? [], labels: document.labels ?? [], objects: document.objects ?? [] }
+  return { strokes: document.strokes ?? [], labels: document.labels ?? [], objects: Array.isArray(document.objects) ? document.objects : [], layers: Array.isArray(document.layers) ? document.layers : undefined }
 }
 
 function buildPrompt(shot: ShotSummary, references: ReferenceSummary[]) {
@@ -47,20 +55,27 @@ function buildPrompt(shot: ShotSummary, references: ReferenceSummary[]) {
   return `${shot.description} ${shot.action} Camera: ${shot.camera}. Treat the sketch as composition and blocking, not finished anatomy.${authorityDirection} Keep all locked shot constraints intact.`
 }
 
-export default function SketchWorkspace({ shot, references, purpose = 'Draft', launch, assetDraft, authorityTarget, deliveryAspect, onLaunchConsumed, onOpenFrame, onJobQueued, onAssetJobQueued }: { shot: ShotSummary; references: ReferenceSummary[]; purpose?: GenerationPurpose; launch?: { id: number; prompt?: string; route?: DraftRoute; underlayAssetId?: string }; assetDraft?: AssetGenerationDraft; authorityTarget?: { referenceId: string; expectedVersion: number; description: string; lockedConstraint: string }; deliveryAspect?: number; onLaunchConsumed?: () => void; onOpenFrame: () => void; onJobQueued: () => void; onAssetJobQueued?: (job: import('../types').JobSummary) => void }) {
+export default function SketchWorkspace({ shot, references, purpose = 'Draft', launch, assetDraft, authorityTarget, deliveryAspect, onLaunchConsumed, onOpenFrame, onJobQueued, onAssetJobQueued, onPictureSaved }: { shot: ShotSummary; references: ReferenceSummary[]; purpose?: GenerationPurpose; launch?: { id: number; prompt?: string; route?: DraftRoute; underlayAssetId?: string }; assetDraft?: AssetGenerationDraft; authorityTarget?: { referenceId: string; expectedVersion: number; description: string; lockedConstraint: string }; deliveryAspect?: number; onLaunchConsumed?: () => void; onOpenFrame: () => void; onJobQueued: () => void; onPictureSaved?: (assetId: string) => void; onAssetJobQueued?: (job: import('../types').JobSummary) => void }) {
+  const pad = Boolean(assetDraft?.drawingPad)
   const subjectId = assetDraft?.id ?? shot.id
-  const subjectCode = assetDraft?.destination === 'authority' ? 'AUTHORITY' : assetDraft ? 'ASSET' : shot.code
+  const subjectCode = assetDraft?.destination === 'authority' ? 'AUTHORITY' : pad ? 'DRAW' : assetDraft ? 'ASSET' : shot.code
   const [history, setHistory] = useState<SketchDocument[]>(() => [restoreDocument(subjectId)])
   const [historyIndex, setHistoryIndex] = useState(0)
   const [tool, setTool] = useState<SketchTool>('pen')
   const [blockingKitOpen, setBlockingKitOpen] = useState(false)
   const [selectedObjectId, setSelectedObjectId] = useState<string>()
-  const [color, setColor] = useState(COLORS[0])
+  const [color, setColor] = useState(pad ? '#202737' : '#f4e4c1')
   const [width, setWidth] = useState(4)
-  const [showGrid, setShowGrid] = useState(true)
+  const [opacity, setOpacity] = useState(100)
+  const [layerId, setLayerId] = useState('ink')
+  const [layersOpen, setLayersOpen] = useState(pad)
+  const [notice, setNotice] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [showGrid, setShowGrid] = useState(!pad)
   const [showUnderlay, setShowUnderlay] = useState(Boolean(assetDraft?.underlayAssetId || assetDraft?.revisionSource))
   const [importedUnderlay, setImportedUnderlay] = useState<string>()
   const [underlayAssetId, setUnderlayAssetId] = useState<string | undefined>(assetDraft?.underlayAssetId)
+  const [sourcePixels, setSourcePixels] = useState(0)
   const [sourceAspect, setSourceAspect] = useState<number>()
   const [sourceStageSize, setSourceStageSize] = useState<{ width: number; height: number }>()
   const [compositionAssetId, setCompositionAssetId] = useState<string>()
@@ -87,8 +102,9 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const stageShellRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const activeStroke = useRef<Stroke | undefined>(undefined)
   const sketchDoc = history[historyIndex]
+  const inkLayers = layersOf(sketchDoc)
+  const selectedLayer = inkLayers.find(l => l.id === layerId) ?? inkLayers[inkLayers.length - 1]
   const usesComposition = Boolean(underlayAssetId || compositionAssetId || sketchDoc.strokes.length || sketchDoc.labels.length || sketchDoc.objects.length)
   const selectedObject = sketchDoc.objects.find(item => item.id === selectedObjectId)
 
@@ -99,8 +115,8 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   }, [])
 
   const commit = useCallback((next: SketchDocument) => {
-    setHistory(current => [...current.slice(0, historyIndex + 1), next])
-    setHistoryIndex(index => index + 1)
+    setHistory(current => [...current.slice(0, historyIndex + 1), next].slice(-100))
+    setHistoryIndex(index => Math.min(99, index + 1))
     // Any visual edit invalidates the last rasterized composition. Prompt-only
     // changes do not, so repeated generations can reuse the durable image.
     setCompositionAssetId(undefined)
@@ -111,14 +127,17 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     setHydrated(false)
     setSaveState({ phase: 'loading' })
     if (assetDraft) {
+      const info = assetDraft.drawingPad ? readPad(subjectId) : undefined
+      const underlay = info?.underlayAssetId ?? assetDraft.underlayAssetId
       setHistory([restoreDocument(subjectId)])
       setHistoryIndex(0)
-      setPrompt(assetDraft.initialPrompt)
-      setUnderlayAssetId(assetDraft.underlayAssetId)
-      setSourceAspect(undefined)
+      setAssetName(info?.assetName ?? assetDraft.name)
+      setPrompt(info?.prompt ?? assetDraft.initialPrompt)
+      setUnderlayAssetId(underlay)
+      setSourceAspect(info?.aspect && Number.isFinite(info.aspect) && info.aspect > 0 ? info.aspect : undefined)
       setSourceStageSize(undefined)
-      setImportedUnderlay(assetDraft.underlayAssetId ? `/api/assets/${assetDraft.underlayAssetId}/content` : undefined)
-      setShowUnderlay(Boolean(assetDraft.underlayAssetId || assetDraft.revisionSource))
+      setImportedUnderlay(underlay ? '/api/assets/' + underlay + '/content' : undefined)
+      setShowUnderlay(info?.showUnderlay ?? Boolean(underlay || assetDraft.revisionSource))
       setSaveState({ phase: 'saved', at: Date.now() })
       setHydrated(true)
       return () => { cancelled = true }
@@ -149,14 +168,14 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   // A shot is composed in its project's delivery shape, so the exported composition
   // and the frame it guides match what the video will deliver. Asset drafts keep
   // their source image's shape instead.
-  const stageAspect = assetDraft ? sourceAspect : deliveryAspect
+  const stageAspect = assetDraft ? sourceAspect ?? (pad ? 16 / 9 : undefined) : deliveryAspect
   useLayoutEffect(() => {
     const shell = stageShellRef.current
     if (!shell || !stageAspect) { setSourceStageSize(undefined); return }
     const resize = () => {
       const rect = shell.getBoundingClientRect()
-      const maxWidth = Math.min(rect.width, 1200)
-      const maxHeight = rect.height
+      const maxWidth = Math.min(rect.width - 26, 1800)
+      const maxHeight = rect.height - 26
       if (maxWidth <= 0 || maxHeight <= 0) return
       if (maxWidth / maxHeight > stageAspect) setSourceStageSize({ width: maxHeight * stageAspect, height: maxHeight })
       else setSourceStageSize({ width: maxWidth, height: maxWidth / stageAspect })
@@ -193,8 +212,9 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   const revisesSelectedImage = Boolean(assetDraft?.revisionSource?.imageAssetId && underlayAssetId)
 
   useEffect(() => {
+    if (assetDraft && !revisesSelectedImage) return
     void studioApi.draftWorkflow(shot.id, revisesSelectedImage ? false : usesComposition, revisesSelectedImage).then(setDraftWorkflow).catch(() => setDraftWorkflow(undefined))
-  }, [shot.id, usesComposition, revisesSelectedImage])
+  }, [assetDraft, shot.id, usesComposition, revisesSelectedImage])
 
   useEffect(() => {
     if (!assetGenerating) { setAssetElapsed(0); return }
@@ -204,8 +224,16 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   }, [assetGenerating])
 
   useEffect(() => {
-    try { localStorage.setItem(storageKey(subjectId), JSON.stringify(sketchDoc)) } catch { /* Recovery cache is best effort. */ }
     if (!hydrated) return
+    try {
+      const padInfo: PadInfo | undefined = pad ? { assetName, prompt, underlayAssetId, showUnderlay, aspect: sourceAspect } : undefined
+      localStorage.setItem(storageKey(subjectId), JSON.stringify({ ...sketchDoc, padInfo }))
+    } catch {
+      if (assetDraft) {
+        setSaveState({ phase: 'error', error: 'Browser storage is full or unavailable. Download a PNG before leaving.' })
+        return
+      }
+    }
     if (assetDraft) {
       setSaveState({ phase: 'saved', at: Date.now() })
       return
@@ -225,18 +253,20 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
         .finally(() => { saveInFlight.current = false })
     }, 550)
     return () => window.clearTimeout(timer)
-  }, [assetDraft, compositionAssetId, hydrated, prompt, revision, shot.id, sketchDoc, subjectId, underlayAssetId])
+  }, [assetDraft, assetName, compositionAssetId, hydrated, pad, prompt, revision, shot.id, showUnderlay, sketchDoc, sourceAspect, subjectId, underlayAssetId])
 
   // Escape for the route packet is handled by <Dialog>'s native `cancel` event.
 
   useEffect(() => {
     const shortcuts = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
-      if (target.closest('input, textarea')) return
-      if (event.key.toLowerCase() === 'p') setTool('pen')
-      if (event.key.toLowerCase() === 't') setTool('text')
-      if (event.key.toLowerCase() === 'v') setTool('select')
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+      if (document.querySelector('dialog[open]') || target.closest('input, textarea, select, [contenteditable]')) return
+      const key = event.key.toLowerCase()
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (toolKeys[key]) setTool(toolKeys[key])
+        if (key === '[' || key === ']') setWidth(value => Math.max(1, Math.min(64, value + (key === ']' ? 1 : -1))))
+      }
+      if ((event.ctrlKey || event.metaKey) && key === 'z') {
         event.preventDefault()
         setCompositionAssetId(undefined)
         if (event.shiftKey) setHistoryIndex(index => Math.min(history.length - 1, index + 1))
@@ -252,97 +282,16 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     return () => window.removeEventListener('keydown', shortcuts)
   }, [commit, history.length, selectedObjectId, sketchDoc])
 
-  const render = useCallback(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const context = canvas.getContext('2d')
-    if (!context) return
-    const { width: cssWidth, height: cssHeight } = canvas.getBoundingClientRect()
-    context.clearRect(0, 0, cssWidth, cssHeight)
-    for (const stroke of sketchDoc.strokes) {
-      if (stroke.points.length < 2) continue
-      context.strokeStyle = stroke.color
-      context.lineCap = 'round'
-      context.lineJoin = 'round'
-      for (let index = 1; index < stroke.points.length; index += 1) {
-        const from = stroke.points[index - 1]
-        const to = stroke.points[index]
-        context.lineWidth = Math.max(1.25, stroke.width * (.55 + to.pressure * .75))
-        context.beginPath()
-        context.moveTo(from.x * cssWidth, from.y * cssHeight)
-        context.lineTo(to.x * cssWidth, to.y * cssHeight)
-        context.stroke()
-      }
-    }
-  }, [sketchDoc])
+  const { view, fit, zoomBy, pointFromEvent, hand, handlers } = useInkCanvas({
+    doc: sketchDoc, layer: selectedLayer, commit, width, opacity, color, tool, canEdit: hydrated,
+    onSample: c => { setColor(c); setTool('pen') }, canvasRef, report: setNotice,
+  })
 
-  useLayoutEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect()
-      const scale = window.devicePixelRatio || 1
-      canvas.width = Math.round(rect.width * scale)
-      canvas.height = Math.round(rect.height * scale)
-      canvas.getContext('2d')?.setTransform(scale, 0, 0, scale, 0, 0)
-      render()
-    }
-    resize()
-    const observer = new ResizeObserver(resize)
-    observer.observe(canvas)
-    return () => observer.disconnect()
-  }, [render])
-
-  const pointFromEvent = (event: { clientX: number; clientY: number; pressure?: number }): Point => {
-    const rect = canvasRef.current!.getBoundingClientRect()
-    return {
-      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-      pressure: event.pressure && event.pressure > 0 ? event.pressure : .55,
-    }
-  }
-
-  const pointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (tool !== 'pen') { setSelectedObjectId(undefined); return }
-    event.currentTarget.setPointerCapture(event.pointerId)
-    activeStroke.current = { id: crypto.randomUUID(), points: [pointFromEvent(event)], color, width }
-  }
-
-  const pointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!activeStroke.current || tool !== 'pen') return
-    const native = event.nativeEvent
-    const events = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [native]
-    activeStroke.current.points.push(...events.map(pointFromEvent))
-    const preview = { ...sketchDoc, strokes: [...sketchDoc.strokes, activeStroke.current] }
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const context = canvas.getContext('2d')
-    const rect = canvas.getBoundingClientRect()
-    if (!context) return
-    context.clearRect(0, 0, rect.width, rect.height)
-    for (const stroke of preview.strokes) {
-      context.strokeStyle = stroke.color
-      context.lineCap = 'round'
-      context.lineJoin = 'round'
-      for (let index = 1; index < stroke.points.length; index += 1) {
-        const from = stroke.points[index - 1]
-        const to = stroke.points[index]
-        context.lineWidth = Math.max(1.25, stroke.width * (.55 + to.pressure * .75))
-        context.beginPath()
-        context.moveTo(from.x * rect.width, from.y * rect.height)
-        context.lineTo(to.x * rect.width, to.y * rect.height)
-        context.stroke()
-      }
-    }
-  }
-
-  const pointerUp = () => {
-    const stroke = activeStroke.current
-    if (!stroke) return
-    activeStroke.current = undefined
-    if (stroke.points.length === 1) stroke.points.push({ ...stroke.points[0], x: Math.min(1, stroke.points[0].x + .001) })
-    commit({ ...sketchDoc, strokes: [...sketchDoc.strokes, stroke] })
-  }
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 5000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   const saveText = () => {
     if (!textDraft?.value.trim()) { setTextDraft(undefined); return }
@@ -366,27 +315,40 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     event.target.value = ''
   }
 
+  const aspect = stageAspect ?? 16 / 9
+  const targetSize = Math.min(4096, Math.max(1920, sourcePixels))
+  const pixelWidth = Math.max(1, Math.round(targetSize * Math.min(1, aspect)))
+  const pixelHeight = Math.max(1, Math.round(targetSize / Math.max(1, aspect)))
   const exportComposition = () => new Promise<Blob>((resolve, reject) => {
     const source = canvasRef.current
     if (!source) { reject(new Error('The sketch canvas is unavailable.')); return }
-    const width = source.width
-    const height = source.height
+    // Pan, zoom and monitor resolution must never end up in the picture.
+    const width = pad ? pixelWidth : source.width
+    const height = pad ? pixelHeight : source.height
     const output = document.createElement('canvas')
     output.width = width
     output.height = height
     const context = output.getContext('2d')
     if (!context) { reject(new Error('The composition could not be exported.')); return }
-    context.fillStyle = '#ded7c7'
+    context.fillStyle = pad ? '#f7f5ef' : '#ded7c7'
     context.fillRect(0, 0, width, height)
     const finish = () => {
       // Ink is light so it reads on the dark sketch surface, but the composition is
       // exported on light paper; draw strokes as their dark counterpart so the
       // image model can actually see them.
-      context.filter = 'invert(1) hue-rotate(180deg)'
-      context.drawImage(source, 0, 0)
-      context.filter = 'none'
+      if (pad) {
+        const ink = document.createElement('canvas')
+        ink.width = width
+        ink.height = height
+        createInkPainter()(ink, sketchDoc, width / source.clientWidth)
+        context.drawImage(ink, 0, 0)
+      } else {
+        context.filter = 'invert(1) hue-rotate(180deg)'
+        context.drawImage(source, 0, 0)
+        context.filter = 'none'
+      }
       drawBlockingObjects(context, sketchDoc.objects, width, height)
-      const scale = window.devicePixelRatio || 1
+      const scale = pad ? width / source.clientWidth : window.devicePixelRatio || 1
       context.font = `${Math.round(15 * scale)}px system-ui, sans-serif`
       context.textBaseline = 'top'
       for (const label of sketchDoc.labels) {
@@ -422,18 +384,42 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     finish()
   })
 
+  const savePicture = async (download: boolean) => {
+    if (!assetDraft || exporting) return
+    setExporting(true)
+    try {
+      const blob = await exportComposition()
+      const name = (assetName.trim().replace(/[\\/:*?"<>|]/g, '-').slice(0, 96) || 'Drawing') + '.png'
+      if (download) {
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(blob)
+        link.download = name
+        link.click()
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+      } else {
+        const asset = await studioApi.uploadImage(blob, name)
+        if (asset.isArchived) throw new Error('This picture already exists in the archive. Restore it in Assets.')
+        onPictureSaved?.(asset.id)
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'The PNG could not be saved.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const prepareRoute = async () => {
     setPreparing(true)
     setRouteError(undefined)
     try {
       let nextCompositionAssetId = compositionAssetId
       const hasMarks = Boolean(sketchDoc.strokes.length || sketchDoc.labels.length || sketchDoc.objects.length)
-      const hasComposition = Boolean(underlayAssetId || hasMarks)
+      const hasComposition = Boolean((showUnderlay && underlayAssetId) || hasMarks)
       // With no drawn change, pass the selected image itself to the configured
       // ComfyUI image-edit workflow instead of inventing a blank composition.
       // or GPT Image Edit. Re-rasterizing it as a faint sketch underlay made the
       // provider lose detail and the user's exact selected-version intent.
-      if (assetDraft && underlayAssetId && !hasMarks) nextCompositionAssetId = underlayAssetId
+      if (assetDraft && (showUnderlay || !pad) && underlayAssetId && !hasMarks) nextCompositionAssetId = underlayAssetId
       if (!nextCompositionAssetId && (!assetDraft || hasComposition)) {
         const blob = await exportComposition()
         const asset = await studioApi.uploadImage(blob, `${subjectCode.toLowerCase()}-sketch-r${revision}.png`)
@@ -515,6 +501,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     next.x = placement?.x ?? (kind === 'Human' ? humanSlots[kindCount % humanSlots.length] : Math.min(.8, .42 + offset))
     next.y = placement?.y ?? (kind === 'Human' ? .52 : .58)
     commit({ ...sketchDoc, objects: [...sketchDoc.objects, next] })
+    setLayersOpen(false)
     setSelectedObjectId(next.id)
     setTool('select')
     setBlockingKitOpen(false)
@@ -548,26 +535,24 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
       ? `${draftWorkflow.name} · ${draftWorkflow.mode}`
       : 'ComfyUI · loading workflow'
 
-  return <main className="workspace shot-workspace sketch-workspace" data-testid="sketch-workspace">
-    <aside className="version-rail">
-      <div className="rail-label">{assetDraft?.destination === 'authority' ? 'Reference revision' : assetDraft ? 'Asset workflow' : 'Shot stages'}</div>
-      <button className="version-slot active available" aria-current="step"><span className="version-marker"><PenLine size={13} /></span><span><strong>{assetDraft?.revisionSource ? `Selected v${assetDraft.revisionSource.version}` : 'Sketch'}</strong><small>{assetDraft?.revisionSource ? 'Revision source is active' : revision > 0 ? `Studio revision ${revision}` : 'Unsaved concept'}</small></span></button>
-      {assetDraft ? <button className="version-slot available" onClick={onOpenFrame}><span className="version-marker"><ImagePlus size={13} /></span><span><strong>Asset library</strong><small>Return without generating</small></span></button> : <button className="version-slot available" onClick={onOpenFrame}><span className="version-marker">v{shot.version}</span><span><strong>Current frame</strong><small>{shot.stage} · open v{shot.version}</small></span></button>}
-      <div className="sketch-rail-note"><Sparkles size={15} /><p><strong>{assetDraft?.revisionSource ? 'Revise the selection' : 'Sketch is optional'}</strong>{assetDraft?.revisionSource ? 'The selected revision is the base. Draw only when you want to change its composition or placement.' : 'Use loose shapes only when you want tighter control over blocking and framing.'}</p></div>
+  return <main className={'workspace shot-workspace sketch-workspace' + (pad ? ' drawing-pad' : '')} data-testid="sketch-workspace">
+    <aside className="drawing-sidebar">
+      <button className="drawing-back" onClick={onOpenFrame} aria-label={assetDraft ? 'Return to library' : 'Current frame'}>
+        <ArrowLeft size={16} /><span>{assetDraft?.destination === 'authority' ? 'Reference' : assetDraft ? 'Library' : 'Frame'}</span>
+      </button>
+      <InkTools value={tool} change={setTool} openKit={() => setBlockingKitOpen(value => !value)} kitOpen={blockingKitOpen} />
+      <button className="ink-indicator" title="Brush and layers" aria-label="Show brush settings" onClick={() => setLayersOpen(true)}>
+        <i style={{ background: color }} /><span>{width} px</span>
+      </button>
     </aside>
 
     <section className="shot-center sketch-center">
       <div className="canvas-toolbar sketch-toolbar">
-        <div className="segmented tools" role="group" aria-label="Sketch tools">
-          <button aria-label="Select tool" aria-pressed={tool === 'select'} className={tool === 'select' ? 'active' : ''} onClick={() => setTool('select')}><MousePointer2 size={17} /></button>
-          <button aria-label="Pen tool" aria-pressed={tool === 'pen'} className={tool === 'pen' ? 'active' : ''} onClick={() => setTool('pen')}><PenLine size={17} /></button>
-          <button aria-label="Text tool" aria-pressed={tool === 'text'} className={tool === 'text' ? 'active' : ''} onClick={() => setTool('text')}><Type size={17} /></button>
-          <button aria-label="Open blocking kit" aria-expanded={blockingKitOpen} className={blockingKitOpen ? 'active' : ''} onClick={() => setBlockingKitOpen(value => !value)}><Plus size={17} /></button>
-        </div>
+        <button className="ink-tab" aria-label="Brush and layers" title="Brush and layers" aria-pressed={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Layers3 size={17} /><span>Layers</span></button>
         <div className="canvas-title"><span>{subjectCode}</span><strong>{assetDraft ? assetName || 'New visual asset' : 'Composition sketch'}</strong><em>{assetDraft?.destination === 'authority' ? 'Selected reference' : assetDraft ? 'Library concept' : saved ? `Saved · r${revision}` : 'Working'}</em></div>
         <div className="toolbar-actions sketch-toolbar-actions">
-          <span className={`save-state ${saved ? 'ok' : saveState.phase === 'error' ? 'failed' : ''}`} role="status" title={saveState.error}>
-            {saved ? <><Check size={13} />{assetDraft ? 'Draft saved locally' : 'Saved to studio'} {saveState.at ? new Date(saveState.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</> : saveState.phase === 'error' ? <><CircleAlert size={13} />Save needs attention</> : <><Upload size={13} />{saveState.phase === 'loading' ? 'Loading sketch' : saveState.phase === 'saving' ? assetDraft ? 'Saving draft' : 'Saving to studio' : 'Unsaved changes'}</>}
+          <span className={`save-state ${saved ? 'ok' : saveState.phase === 'error' ? 'failed' : ''}`} role="status" title={saveState.error ?? (saveState.at ? 'Last saved ' + new Date(saveState.at).toLocaleTimeString() : undefined)}>
+            {saved ? <><Check size={13} />{assetDraft ? 'Draft saved locally' : 'Saved to studio'}</> : saveState.phase === 'error' ? <><CircleAlert size={13} />Save needs attention</> : <><Upload size={13} />{saveState.phase === 'loading' ? 'Loading sketch' : saveState.phase === 'saving' ? assetDraft ? 'Saving draft' : 'Saving to studio' : 'Unsaved changes'}</>}
           </span>
           <button aria-label="Undo sketch action" title="Undo" disabled={historyIndex === 0} onClick={() => { setCompositionAssetId(undefined); setHistoryIndex(index => index - 1) }}><Undo2 size={17} /></button>
           <button aria-label="Redo sketch action" title="Redo" disabled={historyIndex >= history.length - 1} onClick={() => { setCompositionAssetId(undefined); setHistoryIndex(index => index + 1) }}><Redo2 size={17} /></button>
@@ -578,34 +563,69 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
       {blockingKitOpen && <BlockingPalette onAdd={addBlockingObject} />}
 
       <div className="sketch-stage-shell" ref={stageShellRef}>
-        <div className={`sketch-stage ${assetDraft && sourceAspect ? 'source-aspect' : ''} ${sourceStageSize ? 'fitted' : ''}`} style={sourceStageSize} data-testid="sketch-canvas" onDragOver={event => { if (event.dataTransfer.types.includes('application/x-framewright-blocker')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }} onDrop={dropBlockingObject}>
-          {showUnderlay && (importedUnderlay ? <img className={assetDraft ? 'revision-source-image' : ''} src={importedUnderlay} onLoad={event => { if (assetDraft && event.currentTarget.naturalWidth > 0 && event.currentTarget.naturalHeight > 0) setSourceAspect(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight) }} alt={assetDraft?.revisionSource ? `${assetDraft.revisionSource.label} version ${assetDraft.revisionSource.version} selected as revision source` : 'Imported sketch underlay'} /> : assetDraft?.revisionSource ? <Artwork className="revision-source-image" variant={assetDraft.revisionSource.visualVariant} label={`${assetDraft.revisionSource.label} version ${assetDraft.revisionSource.version} text reference preview`} /> : <Artwork variant={shot.visualVariant} muted label="Current frame underlay" />)}
+        <div className={`sketch-stage ${assetDraft && sourceAspect ? 'source-aspect' : ''} ${sourceStageSize ? 'fitted' : ''}`} style={{ ...sourceStageSize, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} data-testid="sketch-canvas" onDragOver={event => { if (event.dataTransfer.types.includes('application/x-framewright-blocker')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }} onDrop={dropBlockingObject}>
+          {showUnderlay && (importedUnderlay ? <img className={assetDraft ? 'revision-source-image' : ''} src={importedUnderlay} onLoad={event => { setSourcePixels(Math.max(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)); if (assetDraft && event.currentTarget.naturalWidth > 0 && event.currentTarget.naturalHeight > 0) setSourceAspect(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight) }} alt={assetDraft?.revisionSource ? `${assetDraft.revisionSource.label} version ${assetDraft.revisionSource.version} selected as revision source` : 'Imported sketch underlay'} /> : assetDraft?.revisionSource ? <Artwork className="revision-source-image" variant={assetDraft.revisionSource.visualVariant} label={`${assetDraft.revisionSource.label} version ${assetDraft.revisionSource.version} text reference preview`} /> : <Artwork variant={shot.visualVariant} muted label="Current frame underlay" />)}
           <div className="sketch-paper" />
           {showGrid && <div className="sketch-grid" aria-hidden="true"><i /><i /><i /><i /></div>}
           <div className="sketch-safe-frame" aria-hidden="true" />
-          <canvas ref={canvasRef} aria-label={tool === 'pen' ? 'Sketch canvas. Draw with mouse, touch, or pen.' : 'Sketch canvas. Click to place text.'} onClick={event => { if (tool !== 'text') return; const point = pointFromEvent(event); setTextDraft({ x: point.x, y: point.y, value: '' }) }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} />
-          <BlockingLayer objects={sketchDoc.objects} selectedId={selectedObjectId} interactive={tool === 'select'} onSelect={setSelectedObjectId} onCommit={objects => commit({ ...sketchDoc, objects })} />
+          <canvas ref={canvasRef} aria-label={tool === 'text' ? 'Sketch canvas. Click to place text.' : 'Sketch canvas. Draw with mouse, touch, or pen.'}
+            data-tool={hand ? 'hand' : tool} {...handlers}
+            onClick={event => {
+              if (tool !== 'text' || hand || !hydrated) return
+              const point = pointFromEvent(event)
+              setTextDraft({ x: point.x, y: point.y, value: '' })
+            }} />
+          <BlockingLayer objects={sketchDoc.objects} selectedId={selectedObjectId} interactive={tool === 'select' && !hand} onSelect={id => { setSelectedObjectId(id); if (id) setLayersOpen(false) }} onCommit={objects => commit({ ...sketchDoc, objects })} />
           {sketchDoc.labels.map(label => <span key={label.id} className="sketch-label" style={{ left: `${label.x * 100}%`, top: `${label.y * 100}%` }}>{label.text}</span>)}
           {textDraft && <form className="sketch-text-entry" style={{ left: `${textDraft.x * 100}%`, top: `${textDraft.y * 100}%` }} onSubmit={event => { event.preventDefault(); saveText() }}><input autoFocus aria-label="Sketch text" placeholder="Type a note" value={textDraft.value} onChange={event => setTextDraft({ ...textDraft, value: event.target.value })} onBlur={saveText} /></form>}
-          {!sketchDoc.strokes.length && !sketchDoc.labels.length && !sketchDoc.objects.length && !assetDraft?.revisionSource && <div className="sketch-empty"><PenLine /><strong>{assetDraft ? 'Sketch optional' : 'Block the shot'}</strong><span>{assetDraft ? 'Leave this blank to generate from your brief and selected references. Draw only when you want to control placement or framing.' : <>Draw freely or open the <b>+</b> Blocking Kit for poseable people, props, and staging.</>}</span></div>}
+          {!sketchDoc.strokes.length && !sketchDoc.labels.length && !sketchDoc.objects.length && !pad && !assetDraft?.revisionSource && <div className="sketch-empty"><PenLine /><strong>{assetDraft ? 'Sketch optional' : 'Block the shot'}</strong><span>{assetDraft ? 'Leave this blank to generate from your brief and selected references. Draw only when you want to control placement or framing.' : <>Draw freely or open the <b>+</b> Blocking Kit for poseable people, props, and staging.</>}</span></div>}
           {!sketchDoc.strokes.length && !sketchDoc.labels.length && !sketchDoc.objects.length && assetDraft?.revisionSource && <div className="revision-source-caption"><BadgeCheck size={15} /><span><strong>{assetDraft.revisionSource.label} v{assetDraft.revisionSource.version} is the base</strong><small>{assetDraft.revisionSource.imageAssetId ? 'Generate now to revise this image, or draw over it to direct composition changes.' : 'This revision has text reference but no approved source image. Generate from its identity and constraints, or sketch optional composition.'}</small></span></div>}
           <div className="sketch-stage-meta"><span>{subjectCode} / SKETCH</span><span>{assetDraft?.destination === 'authority' ? 'New reference revision' : assetDraft ? 'Reusable library image' : shot.camera}</span></div>
         </div>
       </div>
 
+      {notice && <div role="alert" className="drawing-alert">{notice}</div>}
       <div className="sketch-controls">
         {sketchDoc.objects.length > 0 && <div className="control-group blocking-count"><UserRound size={14} /><strong>{sketchDoc.objects.filter(item => item.kind === 'Human').length}</strong><span>people</span><strong>{sketchDoc.objects.filter(item => item.kind !== 'Human').length}</strong><span>objects</span></div>}
-        <div className="control-group"><span>Ink</span>{COLORS.map(swatch => <button key={swatch} aria-label={`Use ${swatch} ink`} aria-pressed={color === swatch} className="ink-swatch" style={{ background: swatch }} onClick={() => setColor(swatch)} />)}</div>
-        <div className="control-group line-width"><span>Stroke</span>{[2.5, 4, 7].map(size => <button key={size} aria-label={`${size} pixel stroke`} aria-pressed={width === size} className={width === size ? 'active' : ''} onClick={() => setWidth(size)}><i style={{ height: size }} /></button>)}</div>
+        <div className="canvas-zoom">
+          <button aria-label="Zoom out" disabled={view.zoom <= .25} onClick={() => zoomBy(.8)}><ZoomOut size={16} /></button>
+          <output>{Math.round(view.zoom * 100)}%</output>
+          <button aria-label="Zoom in" disabled={view.zoom >= 8} onClick={() => zoomBy(1.25)}><ZoomIn size={16} /></button>
+          <button onClick={fit} aria-label="Fit canvas" title="Fit canvas (0)"><Scan size={15} /><span>Fit</span></button>
+        </div>
         <div className="control-spacer" />
         <input ref={fileRef} className="sr-only" type="file" accept="image/*" aria-label="Choose sketch underlay image" onChange={importImage} />
-        <button onClick={() => fileRef.current?.click()}><ImagePlus size={16} />Import underlay</button>
-        <button aria-pressed={showUnderlay} onClick={() => setShowUnderlay(value => !value)}>{showUnderlay ? <Eye size={16} /> : <EyeOff size={16} />}Underlay</button>
-        <button aria-pressed={showGrid} onClick={() => setShowGrid(value => !value)}><Grid3X3 size={16} />Grid</button>
+        <button aria-label="Import underlay" title="Import underlay" onClick={() => fileRef.current?.click()}><ImagePlus size={16} /><span>Import underlay</span></button>
+        <button aria-label="Underlay" title="Show source image" disabled={pad && !importedUnderlay} aria-pressed={showUnderlay} onClick={() => { setShowUnderlay(value => !value); setCompositionAssetId(undefined) }}>{showUnderlay ? <Eye size={16} /> : <EyeOff size={16} />}<span>Underlay</span></button>
+        <button aria-label="Grid" title="Show grid" aria-pressed={showGrid} onClick={() => setShowGrid(value => !value)}><Grid3X3 size={16} /><span>Grid</span></button>
       </div>
     </section>
 
-    <aside className="shot-inspector sketch-inspector">
+    {layersOpen ? <aside className="drawing-inspector" aria-label="Drawing properties">
+      <header><p className="eyebrow">{pad ? 'Drawing pad' : 'Composition'}</p>
+        <button className="secondary" onClick={() => setLayersOpen(false)}><Sparkles size={15} />Image settings</button>
+      </header>
+      <div className="draw-scroll">
+        <div className="draw-brush">
+          {pad && <label className="drawing-name">Drawing name<input value={assetName} maxLength={96} onChange={e => setAssetName(e.target.value)} /></label>}
+          <PaintOptions {...{ color, setColor, width, setWidth, opacity, setOpacity, tool, pad }} />
+        </div>
+        <div className="draw-stack">
+          <InkLayers doc={sketchDoc} selected={selectedLayer} onSelect={setLayerId} commit={commit} />
+          <p className="ink-help">Text and blocking objects sit above the ink. Use the hand to pan and 0 to fit.</p>
+        </div>
+      </div>
+      <footer>
+        {saveState.phase === 'error' && <p role="alert">{saveState.error}</p>}
+        {pad ? <>
+          <p>{pixelWidth} × {pixelHeight} PNG · Layers stay in this browser</p>
+          <div>
+            <button className="primary" onClick={() => void savePicture(false)} disabled={exporting || !hydrated || !assetName.trim() || !onPictureSaved}><Save size={16} />Save to Assets</button>
+            <button className="secondary" title="Download PNG" aria-label="Download PNG" disabled={exporting || !hydrated} onClick={() => void savePicture(true)}><Download size={16} /></button>
+          </div>
+        </> : <button className="secondary" onClick={() => setLayersOpen(false)}>Back to image settings</button>}
+      </footer>
+    </aside> : <aside className="shot-inspector sketch-inspector">
       <header><p className="eyebrow">Generate image</p><h2>{assetDraft?.destination === 'authority' ? 'Build a reference revision' : assetDraft ? 'Build a reusable visual asset' : 'Turn blocking into a frame'}</h2><span>{assetDraft?.destination === 'authority' ? 'Same canvas and image engines · protected revision history' : assetDraft ? 'Same canvas and image engines · saved to Assets' : 'Shot context is included automatically'}</span></header>
       <div className="inspector-scroll">
         {selectedObject && <BlockingInspector item={selectedObject} references={references} posePresets={posePresets} onChange={updateBlockingObject} onDuplicate={() => duplicateBlockingObject(selectedObject)} onDelete={() => deleteBlockingObject(selectedObject.id)} onSavePose={async (name, joints) => { const savedPose = await studioApi.createPosePreset(name, joints); setPosePresets(current => [...current, savedPose].sort((a, b) => a.name.localeCompare(b.name))) }} onDeletePose={async id => { await studioApi.deletePosePreset(id); setPosePresets(current => current.filter(item => item.id !== id)) }} />}
@@ -613,7 +633,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
         <label className="prompt-brief"><span>Creative brief</span><textarea aria-label="Creative brief" value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
         {assetDraft?.revisionSource && <section className="revision-source-card" aria-label="Selected revision source"><div>{assetDraft.revisionSource.imageUrl ? <img src={assetDraft.revisionSource.imageUrl} alt="" /> : <Artwork variant={assetDraft.revisionSource.visualVariant} muted />}</div><span><small>Selected reference source</small><strong>{assetDraft.revisionSource.label} · v{assetDraft.revisionSource.version}</strong><p>{assetDraft.revisionSource.imageAssetId ? 'Its approved image is sent directly to the selected image-edit provider.' : 'No approved image is attached; its exact identity and locked constraint drive text generation.'}</p></span><BadgeCheck size={17} /></section>}
         {!assetDraft && <button className="prompt-helper" onClick={() => setPrompt(buildPrompt(shot, references))}><Sparkles size={16} /><span><strong>Build from shot intent</strong><small>Camera, action, references, constraints</small></span></button>}
-        {assetDraft && <section className="asset-reference-picker"><div className="route-heading"><span>Visual references</span><small>{selectedReferenceIds.length}/{referenceLimit} selected</small></div><p>{assetDraft.revisionSource?.imageAssetId ? 'The selected revision is already the visual base. Add only references that control a specific detail.' : assetDraft.revisionSource ? 'This reference has text context but no source image. References can establish its first visual identity.' : 'Choose exact people, places, wardrobe, props, or styles. Then tell Framewright what each image controls.'} {route === 'fast' ? selectedReferenceIds.length > 0 ? `Fast Draft sends ${selectedReferenceIds.length} assigned reference${selectedReferenceIds.length === 1 ? '' : 's'} to the active ComfyUI workflow.` : 'No references is fine for a text-led draft.' : 'Precision mode accepts up to eight assigned references.'}</p><div className="asset-reference-grid">{assetDraft.references.filter(reference => reference.assetId !== assetDraft.revisionSource?.imageAssetId).map(reference => { const selectedIndex = selectedReferenceIds.indexOf(reference.assetId); const selected = selectedIndex >= 0; return <button type="button" key={reference.id} aria-pressed={selected} disabled={!selected && selectedReferenceIds.length >= referenceLimit} className={selected ? 'selected' : ''} onClick={() => { setSelectedReferenceIds(current => current.includes(reference.assetId) ? current.filter(id => id !== reference.assetId) : [...current, reference.assetId]); if (!selected) setReferenceDirections(current => ({ ...current, [reference.assetId]: current[reference.assetId] ?? { role: 'General visual reference', note: '' } })) }}><img src={reference.imageUrl} alt="" /><span><strong>{reference.label}</strong><small>{reference.source} · {reference.detail}</small></span>{selected && <em className="reference-order" aria-label={`Reference image ${selectedIndex + 1}`}>{selectedIndex + 1}</em>}</button>})}</div>{selectedReferenceIds.length > 0 && <div className="reference-assignments"><div><strong>What each reference controls</strong><small>This prevents accidental face, pose, and background blending.</small></div>{selectedReferenceIds.map(id => { const reference = assetDraft.references.find(item => item.assetId === id); const direction = referenceDirections[id] ?? { role: 'General visual reference', note: '' }; return <div className="reference-assignment" key={id}><span>{reference?.label ?? 'Selected image'}</span><select aria-label={`${reference?.label ?? 'Reference'} controls`} value={direction.role} onChange={event => setReferenceDirections(current => ({ ...current, [id]: { ...direction, role: event.target.value } }))}><option>General visual reference</option><option>Identity / face</option><option>Wardrobe / costume</option><option>Shape / silhouette</option><option>Material / finish</option><option>Style / palette</option><option>Location / architecture</option><option>Composition only</option></select><input aria-label={`${reference?.label ?? 'Reference'} direction`} value={direction.note} placeholder="Optional detail, e.g. right-side sleeve only" onChange={event => setReferenceDirections(current => ({ ...current, [id]: { ...direction, note: event.target.value } }))} /></div>})}</div>}</section>}
+        {assetDraft && !pad && <section className="asset-reference-picker"><div className="route-heading"><span>Visual references</span><small>{selectedReferenceIds.length}/{referenceLimit} selected</small></div><p>{assetDraft.revisionSource?.imageAssetId ? 'The selected revision is already the visual base. Add only references that control a specific detail.' : assetDraft.revisionSource ? 'This reference has text context but no source image. References can establish its first visual identity.' : 'Choose exact people, places, wardrobe, props, or styles. Then tell Framewright what each image controls.'} {route === 'fast' ? selectedReferenceIds.length > 0 ? `Fast Draft sends ${selectedReferenceIds.length} assigned reference${selectedReferenceIds.length === 1 ? '' : 's'} to the active ComfyUI workflow.` : 'No references is fine for a text-led draft.' : 'Precision mode accepts up to eight assigned references.'}</p><div className="asset-reference-grid">{assetDraft.references.filter(reference => reference.assetId !== assetDraft.revisionSource?.imageAssetId).map(reference => { const selectedIndex = selectedReferenceIds.indexOf(reference.assetId); const selected = selectedIndex >= 0; return <button type="button" key={reference.id} aria-pressed={selected} disabled={!selected && selectedReferenceIds.length >= referenceLimit} className={selected ? 'selected' : ''} onClick={() => { setSelectedReferenceIds(current => current.includes(reference.assetId) ? current.filter(id => id !== reference.assetId) : [...current, reference.assetId]); if (!selected) setReferenceDirections(current => ({ ...current, [reference.assetId]: current[reference.assetId] ?? { role: 'General visual reference', note: '' } })) }}><img src={reference.imageUrl} alt="" /><span><strong>{reference.label}</strong><small>{reference.source} · {reference.detail}</small></span>{selected && <em className="reference-order" aria-label={`Reference image ${selectedIndex + 1}`}>{selectedIndex + 1}</em>}</button>})}</div>{selectedReferenceIds.length > 0 && <div className="reference-assignments"><div><strong>What each reference controls</strong><small>This prevents accidental face, pose, and background blending.</small></div>{selectedReferenceIds.map(id => { const reference = assetDraft.references.find(item => item.assetId === id); const direction = referenceDirections[id] ?? { role: 'General visual reference', note: '' }; return <div className="reference-assignment" key={id}><span>{reference?.label ?? 'Selected image'}</span><select aria-label={`${reference?.label ?? 'Reference'} controls`} value={direction.role} onChange={event => setReferenceDirections(current => ({ ...current, [id]: { ...direction, role: event.target.value } }))}><option>General visual reference</option><option>Identity / face</option><option>Wardrobe / costume</option><option>Shape / silhouette</option><option>Material / finish</option><option>Style / palette</option><option>Location / architecture</option><option>Composition only</option></select><input aria-label={`${reference?.label ?? 'Reference'} direction`} value={direction.note} placeholder="Optional detail, e.g. right-side sleeve only" onChange={event => setReferenceDirections(current => ({ ...current, [id]: { ...direction, note: event.target.value } }))} /></div>})}</div>}</section>}
         <section className="route-section"><div className="route-heading"><span>{purpose === 'Final' ? 'Production route' : 'Choose image route'}</span><small>One click to generate</small></div>
           <button className={`route-card ${route === 'fast' ? 'active' : ''}`} aria-pressed={route === 'fast'} disabled={purpose === 'Final'} title={purpose === 'Final' ? 'Production finals use the precision route.' : undefined} onClick={() => { setRoute('fast'); setSelectedReferenceIds(current => current.slice(0, 3)) }}>
             <i><Cpu size={18} /></i><span><strong>Fast Draft</strong><small>{fastWorkflowLabel}</small><em><Gauge size={13} />Fast composition loop</em></span>{route === 'fast' && <BadgeCheck size={18} />}
@@ -634,6 +654,6 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
         <button className="primary" onClick={() => void prepareRoute()} disabled={!saved || !prompt.trim() || (assetDraft ? !assetName.trim() : false) || preparing || dispatching}><WandSparkles size={17} />{preparing || dispatching ? 'Starting generation…' : !saved ? 'Waiting for sketch save…' : assetDraft?.destination === 'authority' ? route === 'fast' ? 'Generate revision in ComfyUI' : `Generate revision with ${selectedPrecisionAdapter?.name ?? 'precision image'}` : assetDraft ? route === 'fast' ? 'Generate asset in ComfyUI' : `Generate asset with ${selectedPrecisionAdapter?.name ?? 'precision image'}` : route === 'fast' ? 'Generate draft in ComfyUI' : `Generate draft with ${selectedPrecisionAdapter?.name ?? 'precision image'}`}</button>
         <button className="secondary" onClick={onOpenFrame}>{assetDraft?.destination === 'authority' ? 'Return to reference' : assetDraft ? 'Return to asset library' : 'Return to current frame'}</button>
       </footer>
-    </aside>
+    </aside>}
   </main>
 }
