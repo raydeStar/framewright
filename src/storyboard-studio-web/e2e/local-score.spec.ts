@@ -11,6 +11,7 @@ test('an unconfigured score studio lets the artist write without launching a pro
   await page.getByRole('button', { name: 'Compose music', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Music composition' })
   await modal.getByRole('button', { name: /Local instruments/ }).click()
+  await expect(modal.locator('.preview-tag')).toHaveText('Local instruments')
   await expect(modal.getByText(/Local instruments are off/)).toBeVisible()
   await modal.getByLabel('Composition title').fill('Proof at the keys')
   await modal.getByRole('button', { name: 'Add section' }).click()

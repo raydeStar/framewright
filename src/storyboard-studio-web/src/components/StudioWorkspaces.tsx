@@ -861,10 +861,11 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
 }
 
 export function MusicLibraryDialog({ jobs, framesPerSecond, onClose, onPlaced, onJobQueued }: { jobs: JobSummary[]; framesPerSecond: number; onClose: () => void; onPlaced: () => void; onJobQueued: (job: JobSummary) => void }) {
+  const [localEditor, setLocalEditor] = useState(() => new URLSearchParams(window.location.search).get('music') === 'local')
   return <Dialog className="edit-dialog music-library music-composition-dialog" onClose={onClose} labelledBy="music-library-title">
-      <header><div><p className="eyebrow">Editorial audio</p><h2 id="music-library-title">Music composition <em className="preview-tag">Local · YuE2</em></h2></div><button onClick={onClose} aria-label="Close music composition">×</button></header>
+      <header><div><p className="eyebrow">Editorial audio</p><h2 id="music-library-title">Music composition <em className="preview-tag">{localEditor ? 'Local instruments' : 'YuE2'}</em></h2></div><button onClick={onClose} aria-label="Close music composition">×</button></header>
       <div className="edit-dialog-body music-library-body" data-testid="music-library">
-        <MusicCompositionWorkspace jobs={jobs} framesPerSecond={framesPerSecond} onPlaced={onPlaced} onJobQueued={onJobQueued} />
+        <MusicCompositionWorkspace localEditor={localEditor} setLocalEditor={setLocalEditor} jobs={jobs} framesPerSecond={framesPerSecond} onPlaced={onPlaced} onJobQueued={onJobQueued} />
       </div>
   </Dialog>
 }

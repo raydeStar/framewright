@@ -22,8 +22,10 @@ function localScore(item: MusicCompositionSummary) {
   try { return JSON.parse(manifest)?.engine === 'score-1' } catch { return false }
 }
 
-export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPlaced, onJobQueued }: { jobs: JobSummary[]; framesPerSecond: number; onPlaced: () => void; onJobQueued: (job: JobSummary) => void }) {
-  const [localEditor, setLocalEditor] = useState(() => new URLSearchParams(window.location.search).get('music') === 'local')
+export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPlaced, onJobQueued, localEditor, setLocalEditor }: {
+  jobs: JobSummary[]; framesPerSecond: number; onPlaced: () => void; onJobQueued: (job: JobSummary) => void
+  localEditor: boolean; setLocalEditor: (value: boolean) => void
+}) {
   const [status, setStatus] = useState<MusicGenerationStatus>()
   const [compositions, setCompositions] = useState<MusicCompositionSummary[]>([])
   const [selectedId, setSelectedId] = useState('')
@@ -68,7 +70,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
       setStatus(nextStatus); setCompositions(nextCompositions); setSelectedId(first?.id ?? '')
       setLocalEditor(first ? localScore(first) : local)
     }).catch(problem => setError(problem instanceof Error ? problem.message : 'Music workspace could not load.'))
-  }, [])
+  }, [setLocalEditor])
 
   useEffect(() => {
     if (!selected) return
