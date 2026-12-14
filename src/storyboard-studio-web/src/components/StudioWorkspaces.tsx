@@ -56,13 +56,13 @@ export function BoardWorkspace({ studio, selectedId, initialView, banner, shortc
       </div>
     </section>
     {view === 'shots' && shortcuts}
-    {view === 'shots' && studio.shots.length === 0 ? <EmptyBoard
+    {view === 'shots' && studio.shots.length === 0 ? <EmptyBoard board="shots"
       icon={<Clapperboard />}
       title="No shots in this sequence yet"
       body="Start with a sentence about what happens. You can sketch it, generate it, or drop in an image you already have."
       action={<button type="button" className="primary" onClick={() => onCreateShot()}><Plus size={17} />Add your first shot</button>}
       note="Tip: dropping an image anywhere on this board starts a shot from it." />
-    : view === 'authorities' && studio.references.length === 0 ? <EmptyBoard
+    : view === 'authorities' && studio.references.length === 0 ? <EmptyBoard board="authorities"
       icon={<LockKeyhole />}
       title="No approved references yet"
       body="References are the immutable truth for identity, wardrobe, location, props, and style. Shots cite exact versions of them."
@@ -408,8 +408,9 @@ function DeleteShotDialog({ shot, busy, onCancel, onConfirm }: { shot: ShotSumma
 
 /** Empty states say what the surface is for and when it becomes usable, rather
  *  than leaving a blank grid that reads as a loading failure. */
-function EmptyBoard({ icon, title, body, note, action }: { icon: React.ReactNode; title: string; body: string; note?: string; action?: React.ReactNode }) {
-  return <section className="empty-board" data-testid="empty-board">
+function EmptyBoard({ board, icon, title, body, note, action }: { board: 'shots' | 'authorities'; icon: React.ReactNode; title: string; body: string; note?: string; action?: React.ReactNode }) {
+  return <section className="empty-board" data-testid="empty-board" role="tabpanel"
+    id={board === 'shots' ? 'shot-board-panel' : 'authority-board-panel'} aria-labelledby={board + '-board-tab'}>
     <div className="empty-board-icon">{icon}</div>
     <h2>{title}</h2>
     <p>{body}</p>
