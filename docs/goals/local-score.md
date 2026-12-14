@@ -116,6 +116,17 @@ For a YuE2 arrangement, **Copy chords and sections to local instruments** starts
 
 ## Verification ledger
 
+### Recorded players and listening room
+
+Windows native, source `aba907a` on baseline `50f9f9a`. No schema change. The server and sample player are unchanged from `f1ef132`. The last change admits audio whose catalogue duration is unknown and checks metadata before decoding.
+
+- The native CPU queue produced synchronized 160-second takes with recorded guitars and a full ensemble. File digests matched the served FLACs. Independent FFmpeg readings of the four comparison masters were −18.0 LUFS, with true peaks from −3.2 to −2.6 dBTP. Piano, cello, bass and drums in the guitar-only edits retained every float sample. Warm and Stack shared a MIDI digest and changed only the guitar and lead samples.
+- In isolated projects on the published build, imported a known four-chord passage as WAV and MP3. Both lacked duration metadata. In each case the editor estimated the four chords with a tempo override, saved a score, rendered the band and orchestra, reopened the performance and compared it against the intact input file. A manual composition with lyrics copied into a new instrumental draft without dispatching YuE2 or changing the parent.
+- Chromium played four files on one clock with gain switching, section cues and a measured eight-bar loop. The local WebKit test runtime lacks Web Audio. Checked the labeled individual-file fallback at tablet size. No physical tablet or headset listening claim.
+- Ran `python -m unittest discover -s tests/score` (12 passed), web check (164 unit tests), web build, the music API tests, public release audit and native publish. No sample packs, private recordings, project IDs, host settings or rendered output are part of the repository. Evaluate the mix by ear on the intended listening system. Files and levels cannot establish artistic approval.
+
+### Original synthesis preview
+
 - Baseline `b0c561b`. Application revision `62e56ca` on Windows, .NET 10 and the Python environment above. No schema migration. Isolated test roots and loopback hosts, with external generation disabled.
 - Six Python tests, 585 .NET tests, 161 web unit tests, web typecheck, lint, formatting and production build passed. Nine focused Chromium and tablet WebKit checks passed. The existing desktop-only frame-placement check skips tablet. Vite reported its large-chunk advisory.
 - Native publish smoke tested through manual UI controls, including saving, rendering dry and room takes, reopening, playing, seeking, switching, accessing earlier revisions and downloading artifacts. Verified identical source start times for both takes and a reference on Chromium, including after seeking. WebKit coverage is layout and interaction. Physical-device audio remains unverified.
