@@ -24,7 +24,7 @@ export default function SampleWelcome({ projectId, onStartProject }: { projectId
     <div className="sample-welcome-copy">
       <p className="eyebrow">Sample production</p>
       <h2 id="sample-welcome-title">Welcome to Framewright</h2>
-      <p>This is a sample project, so you can see how shots, references, review and the sequence fit together. Look around freely. Your own work starts in a project of its own.</p>
+      <p>Explore the sample project or start your own. Use Create from any workspace to find a tool.</p>
     </div>
     <div className="sample-welcome-actions">
       <button type="button" className="primary" onClick={onStartProject}><FolderPlus size={16} />Start your own project</button>

@@ -36,3 +36,17 @@ test('a local music link survives reload and closes back to the studio', async (
   await page.getByRole('button', {name: 'Close music composition'}).click()
   await expect(page).not.toHaveURL(/music=local/)
 })
+
+test('the sequence opens one local editor and keeps the sequence after reload', async ({page}) => {
+  await page.goto('/sequence?music=local')
+  const editor = page.getByRole('dialog', {name: 'Music composition'})
+  await expect(editor).toHaveCount(1)
+  await expect(editor.getByLabel('Composition title')).toBeVisible()
+  await page.reload()
+  await expect(editor.getByLabel('Composition title')).toBeVisible()
+  await page.getByRole('button', {name: 'Close music composition'}).click()
+  await expect(page).toHaveURL(/\/sequence$/)
+  await page.getByRole('button', {name: 'Music library', exact: true}).click()
+  await expect(editor).toHaveCount(1)
+  await expect(editor.locator('.preview-tag')).toHaveText('YuE2')
+})
