@@ -37,6 +37,7 @@ const clock = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60
 
 /** All buffer sources share the same render quantum. Switching only touches the faders. */
 export interface RoomControls {
+  at: number
   buffers: AudioBuffer[]
   wave: Float32Array
   cues: {name:string;time:number}[]
@@ -51,7 +52,7 @@ export default function ScoreAudition({ pair, gains, side, duration, room }: {
 }) {
   const owner = useRef<Deck | undefined>(undefined)
   const [state, setState] = useState<'idle'|'loading'|'playing'>('idle')
-  const [position, setPosition] = useState(0)
+  const [position, setPosition] = useState(room && room.at<duration ? room.at : 0)
   const [failed, setFailed] = useState(false)
   const [loopAt, setLoopAt] = useState<number>()
   const first = gains[0]

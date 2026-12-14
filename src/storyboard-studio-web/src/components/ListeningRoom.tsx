@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, Headphones, X } from 'lucide-react'
+import { ChevronDown, Download, Headphones, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { balance, measureRecording } from '../listening'
 import type { AssetSummary, MusicCompositionDocument } from '../types'
@@ -21,7 +21,8 @@ interface Props {
   deepLink?:boolean
 }
 
-function Transport({assets,side,select,tempo,meter,doc}:{
+function Transport({assets,side,select,tempo,meter,doc,at}:{
+  at:number
   assets:AssetSummary[]; side:number; select:(index:number)=>void; tempo:number; meter:string; doc?:MusicCompositionDocument
 }) {
   const [result,setResult]=useState<{buffers:AudioBuffer[];levels:ReturnType<typeof measureRecording>[];duration:number}>()
@@ -30,6 +31,9 @@ function Transport({assets,side,select,tempo,meter,doc}:{
   useEffect(()=>{
     const abort=new AbortController()
     const prepare=async()=>{
+      if(typeof OfflineAudioContext==='undefined' || typeof AudioContext==='undefined'){
+        throw Error('This browser does not support Web Audio.')
+      }
       const decoder=new OfflineAudioContext(2,1,48000)
       const buffers:AudioBuffer[]=[]
       // Decode in series so four high resolution masters never need four simultaneous file copies.
@@ -52,7 +56,13 @@ function Transport({assets,side,select,tempo,meter,doc}:{
     }})
     return ()=>abort.abort()
   },[assets])
-  if(!result)return <p role={failed?'alert':'status'}>{info}</p>
+  if(failed)return <>
+    <strong>{letters[side]} · {name(assets[side])}</strong>
+    <p role="status">{info} Playing original files individually. Level matching, loops and synchronized switching are unavailable.</p>
+    <audio key={assets[side].id} controls preload="metadata" src={assets[side].contentUrl}/>
+    <a href={assets[side].contentUrl} download={assets[side].originalFileName}>Save original file</a>
+  </>
+  if(!result)return <p role="status">{info}</p>
   const {buffers,levels,duration}=result
   const {target,gains}=balance(levels)
   const [top,bottom]=meter.split('/').map(Number)
@@ -68,7 +78,7 @@ function Transport({assets,side,select,tempo,meter,doc}:{
       <span>{target.toFixed(1)} LUFS · gain matched</span>
     </div>
     <ScoreAudition key={tempo+':'+meter} pair={assets.map(a=>({id:a.id,assetUrl:a.contentUrl}))} gains={gains} side={side}
-      duration={duration} room={{buffers,select,tempo,meter,cues,wave:levels[side].peaks}}/>
+      duration={duration} room={{at,buffers,select,tempo,meter,cues,wave:levels[side].peaks}}/>
     <div className="room-line">
       <span>{buffers.some(b=>b.duration>duration+.025)?'Comparing from the start to the shortest take. ':''}
         Space to play · A–D to switch · L to loop</span>
@@ -81,6 +91,7 @@ function Room({title,scope,initial,document:doc,close,deepLink,labels}:Props & {
   const [choices,setChoices]=useState<AssetSummary[]>([])
   const [takes,setTakes]=useState<AssetSummary[]>([])
   const [side,setSide]=useState(0)
+  const [at,setAt]=useState(0)
   const [tempo,setTempo]=useState(doc?.tempo ?? 120)
   const [meter,setMeter]=useState(doc?.meter ?? '4/4')
   const [message,setMessage]=useState('Reading project audio…')
@@ -109,6 +120,11 @@ function Room({title,scope,initial,document:doc,close,deepLink,labels}:Props & {
       const chosen=[...new Set(ids)].slice(0,4).map(id=>all.find(a=>a.id===id)).filter((a):a is AssetSummary=>!!a)
       setTakes(chosen)
       if(deepLink && chosen.length){
+        const params = new URLSearchParams(window.location.search)
+        const index = letters.indexOf(params.get('roomSide') ?? 'A')
+        const seconds = Number(params.get('roomAt'))
+        if(index>0 && index<chosen.length) setSide(index)
+        if(Number.isFinite(seconds) && seconds>0) setAt(seconds)
         try {localStorage.setItem(storage(all[0].projectId),JSON.stringify(chosen.map(t=>t.id)))} catch { /* Session only. */ }
       }
     }).catch(()=>{if(live)setMessage('The project audio library could not be loaded.')})
@@ -120,6 +136,7 @@ function Room({title,scope,initial,document:doc,close,deepLink,labels}:Props & {
     if(next)updated[i]=next
     else updated.splice(i,1)
     setSide(Math.min(Math.max(0,updated.length-1),next?i:side))
+    setAt(0)
     setTakes(updated)
     try {localStorage.setItem(selection.storage(choices[0].projectId),JSON.stringify(updated.map(t=>t.id)))} catch { /* Session only. */ }
   }
@@ -131,19 +148,22 @@ function Room({title,scope,initial,document:doc,close,deepLink,labels}:Props & {
         {doc && <span>{doc.key} · {doc.tempo} BPM · {doc.meter}</span>}</div>
       <section className="room-player" aria-label="Synchronized playback">
         {takes.length ? <Transport key={takes.map(a=>a.id).join(':')} assets={takes} side={side} select={setSide}
-          tempo={tempo} meter={meter} doc={doc}/> : <p role="status">{message}</p>}
+          tempo={tempo} meter={meter} doc={doc} at={at}/> : <p role="status">{message}</p>}
       </section>
-      <div className="room-line"><strong>Takes</strong><span>Switch while playing to keep your place.</span></div>
+      <div className="room-line"><strong>Takes</strong><span>{typeof AudioContext==='undefined'?'Choose one recording at a time.':'Switch while playing to keep your place.'}</span></div>
       <div className="room-choices">
         {Array.from({length:Math.min(4,takes.length+1)},(_,i)=><div key={i} className="room-choice" data-on={!!takes[i]&&side===i}>
           <button type="button" onClick={()=>setSide(i)} disabled={!takes[i]} aria-pressed={!!takes[i]&&side===i}>
             <span>{letters[i]}</span><b>{takes[i]?name(takes[i]):'Add a recording'}</b>
           </button>
-          <select aria-label={'Take '+letters[i]} value={takes[i]?.id ?? ''} onChange={e=>pick(i,e.target.value)}>
+          <div className="room-change">
+            <span aria-hidden="true">{takes[i]?'Change recording':'Browse project audio'}<ChevronDown size={14}/></span>
+            <select aria-label={'Take '+letters[i]} value={takes[i]?.id ?? ''} onChange={e=>pick(i,e.target.value)}>
             <option value="">{takes[i]?'Remove take':'Project audio…'}</option>
             {choices.filter(a=>a.id===takes[i]?.id || !takes.some(t=>t.id===a.id)).map(a=>
               <option key={a.id} value={a.id}>{name(a)}</option>)}
-          </select>
+            </select>
+          </div>
         </div>)}
       </div>
       {!doc && <div className="room-line room-settings">
@@ -170,7 +190,7 @@ export default function ListeningRoom(props:Props) {
       if(direct){
         setDirect(false)
         const u=new URL(window.location.href)
-        u.searchParams.delete('room')
+        for(const key of ['room','roomSide','roomAt']) u.searchParams.delete(key)
         window.history.replaceState(window.history.state,'',u)
       }
     }}/>}

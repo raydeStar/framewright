@@ -72,6 +72,17 @@ test('the listening room compares project recordings even with generation off', 
   const room=page.locator('.listening-room')
   await room.getByLabel('Take A').selectOption('clip0')
   await room.getByLabel('Take B').selectOption('clip1')
+  const webAudio = await page.evaluate(()=>typeof AudioContext!=='undefined' && typeof OfflineAudioContext!=='undefined')
+  if (!webAudio) {
+    await expect(room.getByText(/Level matching, loops and synchronized switching are unavailable/)).toBeVisible()
+    await expect(room.locator('audio')).toHaveAttribute('src','/test-tone-1.wav')
+    await room.getByRole('button',{name:'A Low'}).click()
+    await expect(room.locator('audio')).toHaveAttribute('src','/test-tone-0.wav')
+    await expect(room.getByText('A · Low')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(room).toHaveCount(0)
+    return
+  }
   await expect(room.getByText(/LUFS/)).toBeVisible()
   await room.getByRole('button',{name:'Loop 8 bars'}).click()
   await room.getByRole('button',{name:'Play',exact:true}).click()

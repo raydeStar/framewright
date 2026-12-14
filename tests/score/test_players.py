@@ -97,6 +97,11 @@ class TestPlayers(unittest.TestCase):
         self.assertIn(b'lead',(self.root/'score.mid').read_bytes())
         self.assertGreater(report['parts']['lead']['notes'],2)
         self.assertGreater(np.std(sf.read(self.root/'lead.wav')[0]),.001)
+        stack=bounce(score,opts|{'guitarTone':'stack'},self.root,Bank(self.root,signature))
+        self.assertEqual(report['performanceSha256'],stack['performanceSha256'])
+        self.assertEqual(report['parts']['drums']['pcmSha256'],stack['parts']['drums']['pcmSha256'])
+        for part in ('lead','guitar'):
+            self.assertNotEqual(report['parts'][part]['pcmSha256'],stack['parts'][part]['pcmSha256'])
 
     def test_meter_and_harmony_drive_the_desks(self):
         for meter in ['3/4','6/8']:

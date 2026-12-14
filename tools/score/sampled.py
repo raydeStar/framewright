@@ -16,7 +16,7 @@ SENDS = {**SEND,'viola':.73,'violin':.85,'contrabass':.27,'horn':.74,'flute':.89
 def validate(options, bank):
     ensemble = options.get('ensemble','studio')
     tone = options.get('guitarTone','synth')
-    if ensemble not in ('studio','chamber','flight','concert') or tone not in ('synth','clean','crunch','drive','heavy'):
+    if ensemble not in ('studio','chamber','flight','concert') or tone not in ('synth','clean','crunch','drive','heavy','stack'):
         raise ValueError('Unknown instrument or amplifier selection.')
     needed = set()
     if ensemble!='studio':
@@ -168,7 +168,7 @@ def perform(bank, options, tracks, extra, count, step, bar, stems, progress):
         if name=='guitar' and tone!='synth':
             part=electric(bank,events,count,step,seed,feeling,'drive' if tone=='heavy' else tone)
         elif name=='lead':
-            part=melodic_lead(bank,events,count,step,options['seed']+19001,feeling)
+            part=melodic_lead(bank,events,count,step,options['seed']+19001,feeling,stacked=tone=='stack')
         elif name in extra or sampled:
             out=np.zeros_like(dry)
             if name=='piano':

@@ -63,7 +63,7 @@ public sealed class LocalScoreService(
     internal static string? CheckPlayers(LocalScoreOptions settings, string? id, string[] banks)
     {
         if (settings.Ensemble is not ("studio" or "chamber" or "flight" or "concert") ||
-            settings.GuitarTone is not ("synth" or "clean" or "crunch" or "drive" or "heavy"))
+            settings.GuitarTone is not ("synth" or "clean" or "crunch" or "drive" or "heavy" or "stack"))
             return "Unknown instrument or guitar selection.";
         if (!UsesBank(settings)) return null;
         if (id is null || settings.BankId != id)

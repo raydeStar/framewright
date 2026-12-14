@@ -29,7 +29,7 @@ function mixLabel(item: MusicRenderSummary) {
   if (!opts) return 'Mix'
   if ((opts.ensemble && opts.ensemble!=='studio') || (opts.guitarTone && opts.guitarTone!=='synth'))
     return [opts.ensemble==='studio'?'Studio':opts.ensemble==='flight'?'Flight':opts.ensemble==='concert'?'Concert hall':'Chamber',
-      opts.guitarTone==='heavy'?'Heavy + melodic':opts.guitarTone==='synth'?'':opts.guitarTone].filter(Boolean).join(' · ')
+      opts.guitarTone==='stack'?'Heavy + melodic · stack':opts.guitarTone==='heavy'?'Heavy + melodic · warm':opts.guitarTone==='synth'?'':opts.guitarTone].filter(Boolean).join(' · ')
   if (!opts.feeling && !opts.glue) return opts.room ? 'Room only' : 'Dry'
   if (opts.feeling === defaults.feeling && opts.glue && opts.room === defaults.room) return 'Live room'
   return Math.round(opts.room*100) + '% room' + (opts.glue ? ' · compressed' : '')
@@ -146,7 +146,7 @@ export default function LocalScore({ selected, revision, onSelect, onSave, onSta
   const banks = status?.banks ?? []
   const unavailable = (full && !banks.includes('orchestra')) || (opts.ensemble==='chamber' && !banks.includes('chamber')) ||
     (amplified && !banks.includes('electric'))
-  const sliders = [...parts.filter(p=>opts.ensemble!=='concert'||['piano','cello'].includes(p)),...(full?orchestra:[]),...(opts.guitarTone==='heavy'?['lead']:[])]
+  const sliders = [...parts.filter(p=>opts.ensemble!=='concert'||['piano','cello'].includes(p)),...(full?orchestra:[]),...(['heavy','stack'].includes(opts.guitarTone)?['lead']:[])]
   const blocked = busy || !!pending || !status?.ready
   const check = () => { void studioApi.localMusicStatus().then(setStatus).catch(() => setStatus({ ready:false, detail:'Local instruments could not be reached.' })) }
   useEffect(() => { check() }, [])
@@ -209,14 +209,15 @@ export default function LocalScore({ selected, revision, onSelect, onSave, onSta
           <option disabled={!banks.includes('electric')} value="clean">Pickup · clean</option>
           <option disabled={!banks.includes('electric')} value="crunch">Pickup · crunch</option>
           <option disabled={!banks.includes('electric')} value="drive">Pickup · drive</option>
-          <option disabled={!banks.includes('electric')} value="heavy">Heavy + melodic · new guitar parts</option>
+          <option disabled={!banks.includes('electric')} value="heavy">Heavy + melodic · warm</option>
+          <option disabled={!banks.includes('electric')} value="stack">Heavy + melodic · stack</option>
         </select></label>}
       </div>
       {(!banks.length||unavailable) && <p>Recorded players require an indexed sample library on this computer. Studio stays available. <button className="secondary compact" onClick={check}>Check instruments</button></p>}
       {opts.ensemble==='concert' && <p>Replaces electric guitar, bass and kit with acoustic players following the chord changes.</p>}
       {full && <p>Supporting parts follow the chords and section styles. Piano and solo sections stay exposed.</p>}
       {!parts.includes('guitar') && opts.ensemble!=='concert' && <p>Use a rock, chorus, heavy or finale section to write an electric guitar part.</p>}
-      {opts.guitarTone==='heavy' && <p>Writes new low power chords and a separate singing lead over the guitar bars of this take. Choose Drive to keep the written notes.</p>}
+      {['heavy','stack'].includes(opts.guitarTone) && <p>Writes new low power chords and a separate singing lead over the guitar bars of this take. Choose Drive to keep the written notes.</p>}
       {amplified && <p>Two independently picked performances with string damping, release noise and separate cabinets.</p>}
       <div className="score-sliders">
         {(['feeling','room'] as const).map(key => <label key={key}>{key==='room'?'Room':'Timing variation'} · {Math.round(opts[key]*100)}%

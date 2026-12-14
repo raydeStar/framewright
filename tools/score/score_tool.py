@@ -59,7 +59,7 @@ def bounce(score,options,folder,bank=None):
     events = check_score(score)
     ensemble,tone=validate(options,bank)
     extra=orchestrate(score) if ensemble in ('flight','concert') else {}
-    if tone=='heavy':
+    if tone in ('heavy','stack'):
         events['guitar'],lead = heavy_melodic(score,events)
         if lead:
             extra['lead']=lead
