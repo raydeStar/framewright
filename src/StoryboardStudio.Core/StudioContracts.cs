@@ -1574,7 +1574,13 @@ public sealed record SketchStroke(
     string Id,
     IReadOnlyList<SketchPoint> Points,
     string Color,
-    double Width);
+    double Width,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SketchBrush? Brush = null);
+
+// Optional fields keep existing sketch and frame-markup JSON byte-compatible.
+// A missing brush means opaque legacy ink on the base layer.
+public sealed record SketchBrush(string LayerId, int Opacity, bool Erase, double CanvasWidth);
+public sealed record SketchInkLayer(string Id, string Name, int Opacity, bool Visible, bool Locked);
 
 public sealed record SketchLabel(
     string Id,
@@ -1619,7 +1625,8 @@ public sealed record SketchObject(
 public sealed record SketchContent(
     IReadOnlyList<SketchStroke> Strokes,
     IReadOnlyList<SketchLabel> Labels,
-    IReadOnlyList<SketchObject>? Objects = null);
+    IReadOnlyList<SketchObject>? Objects = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SketchInkLayer>? Layers = null);
 
 public sealed record SaveSketchRequest(
     int ExpectedRevision,
