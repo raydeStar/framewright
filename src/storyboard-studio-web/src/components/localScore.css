@@ -1,4 +1,9 @@
-.local-score { display: grid; gap: 14px; color: var(--text); min-width: 0; }
+dialog.studio-dialog.edit-dialog.music-composition-dialog { grid-template-columns: minmax(0,1fr); justify-content: stretch; }
+.music-composition-dialog .music-composition-workspace { height: 100%; min-height: 0; }
+.music-composition-dialog .music-composition-main { grid-template-columns: minmax(0,1fr); }
+.music-composition-dialog .music-composition-list > button span { white-space: normal; overflow-wrap: anywhere; }
+.music-composition-dialog .music-composition-list > button strong { white-space: normal; }
+.local-score { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; color: var(--text); min-width: 0; }
 .local-score :is(h3, p) { margin: 0; }
 .local-score small, .local-score p, .score-row > span, .score-parts { font-size: var(--text-xs); color: var(--muted); line-height: 1.55; }
 .local-score button { min-height: 34px; white-space: normal; }

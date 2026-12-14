@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { Download, Pause, Play, Plus, Save, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Download, Play, Plus, Save, Trash2 } from 'lucide-react'
 import { studioApi } from '../api'
 import type { JobSummary, MusicCompositionDocument, MusicCompositionRevisionSummary, MusicCompositionSummary, MusicRenderSummary, MusicSection } from '../types'
+import ScoreAudition from './ScoreAudition'
 import './localScore.css'
 
 const instruments = ['piano', 'cello', 'guitar', 'bass', 'drums']
@@ -21,62 +22,26 @@ const initial: MusicCompositionDocument = {
 const report = (take: MusicRenderSummary) => parse<{ levels?: { outputLufs: number; outputTruePeakDb: number }; settings?: Options }>(take.settingsJson, {})
 const clock = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
 
-function Audition({ takes, parts, place, recall }: { takes: MusicRenderSummary[]; parts: string[]; place: (take: MusicRenderSummary) => void; recall: (options: Options) => void }) {
+function Audition({ takes, parts, place, recall, duration }: { duration: number; takes: MusicRenderSummary[]; parts: string[]; place: (take: MusicRenderSummary) => void; recall: (options: Options) => void }) {
   const [a, setA] = useState(takes.length > 1 ? 1 : 0)
   const [b, setB] = useState(0)
   const [side, setSide] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const [position, setPosition] = useState(0)
-  const [duration, setDuration] = useState(0)
-  const [error, setError] = useState('')
-  const players = useRef<(HTMLAudioElement | null)[]>([])
   const pair = takes.length > 1 ? [takes[a], takes[b]] : [takes[a]]
   const current = pair[side]
   const stats = report(current)
   const levels = pair.map(t => report(t).levels?.outputLufs ?? -18)
   const level = Math.min(...levels)
   const root = '/api/music/local/' + current.id + '/files/'
-  const gain = (index: number) => Math.min(1, 10 ** ((level - levels[index]) / 20))
-  const pause = () => { players.current.forEach(el => el?.pause()); setPlaying(false) }
-  const seek = (s: number) => { players.current.forEach(el => { if (el) el.currentTime = s }); setPosition(s) }
-  const listen = async () => {
-    if (playing) { pause(); return }
-    setError('')
-    if (position >= duration - 0.06) seek(0)
-    try {
-      await Promise.all(players.current.map((el, i) => {
-        if (!el) return
-        el.volume = gain(i)
-        el.muted = side !== i
-        return el.play()
-      }))
-      setPlaying(true)
-    } catch { pause(); setError('Playback could not start. Check the local audio files.') }
-  }
-  const change = (index: number) => {
-    const now = players.current[side]?.currentTime ?? position
-    const next = players.current[index]
-    if (next && Math.abs(next.currentTime - now) > 0.025) next.currentTime = now
-    players.current.forEach((el, i) => { if (el) { el.muted = i !== index; el.volume = gain(i) } })
-    setSide(index)
-  }
+  const gains = levels.map(n => Math.min(1, 10 ** ((level - n) / 20)))
   return <section className="score-listen" aria-label="Compare local renders">
     <div className="score-row"><strong>{pair.length === 2 ? 'Compare takes' : 'Listen'}</strong><span>{level.toFixed(1)} LUFS · matched by gain</span></div>
-    {pair.map((item, index) => <div key={index} className="score-row">
-      <audio ref={node => { players.current[index] = node }} preload="metadata" src={item.assetUrl}
-        onLoadedMetadata={e => setDuration(e.currentTarget.duration)}
-        onTimeUpdate={e => { if (side === index) setPosition(e.currentTarget.currentTime) }} onEnded={pause} />
-      <button type="button" className="secondary" aria-pressed={side === index} onClick={() => change(index)}>Hear {index ? 'B' : 'A'}</button>
+    {pair.map((_, index) => <div key={index} className="score-row">
+      <button type="button" className="secondary" aria-pressed={side === index} onClick={() => setSide(index)}>Hear {index ? 'B' : 'A'}</button>
       <select value={index ? b : a} aria-label={'Recording ' + (index ? 'B' : 'A')} onChange={e => {
-        pause(); seek(0); (index ? setB : setA)(Number(e.target.value))
+        (index ? setB : setA)(Number(e.target.value))
       }}>{takes.map((t, i) => <option key={t.id} value={i}>Take {takes.length-i} · {Math.round((report(t).settings?.room ?? 0)*100)}% room · {new Date(t.createdAt).toLocaleTimeString()}</option>)}</select>
     </div>)}
-    <div className="score-row">
-      <button className="primary" onClick={() => void listen()}>{playing ? <Pause size={15} /> : <Play size={15} />}{playing ? 'Pause' : 'Play'}</button>
-      <input aria-label="Listening position" type="range" min={0} max={duration || 1} step={0.01} value={position} onChange={e => seek(Number(e.target.value))} />
-      <span>{clock(position)} / {clock(duration)}</span>
-    </div>
-    {error && <p role="alert">{error}</p>}
+    <ScoreAudition key={pair.map(t => t.id).join(':')} pair={pair} gains={gains} side={side} duration={duration} />
     <div className="score-files"><a href={current.assetUrl} download><Download size={14}/> FLAC</a>
       {['score.mid','score.json','receipt.json',...parts.map(p => p+'.wav')].map(file => <a key={file} href={root+file} download>{file}</a>)}
     </div>
@@ -134,7 +99,7 @@ export default function LocalScore({ selected, revision, onSelect, onSave, onSta
       </select>}
     </div>
     <small>{status?.detail ?? 'Checking the local engine…'} {status && !status.ready && <button className="secondary compact" onClick={check}>Retry</button>}</small>
-    {takes.length > 0 && <Audition key={takes[0].id} takes={takes} parts={parts} place={onPlace} recall={setOpts}/>}
+    {local && takes.length > 0 && <Audition duration={local.beats*60/base.tempo} key={takes[0].id} takes={takes} parts={parts} place={onPlace} recall={setOpts}/>}
     {local && <div className="score-parts">{parts.map(p => <span key={p}>{p} <b>{local.tracks[p].length}</b></span>)}<small>{clock(local.beats*60/base.tempo)} · v{revision?.revisionNumber}</small></div>}
     {local && <section className="score-block">
       <div className="score-row"><strong>Performance & mix</strong><button className="secondary compact" onClick={() => setOpts({ ...opts, feeling:0, room:0, glue:false })}>Dry</button>

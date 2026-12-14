@@ -149,7 +149,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
     <aside className="music-composition-list">
       <button className={localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(true); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>Local instruments</strong><small>Write a new score · CPU</small></span></button>
       <button className={!localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(false); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>New composition</strong><small>Intent → editable score</small></span></button>
-      {compositions.map(item => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setError(undefined); setLocalEditor(item.revisions.some(r => r.planArtifactManifestJson.includes('"score-1"'))) }}><Music2 size={15} /><span><strong>{item.title}</strong><small>v{item.currentRevisionNumber} · {new Date(item.updatedAt).toLocaleDateString()}</small></span></button>)}
+      {compositions.map(item => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setError(undefined); setLocalEditor(item.revisions.some(r => r.planArtifactManifestJson?.includes('"score-1"'))) }}><Music2 size={15} /><span><strong>{item.title}</strong><small>v{item.currentRevisionNumber} · {new Date(item.updatedAt).toLocaleDateString()}</small></span></button>)}
     </aside>
 
     <section className="music-composition-main">
@@ -185,7 +185,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
         {revisionChanged && <p className="music-protected"><CircleAlert size={14} />Save the edited score as a new revision before rendering.</p>}
         <div className="music-render-list"><strong>Renders for v{revision.revisionNumber}</strong>{currentRenders.length === 0 ? <p>No renders yet. The score remains useful and editable without audio.</p> : currentRenders.map(item => <article key={item.id}><audio controls preload="metadata" src={item.assetUrl} /><span><small>{item.renderer} · {new Date(item.createdAt).toLocaleString()}</small><code>{item.assetId.slice(0, 12)}…</code></span><button className="secondary compact" disabled={busy === 'place'} onClick={() => void place(item)}>Add to Music lane</button></article>)}</div>
       </> : null}
-      {revision?.planArtifactManifestJson.includes('"score-1"') && <button className="secondary compact" disabled={!!busy || (!localEditor && revisionChanged)}
+      {revision?.planArtifactManifestJson?.includes('"score-1"') && <button className="secondary compact" disabled={!!busy || (!localEditor && revisionChanged)}
         onClick={() => setLocalEditor(!localEditor)}>{localEditor ? 'Open lead sheet in YuE2' : 'Back to local instruments'}</button>}
       {!localEditor && status && !status.canCompose && <p className="music-protected"><CircleAlert size={14} />{status.detail}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
