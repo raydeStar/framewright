@@ -15,6 +15,12 @@ function cloneDocument(value: MusicCompositionDocument): MusicCompositionDocumen
   return { ...value, sections: value.sections.map(section => ({ ...section, chords: [...section.chords] })) }
 }
 
+function localScore(item: MusicCompositionSummary) {
+  const manifest = item.revisions.find(r => r.id === item.currentRevisionId)?.planArtifactManifestJson
+  if (!manifest) return false
+  try { return JSON.parse(manifest)?.engine === 'score-1' } catch { return false }
+}
+
 export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPlaced, onJobQueued }: { jobs: JobSummary[]; framesPerSecond: number; onPlaced: () => void; onJobQueued: (job: JobSummary) => void }) {
   const [localEditor, setLocalEditor] = useState(() => new URLSearchParams(window.location.search).get('music') === 'local')
   const [status, setStatus] = useState<MusicGenerationStatus>()
@@ -54,7 +60,12 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
 
   useEffect(() => {
     void Promise.all([studioApi.musicStatus(), studioApi.musicCompositions()]).then(([nextStatus, nextCompositions]) => {
-      setStatus(nextStatus); setCompositions(nextCompositions); setSelectedId(nextCompositions[0]?.id ?? '')
+      const params = new URLSearchParams(window.location.search)
+      const local = params.get('music') === 'local'
+      const choices = local ? nextCompositions.filter(localScore) : nextCompositions
+      const first = choices.find(item => item.id === params.get('composition')) ?? choices[0]
+      setStatus(nextStatus); setCompositions(nextCompositions); setSelectedId(first?.id ?? '')
+      setLocalEditor(first ? localScore(first) : local)
     }).catch(problem => setError(problem instanceof Error ? problem.message : 'Music workspace could not load.'))
   }, [])
 
@@ -149,7 +160,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
     <aside className="music-composition-list">
       <button className={localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(true); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>Local instruments</strong><small>Write a new score · CPU</small></span></button>
       <button className={!localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(false); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>New composition</strong><small>Intent → editable score</small></span></button>
-      {compositions.map(item => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setError(undefined); setLocalEditor(item.revisions.some(r => r.planArtifactManifestJson?.includes('"score-1"'))) }}><Music2 size={15} /><span><strong>{item.title}</strong><small>v{item.currentRevisionNumber} · {new Date(item.updatedAt).toLocaleDateString()}</small></span></button>)}
+      {compositions.map(item => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setError(undefined); setLocalEditor(localScore(item)) }}><Music2 size={15} /><span><strong>{item.title}</strong><small>v{item.currentRevisionNumber} · {new Date(item.updatedAt).toLocaleDateString()}</small></span></button>)}
     </aside>
 
     <section className="music-composition-main">

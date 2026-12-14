@@ -9,6 +9,18 @@ public sealed class MusicCompositionTests(StudioApiFactory factory) : IClassFixt
     private readonly HttpClient client = factory.CreateClient();
 
     [Fact]
+    public async Task ReferenceMeasurementIsProtectedAndTheStudioDefaultsMatchTheRenderer()
+    {
+        var opts = System.Text.Json.JsonSerializer.Deserialize<LocalScoreOptions>(
+            """{"seed":1729,"room":0.41,"gains":{}}""", System.Text.Json.JsonSerializerOptions.Web)!;
+        Assert.True(opts.Glue);
+        Assert.Equal(.78, opts.Feeling);
+        var path = $"/api/music/local/references/{Guid.NewGuid()}/measure";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path, new ReferenceWindow(48000))).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(HttpMethod.Post, path, new ReferenceWindow(48000))).StatusCode);
+    }
+
+    [Fact]
     public async Task ManualCompositionCreatesImmutableEditableRevisions()
     {
         var createdResponse = await SendAsync(HttpMethod.Post, "/api/music/compositions", new CreateMusicCompositionRequest(

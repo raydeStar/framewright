@@ -484,6 +484,12 @@ app.MapPost("/api/music/revisions/{revisionId:guid}/local-render", async Task<IR
     await queue.QueueAsync(result.Value.Id, cancellationToken);
     return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
 });
+app.MapPost("/api/music/local/references/{assetId:guid}/measure", async Task<IResult> (
+    Guid assetId, ReferenceWindow window, LocalScoreService score, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return await score.MeasureAsync(assetId, window, cancellationToken);
+});
 app.MapGet("/api/music/local/{renderId:guid}/files/{file}", async (
     Guid renderId, string file, LocalScoreService score, CancellationToken cancellationToken)
     => await score.ArtifactAsync(renderId, file, cancellationToken));

@@ -33,9 +33,9 @@ function cue(deck: Deck, side: number, gains: number[]) {
 
 const clock = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
 
-/** Two buffer sources share the same render quantum. Switching only touches the faders. */
+/** All buffer sources share the same render quantum. Switching only touches the faders. */
 export default function ScoreAudition({ pair, gains, side, duration }: {
-  pair: MusicRenderSummary[]; gains: number[]; side: number; duration: number
+  pair: Pick<MusicRenderSummary, 'id'|'assetUrl'>[]; gains: number[]; side: number; duration: number
 }) {
   const owner = useRef<Deck | undefined>(undefined)
   const [state, setState] = useState<'idle'|'loading'|'playing'>('idle')
@@ -43,9 +43,10 @@ export default function ScoreAudition({ pair, gains, side, duration }: {
   const [failed, setFailed] = useState(false)
   const first = gains[0]
   const second = gains[1]
+  const third = gains[2]
   useEffect(() => {
-    if (owner.current) cue(owner.current, side, [first, second])
-  }, [side, first, second])
+    if (owner.current) cue(owner.current, side, [first, second, third])
+  }, [side, first, second, third])
   useEffect(() => () => {
     const deck = owner.current
     if (deck) {
@@ -71,7 +72,7 @@ export default function ScoreAudition({ pair, gains, side, duration }: {
     silence(d)
     const when = d.context.currentTime + .035
     d.start = when - at
-    d.length = Math.min(...pair.map(item => d.cache.get(item.id)!.duration))
+    d.length = Math.min(duration, ...pair.map(item => d.cache.get(item.id)!.duration))
     d.channels = pair.map((item, index) => {
       const sound = d.context.createBufferSource()
       const level = d.context.createGain()
@@ -115,7 +116,7 @@ export default function ScoreAudition({ pair, gains, side, duration }: {
       setState('idle'); setFailed(true)
     }
   }
-  if (failed) return <div><p role="alert">This browser could not decode both recordings on a shared clock. Play or download the selected take below.</p>
+  if (failed) return <div><p role="alert">This browser could not decode the recordings on a shared clock. Use raw playback below. Loudness matching is unavailable.</p>
     <audio controls preload="metadata" src={pair[side].assetUrl} /></div>
   return <div className="score-row">
     <button className="primary" onClick={() => void listen()}>{state === 'idle' ? <Play size={15}/> : <Pause size={15}/>}{state === 'playing' ? 'Pause' : state === 'loading' ? 'Cancel loading' : 'Play'}</button>

@@ -147,6 +147,8 @@ export const studioApi = {
   synthesizeVoice: (clipId: string, expectedUpdatedAt: string) => request<JobSummary>(`/api/timeline/clips/${clipId}/synthesize`, { method: 'POST', body: JSON.stringify({ expectedUpdatedAt }) }),
   musicStatus: () => request<MusicGenerationStatus>('/api/music/status'),
   musicCompositions: () => request<MusicCompositionSummary[]>('/api/music/compositions'),
+  measureMusicReference: (id: string, frames: number) =>
+    request<{ lufs: number; truePeakDb: number }>('/api/music/local/references/' + id + '/measure', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ frames }) }),
   localMusicStatus: () => request<{ ready: boolean; detail: string }>('/api/music/local/status'),
   planLocalMusic: (body: { composition: MusicCompositionDocument; score?: unknown; compositionId?: string; expectedRevisionId?: string }) =>
     request<MusicCompositionSummary>('/api/music/local/plan', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),

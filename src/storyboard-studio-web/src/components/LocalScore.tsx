@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Download, Play, Plus, Save, Trash2 } from 'lucide-react'
 import { studioApi } from '../api'
-import type { JobSummary, MusicCompositionDocument, MusicCompositionRevisionSummary, MusicCompositionSummary, MusicRenderSummary, MusicSection } from '../types'
+import type { AssetSummary, JobSummary, MusicCompositionDocument, MusicCompositionRevisionSummary, MusicCompositionSummary, MusicRenderSummary, MusicSection } from '../types'
 import ScoreAudition from './ScoreAudition'
 import './localScore.css'
 
 const instruments = ['piano', 'cello', 'guitar', 'bass', 'drums']
-const styles = ['piano', 'duet', 'build', 'rock', 'chorus', 'finale']
+const styles = ['piano', 'duet', 'build', 'rock', 'chorus', 'heavy', 'finale']
 const defaults = { seed: 1729, room: 0.41, feeling: 0.78, glue: true, gains: { piano: 0, cello: -5.5, guitar: -1.3, bass: -1, drums: -3.5 } as Record<string, number> }
 type Options = typeof defaults
 type Snapshot = { score?: { beats: number; tracks: Record<string, number[][]> }; engine?: string }
@@ -22,15 +22,53 @@ const initial: MusicCompositionDocument = {
 const report = (take: MusicRenderSummary) => parse<{ levels?: { outputLufs: number; outputTruePeakDb: number }; settings?: Options }>(take.settingsJson, {})
 const clock = (n: number) => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0')
 
+function mixLabel(item: MusicRenderSummary) {
+  const opts = report(item).settings
+  if (!opts) return 'Mix'
+  if (!opts.feeling && !opts.glue) return opts.room ? 'Room only' : 'Dry'
+  if (opts.feeling === defaults.feeling && opts.glue && opts.room === defaults.room) return 'Live room'
+  return Math.round(opts.room*100) + '% room' + (opts.glue ? ' · compressed' : '')
+}
+
 function Audition({ takes, parts, place, recall, duration }: { duration: number; takes: MusicRenderSummary[]; parts: string[]; place: (take: MusicRenderSummary) => void; recall: (options: Options) => void }) {
-  const [a, setA] = useState(takes.length > 1 ? 1 : 0)
+  const [a, setA] = useState(() => {
+    const dry = takes.findIndex((item,i) => i > 0 && mixLabel(item) === 'Dry')
+    return dry > 0 ? dry : Math.min(1,takes.length-1)
+  })
   const [b, setB] = useState(0)
   const [side, setSide] = useState(0)
   const pair = takes.length > 1 ? [takes[a], takes[b]] : [takes[a]]
-  const current = pair[side]
+  const [references, setReferences] = useState<AssetSummary[]>()
+  const [reference, setReference] = useState<{ id: string; assetUrl: string; lufs: number; truePeakDb: number }>()
+  const [measuring, setMeasuring] = useState(false)
+  const [warning, setWarning] = useState('')
+  const loadChoices = async () => {
+    setMeasuring(true); setWarning('')
+    try {
+      const audio = (await studioApi.assets()).filter(t => t.kind === 'Audio' && t.bytes <= 160000000 &&
+        (t.durationSeconds ?? 0) >= duration-.025 && (t.durationSeconds ?? 0) <= 360 &&
+        !takes.some(item => t.id === item.assetId))
+      setReferences(audio)
+    } catch { setWarning('The audio library could not be loaded.') }
+    finally { setMeasuring(false) }
+  }
+  const compare = async (id: string) => {
+    const asset = references?.find(item => item.id === id)
+    setWarning(''); setReference(undefined); setSide(0)
+    if (!asset) return
+    setMeasuring(true)
+    try {
+      const measurement = await studioApi.measureMusicReference(asset.id, Math.round(duration*48000))
+      setReference({ id:asset.id, assetUrl:asset.contentUrl, ...measurement })
+    } catch (e) { setWarning(e instanceof Error ? e.message : 'Could not measure this reference.') }
+    finally { setMeasuring(false) }
+  }
+  const playlist = reference ? [...pair, reference] : pair
+  const current = pair[side] ?? pair[0]
   const stats = report(current)
   const levels = pair.map(t => report(t).levels?.outputLufs ?? -18)
-  const level = Math.min(...levels)
+  if (reference) levels.push(reference.lufs)
+  const level = Math.min(...levels, reference ? reference.lufs - reference.truePeakDb - 1.6 : Infinity)
   const root = '/api/music/local/' + current.id + '/files/'
   const gains = levels.map(n => Math.min(1, 10 ** ((level - n) / 20)))
   return <section className="score-listen" aria-label="Compare local renders">
@@ -39,9 +77,22 @@ function Audition({ takes, parts, place, recall, duration }: { duration: number;
       <button type="button" className="secondary" aria-pressed={side === index} onClick={() => setSide(index)}>Hear {index ? 'B' : 'A'}</button>
       <select value={index ? b : a} aria-label={'Recording ' + (index ? 'B' : 'A')} onChange={e => {
         (index ? setB : setA)(Number(e.target.value))
-      }}>{takes.map((t, i) => <option key={t.id} value={i}>Take {takes.length-i} · {Math.round((report(t).settings?.room ?? 0)*100)}% room · {new Date(t.createdAt).toLocaleTimeString()}</option>)}</select>
+      }}>{takes.map((t, i) => <option key={t.id} value={i}>Take {takes.length-i} · {mixLabel(t)} · {new Date(t.createdAt).toLocaleTimeString()}</option>)}</select>
     </div>)}
-    <ScoreAudition key={pair.map(t => t.id).join(':')} pair={pair} gains={gains} side={side} duration={duration} />
+    <div className="score-row">
+      {!references || !references.length
+        ? <button type="button" className="secondary compact" disabled={measuring} onClick={() => void loadChoices()}>Compare with project audio</button>
+        : <><button type="button" className="secondary" disabled={!reference} aria-pressed={side === pair.length} onClick={() => setSide(pair.length)}>Hear reference</button>
+          <select aria-label="Project reference" value={reference?.id ?? ''} disabled={measuring} onChange={e => void compare(e.target.value)}>
+            <option value="">Choose audio from this project</option>
+            {references.map(asset => <option value={asset.id} key={asset.id}>{asset.displayName || asset.originalFileName}</option>)}
+          </select></>}
+      {references?.length === 0 && <small>Import audio at least as long as this score, up to six minutes.</small>}
+      {measuring && <span role="status">Preparing the reference…</span>}
+      {warning && <span role="alert">{warning}</span>}
+    </div>
+    <ScoreAudition key={playlist.map(t => t.id).join(':')} pair={playlist} gains={gains} side={side} duration={duration} />
+    {side === pair.length && reference ? <small>Reference from the start through {clock(duration)} · original file unchanged</small> : <>
     <div className="score-files"><a href={current.assetUrl} download><Download size={14}/> FLAC</a>
       {['score.mid','score.json','receipt.json',...parts.map(p => p+'.wav')].map(file => <a key={file} href={root+file} download>{file}</a>)}
     </div>
@@ -49,7 +100,7 @@ function Audition({ takes, parts, place, recall, duration }: { duration: number;
       <button className="secondary compact" onClick={() => place(current)}>Add to Music lane</button>
       {stats.settings && <button className="secondary compact" onClick={() => recall(stats.settings!)}>Recall this mix</button>}
       <span>{stats.levels?.outputTruePeakDb.toFixed(1)} dBTP</span>
-    </div>
+    </div></>}
   </section>
 }
 

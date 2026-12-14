@@ -10,8 +10,9 @@ namespace StoryboardStudio.Api.Services;
 
 public sealed record LocalPlanRequest(MusicCompositionDocument Composition, JsonElement? Score = null,
     Guid? CompositionId = null, Guid? ExpectedRevisionId = null);
-public sealed record LocalScoreOptions(int Seed, double Room, double Feeling, bool Glue,
-    Dictionary<string, double> Gains);
+public sealed record LocalScoreOptions(int Seed, double Room, Dictionary<string, double> Gains,
+    double Feeling = .78, bool Glue = true);
+public sealed record ReferenceWindow(int Frames);
 public sealed record LocalScoreStatus(bool Ready, string Detail);
 internal sealed record LocalPlan(string Engine, JsonElement Score, string Abc);
 
@@ -174,6 +175,29 @@ public sealed class LocalScoreService(
             Directory.Move(output, destination);
             await transaction.CommitAsync(token);
             return RepositoryResult<Guid>.Ok(imported.Value.Id);
+        }
+        finally { Slot.Release(); RemoveScratch(scratch); }
+    }
+
+    public async Task<IResult> MeasureAsync(Guid id, ReferenceWindow window, CancellationToken token)
+    {
+        if (Unavailable() is { } problem) return Results.Problem(problem, statusCode: 503);
+        if (window.Frames is < 19200 or > 17280000)
+            return Results.BadRequest(new { error = "Choose a passage between 400 ms and six minutes." });
+        var asset = await assets.GetAsync(id, token);
+        if (asset is null || asset.ProjectId != project.ProjectId || asset.Kind != nameof(AssetKind.Audio)
+            || asset.IsArchived || asset.Bytes > 160_000_000 || assets.StoredFilePath(asset.StoragePath) is not { } path)
+            return Results.NotFound();
+
+        // A request carries a project asset ID, never a caller-supplied file path.
+        var scratch = Path.Combine(Root, ".meter-" + Guid.NewGuid().ToString("N"));
+        await Slot.WaitAsync(token);
+        try
+        {
+            var error = await InvokeAsync("measure", scratch, new { path, window.Frames }, null, token);
+            if (error is not null) return Results.BadRequest(new { error });
+            var levels = await File.ReadAllTextAsync(Path.Combine(scratch, "out", "levels.json"), token);
+            return Results.Ok(JsonSerializer.Deserialize<JsonElement>(levels));
         }
         finally { Slot.Release(); RemoveScratch(scratch); }
     }

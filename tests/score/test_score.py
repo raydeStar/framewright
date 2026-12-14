@@ -11,7 +11,7 @@ from arrange import arrange, chord, melody
 from mix import match, meter
 from performance import check_score, render
 from score_io import midi
-from score_tool import bounce, frozen_score, digest
+from score_tool import bounce, frozen_score, digest, reference_levels
 
 
 def plan():
@@ -73,6 +73,20 @@ class TestScore(unittest.TestCase):
         levels=[meter(x) for x,m in match([dry,room*.06])]
         self.assertLess(abs(levels[0]['lufs']-levels[1]['lufs']),.06)
         self.assertLess(max(x['truePeakDb'] for x in levels),-1.49)
+
+    def test_reference_measures_the_selected_window_without_writing(self):
+        with TemporaryDirectory() as d:
+            src=Path(d)/'reference.wav'
+            tone=.12*np.sin(np.arange(88200)*440*2*np.pi/44100)
+            tone[44100:]*=4
+            sf.write(src,tone,44100)
+            before=digest(src)
+            measured=reference_levels(src,48000)
+            self.assertGreater(reference_levels(src,96000)['lufs']-measured['lufs'],7)
+            self.assertAlmostEqual(measured['truePeakDb'],20*np.log10(.12),delta=.05)
+            with self.assertRaises(ValueError):
+                reference_levels(src,144000)
+            self.assertEqual(digest(src),before)
 
     def test_master_and_parts_reopen(self):
         with TemporaryDirectory() as d:
