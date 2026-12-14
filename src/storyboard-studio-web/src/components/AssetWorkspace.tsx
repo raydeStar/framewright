@@ -1,3 +1,4 @@
+import ListeningRoom from './ListeningRoom'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Camera, Scissors, Archive, ArrowLeft, ArrowRight, BadgeCheck, Box, Check, CheckSquare, Clapperboard, Download, Folder, FolderOpen, GitCompare, Grid2X2, Image, ImagePlus, Library, List, ListChecks, LoaderCircle, Music2, PackageCheck, Pause, PenLine, Play, Plus, Search, SlidersHorizontal, Sparkles, Upload, Video, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
@@ -539,6 +540,8 @@ function AssetInspector({ asset, listening, onListen, collections, placements, o
       {asset.kind === 'Audio' && <button type="button" className="secondary" onClick={() => {
         if (!dirty || window.confirm('Discard unsaved details and open the player?')) onListen()
       }}><Music2 size={16}/>Music player &amp; cover art</button>}
+      {asset.kind==='Audio' && !asset.isArchived && <ListeningRoom key={asset.id} scope={asset.id}
+        title={asset.displayName} initial={[asset.id]} pause={()=>media.current?.pause()}/>}
       {details}
     </div>
   </aside>

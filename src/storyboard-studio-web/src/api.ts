@@ -149,10 +149,13 @@ export const studioApi = {
   musicCompositions: () => request<MusicCompositionSummary[]>('/api/music/compositions'),
   measureMusicReference: (id: string, frames: number) =>
     request<{ lufs: number; truePeakDb: number }>('/api/music/local/references/' + id + '/measure', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ frames }) }),
-  localMusicStatus: () => request<{ ready: boolean; detail: string }>('/api/music/local/status'),
+  sketchRecording: (id:string,tempo:number | undefined,meter:string) =>
+    request<Pick<MusicCompositionDocument,'tempo'|'meter'|'key'|'sections'>>('/api/music/local/references/'+id+'/sketch',
+      { method:'POST',headers:{'X-Storyboard-Studio':'1'},body:JSON.stringify({tempo,meter}) }),
+  localMusicStatus: () => request<{ ready: boolean; detail: string; banks?: string[]; bankId?: string }>('/api/music/local/status'),
   planLocalMusic: (body: { composition: MusicCompositionDocument; score?: unknown; compositionId?: string; expectedRevisionId?: string }) =>
     request<MusicCompositionSummary>('/api/music/local/plan', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
-  renderLocalMusic: (id: string, body: { seed: number; room: number; feeling: number; glue: boolean; gains: Record<string, number> }) =>
+  renderLocalMusic: (id: string, body: { ensemble?:string; guitarTone?:string; bankId?:string; seed: number; room: number; feeling: number; glue: boolean; gains: Record<string, number> }) =>
     request<JobSummary>('/api/music/revisions/' + id + '/local-render', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
   musicComposition: (id: string) => request<MusicCompositionSummary>(`/api/music/compositions/${id}`),
   createMusicComposition: (body: { title: string; description: string; style: string; lyrics?: string; tempo: number; meter: string; key: string; sections?: MusicSection[]; performancePrompt?: string; abcNotation?: string }) => request<MusicCompositionSummary>('/api/music/compositions', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),

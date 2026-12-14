@@ -35,3 +35,8 @@ dialog.studio-dialog.edit-dialog.music-composition-dialog { grid-template-column
   .score-sliders { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .score-row > label { min-width: 86px; }
 }
+
+.score-row.score-players label { flex: 1 1 185px; }
+.score-players select { width:100%; min-width:0; }
+.score-block summary { cursor:pointer; }
+.score-scrub { display:flex; align-items:center; }

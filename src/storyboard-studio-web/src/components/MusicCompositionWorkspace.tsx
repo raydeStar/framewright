@@ -29,6 +29,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
   const [status, setStatus] = useState<MusicGenerationStatus>()
   const [compositions, setCompositions] = useState<MusicCompositionSummary[]>([])
   const [selectedId, setSelectedId] = useState('')
+  const [instrumental, setInstrumental] = useState<MusicCompositionDocument>()
   const [selectedRevisionId, setSelectedRevisionId] = useState('')
   const [title, setTitle] = useState('Untitled song')
   const [description, setDescription] = useState(DEFAULT_DESCRIPTION)
@@ -181,13 +182,13 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
 
   return <div className="music-composition-workspace" data-testid="music-composition-workspace">
     <aside className="music-composition-list">
-      <button className={localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(true); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>Local instruments</strong><small>Write a new score · CPU</small></span></button>
+      <button className={localEditor && !selectedId ? 'active' : ''} onClick={() => { setInstrumental(undefined); setLocalEditor(true); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>Local instruments</strong><small>Write a new score · CPU</small></span></button>
       <button className={!localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(false); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>New composition</strong><small>Intent → editable score</small></span></button>
       {compositions.map(item => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setError(undefined); setLocalEditor(localScore(item)) }}><Music2 size={15} /><span><strong>{item.title}</strong><small>v{item.currentRevisionNumber} · {new Date(item.updatedAt).toLocaleDateString()}</small></span></button>)}
     </aside>
 
     <section className="music-composition-main">
-      {localEditor ? <LocalScore key={revision?.id ?? 'write'} selected={selected} revision={revision}
+      {localEditor ? <LocalScore draft={instrumental} key={revision?.id ?? (instrumental ? 'copy' : 'write')} selected={selected} revision={revision}
         onSelect={setSelectedRevisionId}
         onSave={saved => { setCompositions(current => [saved, ...current.filter(c => c.id !== saved.id)]); setSelectedId(saved.id); setSelectedRevisionId(saved.currentRevisionId) }}
         onPlace={item => void place(item)}
@@ -221,6 +222,13 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
       </> : null}
       {revision?.planArtifactManifestJson?.includes('"score-1"') && <button className="secondary compact" disabled={!!busy || (!localEditor && revisionChanged)}
         onClick={() => setLocalEditor(!localEditor)}>{localEditor ? 'Open lead sheet in YuE2' : 'Back to local instruments'}</button>}
+      {!localEditor && selected && revision && document && !localScore(selected) &&
+        <button className="secondary compact" disabled={!!busy} onClick={()=>{
+          setInstrumental({...document, title:document.title+' / instrumental', sections:document.sections.map(section=>({
+            ...section, lyrics:'', melody:''
+          }))})
+          setLocalEditor(true); setSelectedId(''); setSelectedRevisionId(''); setError(undefined)
+        }}>Copy chords and sections to local instruments</button>}
       {!localEditor && status && !status.canCompose && <p className="music-protected"><CircleAlert size={14} />{status.detail}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </section>

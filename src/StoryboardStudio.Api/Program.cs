@@ -488,7 +488,13 @@ app.MapPost("/api/music/local/references/{assetId:guid}/measure", async Task<IRe
     Guid assetId, ReferenceWindow window, LocalScoreService score, HttpContext context, CancellationToken cancellationToken) =>
 {
     if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
-    return await score.MeasureAsync(assetId, window, cancellationToken);
+    return await score.InspectAsync(assetId, window, null, cancellationToken);
+});
+app.MapPost("/api/music/local/references/{assetId:guid}/sketch", async Task<IResult> (
+    Guid assetId, SketchRequest input, LocalScoreService score, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return await score.InspectAsync(assetId, null, input, cancellationToken);
 });
 app.MapGet("/api/music/local/{renderId:guid}/files/{file}", async (
     Guid renderId, string file, LocalScoreService score, CancellationToken cancellationToken)
