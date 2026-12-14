@@ -11,9 +11,11 @@ namespace StoryboardStudio.Api.Services;
 public sealed record LocalPlanRequest(MusicCompositionDocument Composition, JsonElement? Score = null,
     Guid? CompositionId = null, Guid? ExpectedRevisionId = null);
 public sealed record LocalScoreOptions(int Seed, double Room, Dictionary<string, double> Gains,
-    double Feeling = .78, bool Glue = true);
+    double Feeling = .78, bool Glue = true, string Ensemble = "studio", string GuitarTone = "synth",
+    string? BankId = null);
+public sealed record SketchRequest(int? Tempo = null, string Meter = "4/4");
 public sealed record ReferenceWindow(int Frames);
-public sealed record LocalScoreStatus(bool Ready, string Detail);
+public sealed record LocalScoreStatus(bool Ready, string Detail, string[]? Banks = null, string? BankId = null);
 internal sealed record LocalPlan(string Engine, JsonElement Score, string Abc);
 
 /// <summary>Local instruments share the music job, project and immutable revision contracts.
@@ -24,7 +26,56 @@ public sealed class LocalScoreService(
 {
     public const string Adapter = "score.cpu";
     private const string Engine = "score-1";
-    private static readonly string[] Parts = ["piano", "cello", "guitar", "bass", "drums"];
+    private static readonly string[] Parts = ["piano", "cello", "guitar", "bass", "drums",
+        "violin", "viola", "contrabass", "horn", "flute", "harp", "percussion", "lead"];
+    private string Library => configuration["LocalScore:Library"] ?? "";
+
+    private (string? Id, string[] Banks) ReadBank()
+    {
+        if (!Path.IsPathFullyQualified(Library)) return (null, []);
+        var index = new FileInfo(Path.Combine(Library, "framewright-bank.json"));
+        try
+        {
+            if (!index.Exists || index.Length is < 2 or > 4_000_000) return (null, []);
+            var raw = File.ReadAllBytes(index.FullName);
+            using var document = JsonDocument.Parse(raw);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("version", out var version) || version.GetInt32() != 1 ||
+                !root.TryGetProperty("banks", out var names) || names.ValueKind != JsonValueKind.Array)
+                return (null, []);
+            var banks = names.EnumerateArray().Select(x => x.GetString())
+                .Where(x => x is "chamber" or "orchestra" or "electric").OfType<string>().ToArray();
+            return (Convert.ToHexStringLower(SHA256.HashData(raw)), banks);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+                                   or InvalidOperationException or FormatException)
+        {
+            return (null, []);
+        }
+    }
+
+    internal static bool UsesBank(LocalScoreOptions settings)
+        => settings.Ensemble != "studio" || settings.GuitarTone != "synth";
+
+    public LocalScoreOptions Freeze(LocalScoreOptions settings)
+        => settings with { BankId = UsesBank(settings) ? settings.BankId ?? ReadBank().Id : null };
+
+    internal static string? CheckPlayers(LocalScoreOptions settings, string? id, string[] banks)
+    {
+        if (settings.Ensemble is not ("studio" or "chamber" or "flight" or "concert") ||
+            settings.GuitarTone is not ("synth" or "clean" or "crunch" or "drive" or "heavy"))
+            return "Unknown instrument or guitar selection.";
+        if (!UsesBank(settings)) return null;
+        if (id is null || settings.BankId != id)
+            return "The recorded instruments are unavailable or changed. Refresh the instrument list before rendering.";
+        if ((settings.Ensemble == "chamber" && !banks.Contains("chamber")) ||
+            (settings.Ensemble is "flight" or "concert" && !banks.Contains("orchestra")) ||
+            (settings.GuitarTone != "synth" && !banks.Contains("electric")))
+            return "Install the selected recordings on this workstation first.";
+        if (settings.Ensemble == "concert" && settings.GuitarTone != "synth")
+            return "Choose Flight to include an electric guitar.";
+        return null;
+    }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string Script = Path.Combine(AppContext.BaseDirectory, "tools", "score", "score_tool.py");
     private static readonly SemaphoreSlim Slot = new(1);
@@ -45,7 +96,8 @@ public sealed class LocalScoreService(
     {
         if (Unavailable() is { } problem) return new(false, problem);
         var error = await InvokeAsync("probe", null, null, null, token);
-        return error is null ? new(true, "Offline CPU instruments · 48 kHz stereo · 24-bit FLAC")
+        var bank = ReadBank();
+        return error is null ? new(true, "Offline CPU instruments · 48 kHz stereo · 24-bit FLAC", bank.Banks, bank.Id)
             : new(false, error);
     }
 
@@ -88,7 +140,7 @@ public sealed class LocalScoreService(
         return result;
     }
 
-    private static bool HasScore(string manifest)
+    private static bool HasScore(string manifest, bool needsGuitar)
     {
         try
         {
@@ -96,7 +148,8 @@ public sealed class LocalScoreService(
             return parsed.RootElement.ValueKind == JsonValueKind.Object &&
                 parsed.RootElement.TryGetProperty("engine", out var id) && id.ValueKind == JsonValueKind.String &&
                 id.GetString() == Engine && parsed.RootElement.TryGetProperty("score", out var score) &&
-                score.ValueKind == JsonValueKind.Object;
+                score.ValueKind == JsonValueKind.Object &&
+                (!needsGuitar || (score.TryGetProperty("tracks", out var tracks) && tracks.TryGetProperty("guitar", out _)));
         }
         catch (JsonException) { return false; }
     }
@@ -110,7 +163,10 @@ public sealed class LocalScoreService(
         var manifest = await db.MusicCompositionRevisions.AsNoTracking()
             .Where(x => x.Id == revisionId && x.ProjectId == project.ProjectId)
             .Select(x => x.PlanArtifactManifestJson).SingleOrDefaultAsync(token);
-        return manifest is not null && HasScore(manifest) ? null : "Save a local arrangement in this project first.";
+        var bank = ReadBank();
+        if (CheckPlayers(options, bank.Id, bank.Banks) is { } error) return error;
+        return manifest is not null && HasScore(manifest, options.GuitarTone != "synth") ? null :
+            "Save a local arrangement in this project first. An electric amp needs a guitar part.";
     }
 
     public async Task<RepositoryResult<Guid>> RenderAsync(JobRecord job, RenderMusicRequest request, CancellationToken token)
@@ -157,7 +213,10 @@ public sealed class LocalScoreService(
             await using (var audio = File.OpenRead(master))
             {
                 var title = new string(document.Title.Where(c => char.IsLetterOrDigit(c) || c is ' ' or '-').Take(90).ToArray()).Trim();
-                imported = await assets.ImportGeneratedMediaAsync(audio, $"{title} v{revision.RevisionNumber} {job.Id.ToString("N")[..6]}.flac",
+                var players = UsesBank(request.Local) ? $" - {request.Local.Ensemble} {request.Local.GuitarTone}" : "";
+                if (request.Local.Ensemble == "concert" || request.Local.GuitarTone == "synth")
+                    players = players.Replace(" synth", "", StringComparison.Ordinal);
+                imported = await assets.ImportGeneratedMediaAsync(audio, $"{title}{players} v{revision.RevisionNumber} {job.Id.ToString("N")[..6]}.flac",
                     "audio/flac", audio.Length, AssetKind.Audio, token, "Local score");
             }
             if (imported.Kind != RepositoryResultKind.Ok || imported.Value is null)
@@ -167,7 +226,8 @@ public sealed class LocalScoreService(
                 Id = id, ProjectId = project.ProjectId, JobId = job.Id, CompositionRevisionId = revision.Id,
                 AssetId = imported.Value.Id, Renderer = "Local score",
                 SettingsJson = JsonSerializer.Serialize(new { engine = Engine, compositionHash = revision.ContentHash,
-                    settings = request.Local, levels = root.GetProperty("levels") }, Json),
+                    settings = request.Local, levels = root.GetProperty("levels"),
+                    parts = root.GetProperty("parts").EnumerateObject().Select(p => p.Name).ToArray() }, Json),
                 ArtifactManifestJson = receipt, CreatedAt = clock.GetUtcNow()
             });
             await db.SaveChangesAsync(token);
@@ -179,10 +239,10 @@ public sealed class LocalScoreService(
         finally { Slot.Release(); RemoveScratch(scratch); }
     }
 
-    public async Task<IResult> MeasureAsync(Guid id, ReferenceWindow window, CancellationToken token)
+    public async Task<IResult> InspectAsync(Guid id, ReferenceWindow? window, SketchRequest? sketch, CancellationToken token)
     {
         if (Unavailable() is { } problem) return Results.Problem(problem, statusCode: 503);
-        if (window.Frames is < 19200 or > 17280000)
+        if (window?.Frames is < 19200 or > 17280000)
             return Results.BadRequest(new { error = "Choose a passage between 400 ms and six minutes." });
         var asset = await assets.GetAsync(id, token);
         if (asset is null || asset.ProjectId != project.ProjectId || asset.Kind != nameof(AssetKind.Audio)
@@ -194,9 +254,11 @@ public sealed class LocalScoreService(
         await Slot.WaitAsync(token);
         try
         {
-            var error = await InvokeAsync("measure", scratch, new { path, window.Frames }, null, token);
+            var error = sketch is null
+                ? await InvokeAsync("measure", scratch, new { path, window!.Frames }, null, token)
+                : await InvokeAsync("sketch", scratch, new { path, sketch.Tempo, sketch.Meter }, null, token);
             if (error is not null) return Results.BadRequest(new { error });
-            var levels = await File.ReadAllTextAsync(Path.Combine(scratch, "out", "levels.json"), token);
+            var levels = await File.ReadAllTextAsync(Path.Combine(scratch, "out", sketch is null ? "levels.json" : "sketch.json"), token);
             return Results.Ok(JsonSerializer.Deserialize<JsonElement>(levels));
         }
         finally { Slot.Release(); RemoveScratch(scratch); }
@@ -204,13 +266,13 @@ public sealed class LocalScoreService(
 
     public async Task<IResult> ArtifactAsync(Guid id, string file, CancellationToken token)
     {
-        if (file is not ("score.mid" or "score.json" or "receipt.json") && !Parts.Any(p => file == p + ".wav"))
+        if (file is not ("score.mid" or "score.json" or "performance.json" or "receipt.json") && !Parts.Any(p => file == p + ".wav"))
             return Results.NotFound();
         if (!await db.MusicRenders.AsNoTracking().AnyAsync(r => r.Id == id && r.ProjectId == project.ProjectId
                 && r.Renderer == "Local score", token)) return Results.NotFound();
         var path = Path.Combine(Root, id.ToString("N"), file);
         if (!File.Exists(path)) return Results.NotFound();
-        var mime = file switch { "score.mid" => "audio/midi", "score.json" or "receipt.json" => "application/json", _ => "audio/wav" };
+        var mime = file switch { "score.mid" => "audio/midi", "score.json" or "performance.json" or "receipt.json" => "application/json", _ => "audio/wav" };
         return Results.File(path, mime, file, enableRangeProcessing: true);
     }
 
@@ -219,6 +281,9 @@ public sealed class LocalScoreService(
         var start = new ProcessStartInfo(Python) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8 };
+        start.Environment.Remove("FRAMEWRIGHT_BANK");
+        if (mode == "render" && Path.IsPathFullyQualified(Library))
+            start.Environment["FRAMEWRIGHT_BANK"] = Library;
         foreach (var arg in new[] { "-E", "-B", "-P", "-X", "utf8", Script, mode }) start.ArgumentList.Add(arg);
         if (scratch is not null)
         {
@@ -240,7 +305,7 @@ public sealed class LocalScoreService(
             {
                 if (job is null || (!Parts.Contains(stage) && stage != "room")) continue;
                 job.Phase = stage == "room" ? "Mixing and measuring" : "Playing " + stage;
-                job.Progress = stage == "room" ? 90 : 15 + Array.IndexOf(Parts, stage)*14;
+                job.Progress = stage == "room" ? 90 : Math.Max(job.Progress, 15 + Array.IndexOf(Parts, stage)*6);
                 job.LastHeartbeatAt = clock.GetUtcNow();
                 await db.SaveChangesAsync(limit.Token);
             }

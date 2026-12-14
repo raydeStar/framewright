@@ -31,8 +31,9 @@ def _track(events,stop):
     return b'MTrk'+struct.pack('>I',len(buf))+buf
 
 
-def midi(score):
-    parts = check_score(score)
+def midi(score, realized=None):
+    from orchestration import PROGRAMS as extra
+    parts = check_score(score) if realized is None else realized
     top,bottom = map(int,score.get('meter','4/4').split('/'))
     tempo = round(60_000_000/score['tempo'])
     stop = round(score['beats']*PPQ)
@@ -42,7 +43,7 @@ def midi(score):
         conductor.append((round(m['beat']*PPQ),2,_text(m['name'],6)))
     output = [_track(conductor,stop)]
     for name, rows in parts.items():
-        ch,pgm = PROGRAMS[name]
+        ch,pgm = (PROGRAMS | extra)[name]
         events = [(0,-2,_text(name,3)),(0,-1,bytes([192+ch,pgm]))]
         # Avoid an overlapping note-off killing a new attack on the same key.
         next_on = {}

@@ -15,9 +15,26 @@ public sealed class MusicCompositionTests(StudioApiFactory factory) : IClassFixt
             """{"seed":1729,"room":0.41,"gains":{}}""", System.Text.Json.JsonSerializerOptions.Web)!;
         Assert.True(opts.Glue);
         Assert.Equal(.78, opts.Feeling);
+        Assert.Equal("studio", opts.Ensemble);
+        Assert.Equal("synth", opts.GuitarTone);
+        Assert.Null(opts.BankId);
+        var sketch = $"/api/music/local/references/{Guid.NewGuid()}/sketch";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(sketch, new SketchRequest())).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(HttpMethod.Post, sketch, new SketchRequest())).StatusCode);
         var path = $"/api/music/local/references/{Guid.NewGuid()}/measure";
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path, new ReferenceWindow(48000))).StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(HttpMethod.Post, path, new ReferenceWindow(48000))).StatusCode);
+    }
+
+    [Fact]
+    public void AQueuedPerformanceCannotSilentlySwitchOrDropItsRecordedPlayers()
+    {
+        var drive = new LocalScoreOptions(1729, .4, new(), GuitarTone: "drive", BankId: "one");
+        Assert.Null(LocalScoreService.CheckPlayers(drive, "one", ["electric"]));
+        Assert.NotNull(LocalScoreService.CheckPlayers(drive, "two", ["electric"]));
+        Assert.NotNull(LocalScoreService.CheckPlayers(drive, "one", ["chamber"]));
+        Assert.NotNull(LocalScoreService.CheckPlayers(drive with { Ensemble = "concert" }, "one", ["electric", "orchestra"]));
+        Assert.Null(LocalScoreService.CheckPlayers(drive with { Ensemble = "flight" }, "one", ["electric", "orchestra"]));
     }
 
     [Fact]

@@ -62,6 +62,7 @@ public sealed class AudioGenerationJobService(
     {
         if (request.Local is not null)
         {
+            request = request with { Local = localScore.Freeze(request.Local) };
             if (await localScore.ValidateAsync(request.RevisionId, request.Local, cancellationToken) is { } error)
                 return RepositoryResult<JobSummary>.Invalid(error);
             var localPacket = JsonSerializer.Serialize(request, Json);
