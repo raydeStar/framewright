@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent as ReactDragEvent } from 'react'
-import { BadgeCheck, Check, CircleAlert, Cloud, Cpu, Eye, EyeOff, FileCheck2, Gauge, Grid3X3, ImagePlus, LockKeyhole, ArrowLeft, Download, Layers3, PenLine, Save, Scan, Redo2, Sparkles, Trash2, ZoomIn, ZoomOut, Undo2, Upload, UserRound, WandSparkles } from 'lucide-react'
+import { BadgeCheck, Check, CircleAlert, Cloud, Cpu, Eye, EyeOff, FileCheck2, Gauge, Grid3X3, ImagePlus, LockKeyhole, ArrowLeft, Download, FolderOpen, Layers3, PenLine, Save, Scan, Redo2, Sparkles, Trash2, ZoomIn, ZoomOut, Undo2, Upload, UserRound, WandSparkles } from 'lucide-react'
 import { studioApi } from '../api'
 import Artwork from './Artwork'
 import { BlockingInspector, BlockingLayer, BlockingPalette } from './BlockingKit'
 import { createBlockingObject, drawBlockingObjects } from './blockingKitModel'
 import type { AssetGenerationDraft, DraftWorkflowSummary, GenerationAdapterSummary, GenerationPurpose, GenerationRoute, PosePresetSummary, ReferenceSummary, ShotSummary, SketchContent, SketchObject, SketchObjectKind } from '../types'
 import { createInkPainter, layersOf, type SketchTool } from '../ink'
+import { readPad, storageKey, rememberDrawing, type PadInfo } from '../drawingFiles'
+import DrawingFiles from './DrawingFiles'
 import { InkLayers, InkTools, PaintOptions } from './InkControls'
 import { useInkCanvas } from './useInkCanvas'
 import './drawing.css'
 
 type DraftRoute = 'fast' | 'precision'
-type PadInfo = { assetName: string; prompt: string; underlayAssetId?: string; showUnderlay: boolean; aspect?: number }
 type SketchDocument = SketchContent
 type SaveState = { phase: 'loading' | 'dirty' | 'saving' | 'saved' | 'error'; at?: number; error?: string }
 type ReferenceDirection = { role: string; note: string }
@@ -19,19 +20,8 @@ type ReferenceDirection = { role: string; note: string }
 const EMPTY_DOCUMENT: SketchDocument = { strokes: [], labels: [], objects: [] }
 const toolKeys: Record<string, SketchTool> = { b: 'pen', p: 'pen', e: 'eraser', v: 'select', t: 'text', i: 'sample', h: 'hand', l: 'line', r: 'rectangle', o: 'ellipse' }
 
-function readPad(id: string): PadInfo | undefined {
-  try {
-    const info = JSON.parse(localStorage.getItem(storageKey(id)) ?? '{}').padInfo as PadInfo | undefined
-    if (!info || typeof info.assetName !== 'string' || typeof info.prompt !== 'string') return
-    if (info.underlayAssetId && !/^[a-f0-9-]{36}$/i.test(info.underlayAssetId)) return
-    return info
-  } catch { return }
-}
-
-const storageKey = (shotId: string) => `storyboard-sketch:${shotId}`
-
-/** Browser storage is recovery-only. The server-side revisioned sketch is the
- * authority; this cache lets the first durable save migrate earlier concepts. */
+/** Shot recovery and standalone drawings share the same ink format.
+ * A saved shot always takes precedence over its local recovery copy. */
 function restoreDocument(shotId: string): SketchDocument {
   const key = storageKey(shotId)
   try {
@@ -55,8 +45,9 @@ function buildPrompt(shot: ShotSummary, references: ReferenceSummary[]) {
   return `${shot.description} ${shot.action} Camera: ${shot.camera}. Treat the sketch as composition and blocking, not finished anatomy.${authorityDirection} Keep all locked shot constraints intact.`
 }
 
-export default function SketchWorkspace({ shot, references, purpose = 'Draft', launch, assetDraft, authorityTarget, deliveryAspect, onLaunchConsumed, onOpenFrame, onJobQueued, onAssetJobQueued, onPictureSaved }: { shot: ShotSummary; references: ReferenceSummary[]; purpose?: GenerationPurpose; launch?: { id: number; prompt?: string; route?: DraftRoute; underlayAssetId?: string }; assetDraft?: AssetGenerationDraft; authorityTarget?: { referenceId: string; expectedVersion: number; description: string; lockedConstraint: string }; deliveryAspect?: number; onLaunchConsumed?: () => void; onOpenFrame: () => void; onJobQueued: () => void; onPictureSaved?: (assetId: string) => void; onAssetJobQueued?: (job: import('../types').JobSummary) => void }) {
-  const pad = Boolean(assetDraft?.drawingPad)
+export default function SketchWorkspace({ shot, references, purpose = 'Draft', launch, assetDraft, authorityTarget, deliveryAspect, onLaunchConsumed, onOpenFrame, onJobQueued, onAssetJobQueued, onPictureSaved, onSwitchDrawing }: { shot: ShotSummary; references: ReferenceSummary[]; purpose?: GenerationPurpose; launch?: { id: number; prompt?: string; route?: DraftRoute; underlayAssetId?: string }; assetDraft?: AssetGenerationDraft; authorityTarget?: { referenceId: string; expectedVersion: number; description: string; lockedConstraint: string }; deliveryAspect?: number; onLaunchConsumed?: () => void; onOpenFrame: () => void; onJobQueued: () => void; onSwitchDrawing?: (draft: AssetGenerationDraft) => void; onPictureSaved?: (assetId: string) => void; onAssetJobQueued?: (job: import('../types').JobSummary) => void }) {
+  const pad = Boolean(assetDraft?.padProjectId)
+  const [filesOpen, setFilesOpen] = useState(false)
   const subjectId = assetDraft?.id ?? shot.id
   const subjectCode = assetDraft?.destination === 'authority' ? 'AUTHORITY' : pad ? 'DRAW' : assetDraft ? 'ASSET' : shot.code
   const [history, setHistory] = useState<SketchDocument[]>(() => [restoreDocument(subjectId)])
@@ -105,7 +96,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   const sketchDoc = history[historyIndex]
   const inkLayers = layersOf(sketchDoc)
   const selectedLayer = inkLayers.find(l => l.id === layerId) ?? inkLayers[inkLayers.length - 1]
-  const usesComposition = Boolean(underlayAssetId || compositionAssetId || sketchDoc.strokes.length || sketchDoc.labels.length || sketchDoc.objects.length)
+  const usesComposition = Boolean(((showUnderlay || !pad) && underlayAssetId) || compositionAssetId || sketchDoc.strokes.length || sketchDoc.labels.length || sketchDoc.objects.length)
   const selectedObject = sketchDoc.objects.find(item => item.id === selectedObjectId)
 
   useEffect(() => {
@@ -127,14 +118,15 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     setHydrated(false)
     setSaveState({ phase: 'loading' })
     if (assetDraft) {
-      const info = assetDraft.drawingPad ? readPad(subjectId) : undefined
+      const info = assetDraft.padProjectId ? readPad(subjectId) : undefined
       const underlay = info?.underlayAssetId ?? assetDraft.underlayAssetId
       setHistory([restoreDocument(subjectId)])
       setHistoryIndex(0)
       setAssetName(info?.assetName ?? assetDraft.name)
       setPrompt(info?.prompt ?? assetDraft.initialPrompt)
       setUnderlayAssetId(underlay)
-      setSourceAspect(info?.aspect && Number.isFinite(info.aspect) && info.aspect > 0 ? info.aspect : undefined)
+      setSourceAspect(info?.aspect && Number.isFinite(info.aspect) && info.aspect > 0 ? info.aspect : assetDraft.paperAspect)
+      setSourcePixels(info?.pixels && Number.isFinite(info.pixels) ? info.pixels : 0)
       setSourceStageSize(undefined)
       setImportedUnderlay(underlay ? '/api/assets/' + underlay + '/content' : undefined)
       setShowUnderlay(info?.showUnderlay ?? Boolean(underlay || assetDraft.revisionSource))
@@ -226,8 +218,9 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   useEffect(() => {
     if (!hydrated) return
     try {
-      const padInfo: PadInfo | undefined = pad ? { assetName, prompt, underlayAssetId, showUnderlay, aspect: sourceAspect } : undefined
+      const padInfo: PadInfo | undefined = pad ? { assetName, prompt, underlayAssetId, showUnderlay, aspect: sourceAspect, pixels: sourcePixels, modified: Date.now() } : undefined
       localStorage.setItem(storageKey(subjectId), JSON.stringify({ ...sketchDoc, padInfo }))
+      if (assetDraft?.padProjectId) rememberDrawing(assetDraft.padProjectId, subjectId)
     } catch {
       if (assetDraft) {
         setSaveState({ phase: 'error', error: 'Browser storage is full or unavailable. Download a PNG before leaving.' })
@@ -253,7 +246,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
         .finally(() => { saveInFlight.current = false })
     }, 550)
     return () => window.clearTimeout(timer)
-  }, [assetDraft, assetName, compositionAssetId, hydrated, pad, prompt, revision, shot.id, showUnderlay, sketchDoc, sourceAspect, subjectId, underlayAssetId])
+  }, [assetDraft, assetName, compositionAssetId, hydrated, pad, prompt, revision, shot.id, showUnderlay, sketchDoc, sourceAspect, sourcePixels, subjectId, underlayAssetId])
 
   // Escape for the route packet is handled by <Dialog>'s native `cancel` event.
 
@@ -306,6 +299,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     void studioApi.uploadImage(file, file.name).then(asset => {
       setImportedUnderlay(asset.contentUrl)
       setUnderlayAssetId(asset.id)
+      setSourcePixels(0)
       setSourceAspect(undefined)
       if (assetDraft) setSourceStageSize(undefined)
       setCompositionAssetId(undefined)
@@ -548,6 +542,8 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
 
     <section className="shot-center sketch-center">
       <div className="canvas-toolbar sketch-toolbar">
+        {pad && <button className="ink-tab" aria-label="New or open drawing" title="New or open drawing" onClick={() => setFilesOpen(true)}
+          disabled={!hydrated || saveState.phase === 'error' || exporting}><FolderOpen size={17} /><span>Files</span></button>}
         <button className="ink-tab" aria-label="Brush and layers" title="Brush and layers" aria-pressed={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Layers3 size={17} /><span>Layers</span></button>
         <div className="canvas-title"><span>{subjectCode}</span><strong>{assetDraft ? assetName || 'New visual asset' : 'Composition sketch'}</strong><em>{assetDraft?.destination === 'authority' ? 'Selected reference' : assetDraft ? 'Library concept' : saved ? `Saved · r${revision}` : 'Working'}</em></div>
         <div className="toolbar-actions sketch-toolbar-actions">
@@ -560,6 +556,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
         </div>
       </div>
 
+      {filesOpen && assetDraft?.padProjectId && onSwitchDrawing && <DrawingFiles project={assetDraft.padProjectId} current={subjectId} onClose={() => setFilesOpen(false)} onSwitch={onSwitchDrawing} />}
       {blockingKitOpen && <BlockingPalette onAdd={addBlockingObject} />}
 
       <div className="sketch-stage-shell" ref={stageShellRef}>

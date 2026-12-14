@@ -125,5 +125,38 @@
 }
 @media (max-width: 620px) {
   .draw-scroll { display: block; }
-  .drawing-inspector > footer p:not([role=alert]) { display: none; }
+  .drawing-inspector > footer { flex-wrap: wrap; }
+  .drawing-inspector > footer p:not([role=alert]) { font-size: 11px; }
+}
+
+.drawing-files.toolbox-card { width: min(580px,94vw); }
+.drawing-files form { display: grid; }
+.drawing-files form > div { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; margin-bottom: 14px; }
+.drawing-files form > div button {
+  display: grid; grid-template-rows: 36px auto auto; place-items: center; gap: 6px;
+  padding: 12px 0; color: var(--text); background: var(--surface-toolbar);
+  border: 1px solid var(--line); border-radius: 8px; font-size: 13px;
+}
+.drawing-files form > div button[aria-pressed=true] { background: var(--accent-bg); border-color: var(--accent); }
+.drawing-files form i { border: 1px solid var(--accent); border-radius: 2px; background: var(--accent-bg); }
+.drawing-files form > button { justify-self: end; }
+.drawing-files small, .drawing-files > p { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.5; }
+.drawing-sheets { display: grid; grid-auto-rows: max-content; gap: 5px; overflow: auto; min-height: 52px; }
+.drawing-sheets button {
+  display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto 18px; text-align: left; gap: 10px;
+  min-height: 46px; background: var(--surface-inset); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 10px;
+}
+.drawing-sheets button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawing-sheets button[aria-current=true], .drawing-sheets button:hover, .drawing-files form > div button:hover { background: var(--surface-3); }
+@media (max-width: 480px) {
+  .drawing-files form > div { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .drawing-files form > div button { padding: 6px 0; gap: 3px; }
+}
+@media (max-width: 730px) {
+  .drawing-pad .sketch-toolbar .ink-tab span { display: none; }
+  .drawing-pad .sketch-toolbar .canvas-title { display: none; }
+}
+@media (max-width: 440px) {
+  .drawing-pad .sketch-toolbar { padding-inline: 4px; }
+  .drawing-pad .sketch-toolbar .sketch-toolbar-actions { gap: 1px; }
 }

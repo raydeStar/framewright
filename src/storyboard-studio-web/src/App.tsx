@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { flushSync } from 'react-dom'
 import { Aperture, ArrowLeft, AudioLines, ArrowRight, BadgeCheck, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleDot, CircleSlash, Clapperboard, Plus, Film, GalleryHorizontalEnd, Globe2, Grid2X2, Library, LoaderCircle, LockKeyhole, MessageCircle, RefreshCw, Search, Sparkles, WandSparkles, X } from 'lucide-react'
 import { ApiError, studioApi } from './api'
+import { drawingDraft } from './drawingFiles'
 import { getSupersededJobIds } from './jobState'
 import Dialog from './components/Dialog'
 import { AuthorityEditorDialog, ShotEditorDialog } from './components/ManageDialogs'
@@ -51,7 +52,7 @@ export default function App() {
   const [setupOpen, setSetupOpen] = useState(() => new URLSearchParams(window.location.search).get('setup') === '1')
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
-  const [toolbox, setToolbox] = useState<'all' | PictureTool>()
+  const [toolbox, setToolbox] = useState<'all' | 'updates' | PictureTool>()
   const [libraryLaunch, setLibraryLaunch] = useState<{ token: string; create: boolean; target?: InspectorTool; source?: string }>()
   const [sequenceTool, setSequenceTool] = useState<'voice' | 'music' | 'export'>()
   const [standaloneMusic, setStandaloneMusic] = useState(false)
@@ -382,9 +383,7 @@ export default function App() {
     setLibraryLaunch({ token: crypto.randomUUID(), create: id === 'image',
       target: id === 'model' || id === 'cut' || id === 'angle' ? id : undefined, source: picture?.id })
     if (id === 'draw' || id === 'over') {
-      setAssetGenerationDraft({ id: 'pad-' + studio.project.id + '-' + (picture?.id ?? 'blank'),
-        name: picture ? picture.displayName + ' study' : 'Untitled drawing', initialPrompt: '', route: 'fast',
-        underlayAssetId: picture?.id, references: [], drawingPad: true })
+      setAssetGenerationDraft(drawingDraft(studio.project.id, { from: picture }))
     } else setAssetGenerationDraft(undefined)
     setWorkspace('assets')
   }
@@ -398,7 +397,7 @@ export default function App() {
           if (item.id === 'assets') { setAssetGenerationDraft(undefined); setLibraryLaunch(undefined); setAssetLandingId(undefined) }
           setWorkspace(item.id)
         }}>{item.icon}<span>{item.label}</span></button>)}</nav>
-      <div className="rail-bottom"><button className="rail-tools" onClick={() => setToolbox('all')} title="Browse all tools" aria-label="Browse all tools"><Plus /><span>Tools</span></button></div>
+      <div className="rail-bottom"><button className="rail-tools" onClick={() => setToolbox('updates')} title="New & updated tools" aria-label="New and updated tools"><Sparkles /><span>Updates</span></button></div>
     </aside>
     <section className={`app-main workspace-${active}`}>
       <header className="context-bar">
@@ -413,14 +412,14 @@ export default function App() {
           setToast(message); void refresh()
         }} /></div>
         <div className="context-center"><span>{studio.project.sequenceCode}</span><i />{shotScoped && selected && <><span>{selected.code}</span><i /></>}{active === 'authority' && selectedAuthority && <><span>{selectedAuthority.name}</span><i /></>}<strong>{active === 'authority' ? 'Authority' : workspaceItems.find(x => x.id === active)?.label}</strong></div>
-        <div className="context-actions"><button className="agent-button" data-testid="agent-activity-button" onClick={() => { setAgentOpen(true); void loadAgentProposals() }}><Bot size={15} /><i className={webMcpAvailable ? 'online-dot' : 'offline-dot'} />Agent</button><button className="search-button studio-find" onClick={() => setCommandOpen(true)} aria-label="Open command palette"><Search size={16} /><span>Search studio</span><kbd>Ctrl K</kbd></button><button className="connection-button" title="Settings, connections and storage" onClick={() => { setSetupOpen(true); void inspectIntegrations() }}><CircleDot size={15} />Local studio</button><button className="primary studio-create" onClick={() => setToolbox('all')} aria-label="Create and explore"><Plus size={17} />Create</button></div>
+        <div className="context-actions"><button className="agent-button" data-testid="agent-activity-button" onClick={() => { setAgentOpen(true); void loadAgentProposals() }}><Bot size={15} /><i className={webMcpAvailable ? 'online-dot' : 'offline-dot'} />Agent</button><button className="search-button studio-find" onClick={() => setCommandOpen(true)} aria-label="Open command palette"><Search size={16} /><span>Search studio</span><kbd>Ctrl K</kbd></button><button className="connection-button" title="Settings, connections and storage" onClick={() => { setSetupOpen(true); void inspectIntegrations() }}><CircleDot size={15} />Local studio</button><button className="primary studio-create" onClick={() => setToolbox('all')} aria-label="Create and explore" title="Create and explore"><Plus size={17} />Create</button></div>
       </header>
 
       <div id="studio-workspace" className="workspace-host" tabIndex={-1}>
         <ErrorBoundary key={active} onLeave={active === 'board' ? undefined : () => setWorkspace('board')}>
         {active === 'board' && <BoardWorkspace shortcuts={<BoardShortcuts onTool={openTool} onMore={() => setToolbox('all')} />} studio={studio} selectedId={selected?.id ?? ''} initialView={boardView} banner={studio.project.isSample ? <SampleWelcome key={studio.project.id} projectId={studio.project.id} onStartProject={() => setCreatingProject(true)} /> : undefined} onViewChange={setBoardView} onSelect={setSelectedId} onOpen={id => { setSelectedId(id); setWorkspace('shot') }} onCreateShot={initialImage => setEntityEditor({ kind: 'shot', initialImage })} onCreateAuthority={() => setEntityEditor({ kind: 'authority' })} onEditAuthority={authority => { setBoardView('authorities'); setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenLibrary={() => setLibraryOpen(true)} onChanged={message => { if (message) setToast(message); void refresh() }} />}
         {active === 'assets' && !assetGenerationDraft && <AssetWorkspace key={libraryLaunch?.token ?? studio.project.id} launch={libraryLaunch} onTool={openTool} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={noteAssetView} studio={studio} initialAssetId={assetLandingId} onEditAuthority={authority => { setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenGeneration={draft => { setDirectorMode(false); setLibraryLaunch(undefined); setAssetLandingId(undefined); setAssetGenerationDraft(draft) }} onOpenSequence={() => setWorkspace('sequence')} onJobQueued={acceptQueuedJob} onToast={setToast} />}
-        {active === 'assets' && assetGenerationDraft && <Suspense fallback={<WorkspaceLoading label="Opening image workspace" />}><SketchWorkspace key={assetGenerationDraft.id} shot={selected ?? assetFallbackShot(assetGenerationDraft)} references={studio.references} assetDraft={assetGenerationDraft} onPictureSaved={id => {
+        {active === 'assets' && assetGenerationDraft && <Suspense fallback={<WorkspaceLoading label="Opening image workspace" />}><SketchWorkspace key={assetGenerationDraft.id} shot={selected ?? assetFallbackShot(assetGenerationDraft)} references={studio.references} assetDraft={assetGenerationDraft} onSwitchDrawing={setAssetGenerationDraft} onPictureSaved={id => {
           setAssetGenerationDraft(undefined)
           setLibraryLaunch(undefined)
           setAssetLandingId(id)

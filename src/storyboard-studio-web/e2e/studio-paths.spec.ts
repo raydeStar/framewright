@@ -33,6 +33,10 @@ test('a fresh import becomes the exact video source, then reaches 3D without a r
       name: 'Story start.png', mimeType: 'image/png',
       buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
     })
+    await expect(page.getByAltText('First frame')).toBeVisible()
+    const preview = (await page.locator('.video-source .shot-intake-preview').boundingBox())!
+    const caption = (await page.locator('.video-source strong').boundingBox())!
+    expect(preview.x + preview.width).toBeLessThan(caption.x)
     await page.getByLabel('What moves in the shot?').fill('The camera lifts above the harbor.')
     await button(page, 'Add shot and set up video').click()
     await expect(page.getByLabel('Motion and directing brief')).toHaveValue(/above the harbor/)

@@ -77,7 +77,6 @@ button.primary { font-weight: 650; }
 .board-shortcuts button:nth-child(3) svg:first-child { color: var(--tools-ink); }
 .board-shortcuts button:nth-child(4) svg:first-child { color: var(--tools-paint); }
 .board-shortcuts button:nth-child(5) svg:first-child { color: var(--tools-music); }
-.board-shortcuts button svg:last-child { margin-left:auto; color: var(--quiet); opacity: .65; }
 .board-shortcuts button:last-child { background: var(--surface-2); }
 .board-shortcuts button:last-child:hover { background: var(--surface-4); }
 .shot-wall { gap: 18px; }
@@ -101,8 +100,16 @@ button.primary { font-weight: 650; }
 .image-paths > div button svg { color: var(--accent); width: 17px; height: 17px; }
 .image-revision-inspector section[tabindex="-1"] { scroll-margin: 16px; }
 .image-revision-inspector section[tabindex="-1"]:focus { outline: 2px solid var(--accent); }
-.shot-intake-image.video-source { cursor: default; grid-template-columns: 108px minmax(0,1fr); }
+.shot-intake-image.video-source {
+  cursor: default; grid-template-columns: min(30%, 150px) minmax(0,1fr);
+  border-style: solid; border-color: var(--accent-line); background: var(--accent-bg-2);
+}
+.video-source .shot-intake-preview { width: 100%; background: var(--surface-sunken); height: auto; aspect-ratio: 16 / 10; }
+.video-source .shot-intake-preview img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.video-source > span:last-child { display: grid; gap: 5px; min-width: 0; }
 .video-source strong { overflow-wrap: anywhere; }
+.model-from-reference .model-connection-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-block: 4px; }
+.model-from-reference .model-connection-actions button { font-size: var(--text-xs); min-height: 34px; }
 .toolbox-card {
   margin:auto; display:flex; flex-direction:column; gap:16px;
   width: min(850px,94vw); max-height: min(780px,90dvh); color: var(--text); background: var(--surface-overlay);
@@ -124,8 +131,8 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
 .tool-groups { display:flex; gap:6px; flex-wrap:wrap; }
 .tool-groups button { background:transparent; border: 1px solid var(--line-strong); color:var(--muted); font-size:var(--text-sm); padding: 6px 13px; border-radius: 7px; min-height: 36px; }
 .tool-groups button:hover, .tool-groups button[aria-pressed=true] { background:var(--accent-bg); border-color:var(--accent); color:var(--accent-strong); }
-.tool-list, .picture-source-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); overflow:auto; gap:9px; padding:3px 9px 4px 3px; scrollbar-gutter:stable; overscroll-behavior:contain; }
-.tool-tile { display:grid; grid-template-columns: 30px minmax(0,1fr) 18px; align-items:center; gap:9px; padding:14px; color:var(--accent); background:var(--surface-2); border:1px solid var(--line); border-radius:9px; text-align:left; }
+.tool-list, .picture-source-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:max-content; align-content:start; overflow:auto; gap:9px; padding:3px 9px 4px 3px; scrollbar-gutter:stable; overscroll-behavior:contain; }
+.tool-tile { display:grid; min-height:70px; grid-template-columns: 30px minmax(0,1fr) 18px; align-items:center; gap:9px; padding:14px; color:var(--accent); background:var(--surface-2); border:1px solid var(--line); border-radius:9px; text-align:left; }
 .tool-tile:hover, .picture-source-grid button:hover { background:var(--surface-3); border-color:var(--accent); }
 .tool-tile strong, .picture-source-grid strong { color:var(--text); font-size:var(--text-md); display:block; font-weight:600; }
 .tool-tile small, .picture-source-grid small { color:var(--muted); font-size:var(--text-sm); display:block; margin-top:3px; }
@@ -144,7 +151,6 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
   .context-bar { grid-template-columns: minmax(0,1fr) auto; }
   .context-center { display:none; }
   .board-shortcuts button { padding-inline: 10px; gap:7px; font-size:var(--text-sm); }
-  .board-shortcuts button svg:last-child { display:none; }
 }
 @media (max-width: 1080px) {
   .board-shortcuts { grid-template-columns: repeat(3,minmax(0,1fr)); }
@@ -193,7 +199,7 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
 .image-revision-header,.image-revision-inspector,.image-version-rail,.image-revision-stage,
 .world-grid .world-field,.world-workspace .world-preview { background:var(--surface-1); }
 .image-revision-stage { background:var(--surface-app); }
-.image-revision-header h1 { font-size: var(--text-lg); line-height:1.25; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.image-revision-header h1 { font-size: var(--text-lg); font-weight: 650; line-height:1.25; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .image-revision-header > div { min-width:0; }
 .image-revision-header p { color:var(--muted); }
 @media(min-width:1250px) {
@@ -226,7 +232,6 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
 .command-results .command-group button span:not(.command-code) { min-width: 0; }
 .command-results .command-group button strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asset-thumbnail.image img { object-fit: contain; }
-.board-shortcuts button svg:last-child:not(:first-child) { display: none; }
 .board-shortcuts button { justify-content: center; }
 .board-shortcuts button + button { box-shadow: -6px 0 0 -5px var(--line); }
 @media (max-width: 1080px) { .board-shortcuts button { justify-content: flex-start; } }
@@ -253,3 +258,39 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
   .sound-choices section { grid-template-columns: auto minmax(0,1fr); }
   .sound-choices button { grid-area: 3 / 2; }
 }
+
+/* In a narrow companion window, scroll the image and its inspector together.
+   A fixed desktop stage would otherwise squeeze the revision strip to zero. */
+@media (max-width: 760px) {
+  .image-revision-workspace:not(.director-mode) { display: block; overflow: auto; }
+  .image-revision-workspace:not(.director-mode) .image-revision-layout { display: flex; flex-direction: column; overflow: visible; }
+  .image-revision-workspace:not(.director-mode) .image-revision-header {
+    position: static; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 10px;
+  }
+  .image-revision-header > div p:not(.eyebrow) { display: none; }
+  .image-revision-header-actions { flex-wrap: wrap; gap: 6px; }
+  .image-revision-header-actions button { padding-inline: 8px; min-width: max-content; }
+  .image-revision-layout .image-version-rail { min-height: 82px; overflow-y: hidden; align-items: center; padding: 8px; }
+  .image-revision-layout .image-version-rail > div { min-width: 86px; flex-direction: column; align-items: start; }
+  .image-revision-workspace:not(.director-mode) .image-revision-stage { min-height: 0; height: clamp(285px,42vh,480px); }
+  .image-revision-inspector { overflow: visible; }
+  .image-revision-inspector .image-paths { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .image-paths > h3, .image-paths > div { grid-column: 1/-1; }
+  .image-paths > button { padding-inline: 8px; justify-content: flex-start; }
+  .image-paths > button svg:last-child { display: none; }
+  .tool-tile { min-height: 70px; }
+  .picture-source-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 420px) {
+  .image-paths > button { gap: 5px; font-size: var(--text-xs); }
+  .toolbox-card .tool-groups { flex-wrap: nowrap; overflow-x: auto; }
+  .toolbox-card .tool-groups button { flex-shrink: 0; }
+  .toolbox-card .tool-list { padding-right: 3px; }
+}
+
+/* The composition editor keeps its original neutral backdrop behind the score. */
+dialog.music-composition-dialog { --surface-overlay: #1b1f1d; }
+.tool-update-note { margin: 0 0 5px; font-size: var(--text-sm); color: var(--muted); grid-column: 1 / -1; }
+.toolbox .tool-search input:focus-visible { box-shadow: none; }
+.tool-search { overflow: hidden; }
+.rail-bottom .rail-tools svg { color: var(--tools-ink); }

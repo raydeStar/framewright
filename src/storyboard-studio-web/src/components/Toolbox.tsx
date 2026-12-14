@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronRight, ImagePlus, LayoutGrid, LoaderCircle, Search, Upload, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, ImagePlus, LayoutGrid, LoaderCircle, Search, Upload, X } from 'lucide-react'
 import { studioApi } from '../api'
 import type { AssetSummary } from '../types'
 import { matchesTool, studioTools, type OpenTool, type PictureTool, type ToolId } from '../studioTools'
@@ -11,7 +11,7 @@ export function BoardShortcuts({ onTool, onMore }: { onTool: OpenTool; onMore: (
     {shortcuts.map(id => {
       const tool = studioTools.find(entry => entry.id === id)!
       return <button key={id} onClick={() => onTool(id)} title={tool.detail}>
-        <tool.icon size={19} /><span>{tool.label}</span><ArrowRight size={14} />
+        <tool.icon size={19} /><span>{tool.label}</span>
       </button>
     })}
     <button onClick={onMore}><LayoutGrid size={17} /><span>All tools</span></button>
@@ -19,7 +19,7 @@ export function BoardShortcuts({ onTool, onMore }: { onTool: OpenTool; onMore: (
 }
 
 type Props = {
-  start: 'all' | PictureTool
+  start: 'all' | 'updates' | PictureTool
   projectId: string
   hasShots: boolean
   onClose: () => void
@@ -27,21 +27,22 @@ type Props = {
 }
 
 export default function Toolbox({ start, projectId, hasShots, onClose, onTool }: Props) {
-  const [source, setSource] = useState<PictureTool | undefined>(start === 'all' ? undefined : start)
-  const [filter, setFilter] = useState('All tools')
+  const [source, setSource] = useState<PictureTool | undefined>(start === 'all' || start === 'updates' ? undefined : start)
+  const [filter, setFilter] = useState(start === 'updates' ? 'New & updated' : 'All tools')
   const [query, setQuery] = useState('')
   const [uploading, setUploading] = useState(false)
   const current = studioTools.find(tool => tool.id === source)
   const results = studioTools.filter(tool =>
     (filter === 'All tools' || tool.group === filter || (filter === 'New & updated' && 'fresh' in tool)) && matchesTool(tool, query))
   const open = (tool: typeof studioTools[number]) => {
+    if (!hasShots && (tool.id === 'voice' || tool.id === 'export')) return
     if ('source' in tool) setSource(tool.id)
     else onTool(tool.id)
   }
   return <Dialog className="toolbox" labelledBy="toolbox-title" onClose={onClose} initialFocus={source ? undefined : 'input[type="search"]'}>
     <section className="toolbox-card">
     <header>
-      {current && <button disabled={uploading} aria-label="Back to all tools" onClick={() => setSource(undefined)}><ArrowLeft /></button>}
+      {current && <button disabled={uploading} aria-label="Back to all tools" onClick={() => { setSource(undefined); setFilter('All tools'); setQuery('') }}><ArrowLeft /></button>}
       <div><p className="eyebrow">{current ? 'Choose a source' : 'Framewright'}</p><h2 id="toolbox-title">{current?.label ?? 'Create & explore'}</h2></div>
       <button aria-label="Close tools" onClick={onClose}><X /></button>
     </header>
@@ -51,6 +52,7 @@ export default function Toolbox({ start, projectId, hasShots, onClose, onTool }:
       <div role="group" aria-label="Tool groups" className="tool-groups">{['All tools', 'Picture', 'Sound', 'Production', 'New & updated'].map(item =>
         <button key={item} aria-pressed={item === filter} onClick={() => setFilter(item)}>{item}</button>)}</div>
       <div className="tool-list" key={filter}>
+        {filter === 'New & updated' && !query && <p className="tool-update-note">Open a recent addition here. You can also find these tools in their usual categories.</p>
         {results.map(tool => {
           const needsShot = !hasShots && (tool.id === 'voice' || tool.id === 'export')
           return <button key={tool.id} className="tool-tile" disabled={needsShot} onClick={() => open(tool)}>
