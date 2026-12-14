@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BadgeCheck, ChevronDown, CircleAlert, Code2, GitBranch, LoaderCircle, Music2, Play, Plus, Save, Sparkles, Trash2, WandSparkles } from 'lucide-react'
 import LocalScore from './LocalScore'
+import { showRoute } from '../routes'
 import { studioApi } from '../api'
 import type { JobSummary, MusicCompositionDocument, MusicCompositionRevisionSummary, MusicCompositionSummary, MusicGenerationStatus, MusicSection } from '../types'
 
@@ -68,6 +69,26 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
       setLocalEditor(first ? localScore(first) : local)
     }).catch(problem => setError(problem instanceof Error ? problem.message : 'Music workspace could not load.'))
   }, [])
+
+  useEffect(() => {
+    if (!selected) return
+    if (localEditor) {
+      const address = new URL(window.location.href)
+      address.searchParams.set('music', 'local')
+      address.searchParams.set('composition', selected.id)
+      showRoute(address.pathname + address.search)
+    }
+    // The library returns only the head revision. Fetch its older performances
+    // without allowing a late response to replace the artist's current selection.
+    if (selected.currentRevisionNumber <= 1 || selected.revisions.length > 1) return
+    let active = true
+    void studioApi.musicComposition(selected.id).then(detail => {
+      if (active && detail.revisions.length > 1) {
+        setCompositions(items => items.map(item => item === selected ? detail : item))
+      }
+    }).catch(() => { if (active) setError('Earlier revisions could not be loaded.') })
+    return () => { active = false }
+  }, [selected, localEditor])
 
   useEffect(() => {
     if (!selected) return

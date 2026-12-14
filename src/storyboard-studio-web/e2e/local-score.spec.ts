@@ -25,3 +25,13 @@ test('an unconfigured score studio lets the artist write without launching a pro
   await expect(modal.getByRole('button', { name: 'Compose editable song' })).toBeDisabled()
   expect(writes).toEqual([])
 })
+
+test('a local music link survives reload and closes back to the studio', async ({page}) => {
+  await page.goto('/?music=local')
+  await expect(page.getByRole('button', {name: 'Save local score'})).toBeVisible()
+  await expect(page).toHaveURL(/music=local/)
+  await page.reload()
+  await expect(page.getByRole('button', {name: 'Save local score'})).toBeVisible()
+  await page.getByRole('button', {name: 'Close music composition'}).click()
+  await expect(page).not.toHaveURL(/music=local/)
+})

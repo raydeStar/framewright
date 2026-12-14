@@ -170,9 +170,9 @@ export default function App() {
   // Every workspace but the asset library writes its own address here; the
   // library writes its view, filter and open asset itself.
   useEffect(() => {
-    if (!studio || workspace === 'assets') return
+    if (!studio || workspace === 'assets' || musicDialog) return
     showRoute(formatWorkspaceRoute(workspace, selectedId || undefined))
-  }, [selectedId, studio, workspace])
+  }, [selectedId, studio, workspace, musicDialog])
 
   const selected = studio?.shots.find(x => x.id === selectedId) ?? studio?.shots[0]
   selectedShotRef.current = { id: selected?.id, version: selected?.version }

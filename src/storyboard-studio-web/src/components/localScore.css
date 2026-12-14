@@ -28,7 +28,7 @@ dialog.studio-dialog.edit-dialog.music-composition-dialog { grid-template-column
 .score-parts span { text-transform: capitalize; background: var(--surface-2); padding: 4px 8px; border-radius: 5px; }
 .score-parts b { color: var(--accent); padding-left: 4px; }
 .score-sliders { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 10px 16px; }
-.score-sliders label { text-transform: capitalize; }
+.score-sliders label::first-letter { text-transform: uppercase; }
 @media(max-width:650px) {
   .local-score { gap: 11px; }
   .score-block, .score-listen, .score-section { padding: 10px; }
