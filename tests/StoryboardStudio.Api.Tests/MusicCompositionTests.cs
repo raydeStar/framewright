@@ -70,6 +70,24 @@ public sealed class MusicCompositionTests(StudioApiFactory factory) : IClassFixt
     }
 
     [Fact]
+    public async Task LocalInstrumentsAreIndependentAndOptIn()
+    {
+        var status = await client.GetFromJsonAsync<LocalScoreStatus>("/api/music/local/status");
+        Assert.False(status!.Ready);
+        var before = await client.GetFromJsonAsync<MusicCompositionSummary[]>("/api/music/compositions");
+        var body = new LocalPlanRequest(new("Local test", "Check opt in", "Duet", 96, "4/4", "Dm",
+            [new MusicSection("a", "duet", 1, "", ["Dm"], "D4 F4 A4 R")], ""));
+        var noHeader = await client.PostAsJsonAsync("/api/music/local/plan", body);
+        Assert.Equal(HttpStatusCode.Forbidden, noHeader.StatusCode);
+        var disabled = await SendAsync(HttpMethod.Post, "/api/music/local/plan", body);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, disabled.StatusCode);
+        var after = await client.GetFromJsonAsync<MusicCompositionSummary[]>("/api/music/compositions");
+        Assert.Equal(before!.Length, after!.Length);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.GetAsync($"/api/music/local/{Guid.NewGuid()}/files/score.mid")).StatusCode);
+    }
+
+    [Fact]
     public async Task CompositionRejectsIncompleteAbcWithoutWritingAnything()
     {
         var before = await client.GetFromJsonAsync<MusicCompositionSummary[]>("/api/music/compositions");

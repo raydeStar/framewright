@@ -113,6 +113,7 @@ builder.Services.AddScoped<GenerationOrchestrator>();
 builder.Services.AddScoped<GenerationPreflightService>();
 builder.Services.AddScoped<MusicGenerationService>();
 builder.Services.AddScoped<MusicCompositionService>();
+builder.Services.AddScoped<LocalScoreService>();
 builder.Services.AddScoped<AudioGenerationJobService>();
 builder.Services.AddScoped<AssetImageGenerationService>();
 builder.Services.AddScoped<ImageCutoutService>();
@@ -465,6 +466,27 @@ app.MapGet("/api/shots/{shotId:guid}/draft-workflow", async Task<IResult> (
         entry?.Capabilities ?? [],
         entry?.MaxReferenceImages ?? 0));
 });
+app.MapGet("/api/music/local/status", async (LocalScoreService score, CancellationToken cancellationToken)
+    => Results.Ok(await score.StatusAsync(cancellationToken)));
+app.MapPost("/api/music/local/plan", async Task<IResult> (
+    LocalPlanRequest request, LocalScoreService score, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return ToHttpResult(await score.SaveAsync(request, cancellationToken));
+});
+app.MapPost("/api/music/revisions/{revisionId:guid}/local-render", async Task<IResult> (
+    Guid revisionId, LocalScoreOptions options, AudioGenerationJobService audioGeneration,
+    GenerationJobSignal queue, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var result = await audioGeneration.EnqueueMusicAsync(new RenderMusicRequest(revisionId, options), cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
+app.MapGet("/api/music/local/{renderId:guid}/files/{file}", async (
+    Guid renderId, string file, LocalScoreService score, CancellationToken cancellationToken)
+    => await score.ArtifactAsync(renderId, file, cancellationToken));
 app.MapGet("/api/music/status", async (MusicGenerationService music, CancellationToken cancellationToken)
     => Results.Ok(await music.StatusAsync(cancellationToken)));
 app.MapGet("/api/music/compositions", async (MusicCompositionService compositions, CancellationToken cancellationToken)

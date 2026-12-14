@@ -16,7 +16,9 @@ public sealed record MusicGenerationStatus(
     string Model,
     string Device);
 
-public sealed record RenderMusicRequest(Guid RevisionId);
+public sealed record RenderMusicRequest(Guid RevisionId,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    LocalScoreOptions? Local = null);
 public sealed record YuE2PlanResult(string AbcNotation, string ArtifactManifestJson);
 
 /// <summary>
