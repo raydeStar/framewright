@@ -7,6 +7,7 @@ import { getSupersededJobIds } from './jobState'
 import Dialog from './components/Dialog'
 import { AuthorityEditorDialog, ShotEditorDialog } from './components/ManageDialogs'
 import AssetWorkspace from './components/AssetWorkspace'
+import BoardLibrary from './components/BoardLibrary'
 import Toolbox, { BoardShortcuts } from './components/Toolbox'
 import { matchesTool, studioTools, type OpenTool, type PictureTool, type InspectorTool } from './studioTools'
 import AuthorityWorkspace from './components/AuthorityWorkspace'
@@ -378,7 +379,7 @@ export default function App() {
     // A launch is a one-time instruction. Subsequent visits follow the URL again.
     setAssetLandingId(undefined)
     setDirectorMode(false)
-    const view = id === 'audio' || id === 'models' ? id : id === 'quick' ? 'all' : 'images'
+    const view = id === 'audio' || id === 'models' ? id : id === 'videoLibrary' ? 'video' : id === 'quick' ? 'all' : 'images'
     showRoute(formatAssetRoute({ ...DEFAULT_ASSET_ROUTE, view, assetId: picture?.id, reviewing: id === 'quick' }))
     setLibraryLaunch({ token: crypto.randomUUID(), create: id === 'image',
       target: id === 'model' || id === 'cut' || id === 'angle' ? id : undefined, source: picture?.id })
@@ -417,7 +418,10 @@ export default function App() {
 
       <div id="studio-workspace" className="workspace-host" tabIndex={-1}>
         <ErrorBoundary key={active} onLeave={active === 'board' ? undefined : () => setWorkspace('board')}>
-        {active === 'board' && <BoardWorkspace shortcuts={<BoardShortcuts onTool={openTool} onMore={() => setToolbox('all')} />} studio={studio} selectedId={selected?.id ?? ''} initialView={boardView} banner={studio.project.isSample ? <SampleWelcome key={studio.project.id} projectId={studio.project.id} onStartProject={() => setCreatingProject(true)} /> : undefined} onViewChange={setBoardView} onSelect={setSelectedId} onOpen={id => { setSelectedId(id); setWorkspace('shot') }} onCreateShot={initialImage => setEntityEditor({ kind: 'shot', initialImage })} onCreateAuthority={() => setEntityEditor({ kind: 'authority' })} onEditAuthority={authority => { setBoardView('authorities'); setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenLibrary={() => setLibraryOpen(true)} onChanged={message => { if (message) setToast(message); void refresh() }} />}
+        {active === 'board' && <BoardWorkspace shortcuts={<>
+          <BoardShortcuts onTool={openTool} onMore={() => setToolbox('all')} />
+          {!studio.shots.length && <BoardLibrary key={studio.project.id} projectId={studio.project.id} open={openAsset} onTool={openTool} />}
+        </>} studio={studio} selectedId={selected?.id ?? ''} initialView={boardView} banner={studio.project.isSample ? <SampleWelcome key={studio.project.id} projectId={studio.project.id} onStartProject={() => setCreatingProject(true)} /> : undefined} onViewChange={setBoardView} onSelect={setSelectedId} onOpen={id => { setSelectedId(id); setWorkspace('shot') }} onCreateShot={initialImage => setEntityEditor({ kind: 'shot', initialImage })} onCreateAuthority={() => setEntityEditor({ kind: 'authority' })} onEditAuthority={authority => { setBoardView('authorities'); setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenLibrary={() => setLibraryOpen(true)} onChanged={message => { if (message) setToast(message); void refresh() }} />}
         {active === 'assets' && !assetGenerationDraft && <AssetWorkspace key={libraryLaunch?.token ?? studio.project.id} launch={libraryLaunch} onTool={openTool} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={noteAssetView} studio={studio} initialAssetId={assetLandingId} onEditAuthority={authority => { setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenGeneration={draft => { setDirectorMode(false); setLibraryLaunch(undefined); setAssetLandingId(undefined); setAssetGenerationDraft(draft) }} onOpenSequence={() => setWorkspace('sequence')} onJobQueued={acceptQueuedJob} onToast={setToast} />}
         {active === 'assets' && assetGenerationDraft && <Suspense fallback={<WorkspaceLoading label="Opening image workspace" />}><SketchWorkspace key={assetGenerationDraft.id} shot={selected ?? assetFallbackShot(assetGenerationDraft)} references={studio.references} assetDraft={assetGenerationDraft} onSwitchDrawing={setAssetGenerationDraft} onPictureSaved={id => {
           setAssetGenerationDraft(undefined)

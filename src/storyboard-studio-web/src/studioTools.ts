@@ -21,6 +21,7 @@ export const studioTools = [
   { id: 'voice', group: 'Sound', icon: Mic2, label: 'Voice profiles', detail: 'Manage voices for the sequence', terms: 'dialogue speech dubbing' },
   { id: 'shot', group: 'Production', icon: Clapperboard, label: 'New shot', detail: 'Start from a brief or a frame', terms: 'storyboard add' },
   { id: 'scene', group: 'Production', icon: Boxes, label: 'Stage a scene', detail: 'Block out actors, props and cameras', terms: '3d director scene' },
+  { id: 'videoLibrary', group: 'Production', icon: Film, label: 'Video library', detail: 'Browse clips and review renders', terms: 'playback' },
   { id: 'models', group: 'Production', icon: Blocks, label: 'Model library', detail: 'Inspect materials and prepare meshes', terms: '3d glb rig texture import' },
   { id: 'reference', group: 'Production', icon: BadgeCheck, label: 'New reference', detail: 'Define a character, look or place', terms: 'canon authority' },
   { id: 'world', group: 'Production', icon: Globe2, label: 'World rules', detail: 'Set style and continuity across shots', terms: 'canon' },

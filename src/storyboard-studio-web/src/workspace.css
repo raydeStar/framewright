@@ -294,3 +294,24 @@ dialog.music-composition-dialog { --surface-overlay: #1b1f1d; }
 .toolbox .tool-search input:focus-visible { box-shadow: none; }
 .tool-search { overflow: hidden; }
 .rail-bottom .rail-tools svg { color: var(--tools-ink); }
+
+/* Give a project made of assets a home before the first shot exists. */
+.board-shelf { padding: 4px 0 30px; border-bottom: 1px solid var(--line); }
+.board-shelf header, .board-shelf header > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.board-shelf header { justify-content: space-between; margin-bottom: 16px; gap: 14px; }
+.board-shelf h2 { font: 600 var(--text-lg)/1.3 'Segoe UI', system-ui, sans-serif; margin: 0; }
+.board-shelf header span { color: var(--accent); font-variant-numeric: tabular-nums; }
+.board-shelf > div { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: clamp(10px,1.2vw,22px); }
+.board-shelf > div button { display: grid; position: relative; text-align: left; grid-template-columns: 1fr auto; min-width: 0; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-card); color: var(--text); padding: 0; overflow: hidden; }
+.board-shelf img { grid-column: 1/-1; width: 100%; aspect-ratio: 16/9; object-fit: contain; background: var(--surface-sunken); }
+.board-shelf strong { font-size: var(--text-sm); padding: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-shelf small { color: var(--muted); padding: 12px 12px 12px 0; font-size: var(--text-xs); }
+.board-shelf > div svg { position: absolute; right: 8px; top: 8px; border-radius: 5px; padding: 4px; box-sizing: content-box; background: var(--surface-app); color: var(--accent); }
+.board-shelf > div button:is(:hover,:focus-visible) { border-color: var(--accent); background: var(--surface-3); }
+.board-shelf + .empty-board { margin: 30px auto; }
+.board-shelf + .empty-board .empty-board-icon { display: none; }
+.board-shelf + .empty-board h2 { font: 600 var(--text-lg)/1.3 'Segoe UI', system-ui, sans-serif; }
+@media(max-width:960px) {
+  .board-shelf > div { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .board-shelf header { align-items: flex-start; flex-direction: column; }
+}
