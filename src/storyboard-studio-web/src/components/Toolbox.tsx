@@ -52,7 +52,7 @@ export default function Toolbox({ start, projectId, hasShots, onClose, onTool }:
       <div role="group" aria-label="Tool groups" className="tool-groups">{['All tools', 'Picture', 'Sound', 'Production', 'New & updated'].map(item =>
         <button key={item} aria-pressed={item === filter} onClick={() => setFilter(item)}>{item}</button>)}</div>
       <div className="tool-list" key={filter}>
-        {filter === 'New & updated' && !query && <p className="tool-update-note">Open a recent addition here. You can also find these tools in their usual categories.</p>
+        {filter === 'New & updated' && !query && <p className="tool-update-note">Open a recent addition here. You can also find these tools in their usual categories.</p>}
         {results.map(tool => {
           const needsShot = !hasShots && (tool.id === 'voice' || tool.id === 'export')
           return <button key={tool.id} className="tool-tile" disabled={needsShot} onClick={() => open(tool)}>
