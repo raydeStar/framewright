@@ -23,7 +23,7 @@ interface SfxUndo { name: string; made: AssetReviewDecision; decision: AssetRevi
  * The decisions go to Framewright's own store with the asset review values,
  * so whoever regenerates rejected sounds reads them over the same API.
  */
-export default function SfxReviewWorkspace({ onToast }: { onToast: (message: string) => void }) {
+export default function SfxReviewWorkspace({ onToast, onMusic }: { onToast: (message: string) => void; onMusic: () => void }) {
   const [board, setBoard] = useState<SfxReviewBoard>()
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<SfxFilter>('Pending')
@@ -234,7 +234,7 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
 
   return <main className="workspace quick-review sfx-review" data-testid="sfx-review">
     <header className="quick-review-header">
-      <div className="quick-review-title"><p className="eyebrow">Sound review</p><h1>{showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
+      <div className="quick-review-title"><button type="button" className="secondary compact" onClick={onMusic}>Compose music</button><h1>{showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
       <div className="quick-review-filters" role="group" aria-label="Show">
         {FILTERS.map(item => <button key={item.id} type="button" aria-pressed={filter === item.id} className={filter === item.id ? 'is-on' : undefined}
           data-testid={`sfx-filter-${item.id}`} onClick={() => chooseFilter(item.id)}>

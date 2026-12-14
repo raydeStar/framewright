@@ -147,6 +147,11 @@ export const studioApi = {
   synthesizeVoice: (clipId: string, expectedUpdatedAt: string) => request<JobSummary>(`/api/timeline/clips/${clipId}/synthesize`, { method: 'POST', body: JSON.stringify({ expectedUpdatedAt }) }),
   musicStatus: () => request<MusicGenerationStatus>('/api/music/status'),
   musicCompositions: () => request<MusicCompositionSummary[]>('/api/music/compositions'),
+  localMusicStatus: () => request<{ ready: boolean; detail: string }>('/api/music/local/status'),
+  planLocalMusic: (body: { composition: MusicCompositionDocument; score?: unknown; compositionId?: string; expectedRevisionId?: string }) =>
+    request<MusicCompositionSummary>('/api/music/local/plan', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
+  renderLocalMusic: (id: string, body: { seed: number; room: number; feeling: number; glue: boolean; gains: Record<string, number> }) =>
+    request<JobSummary>('/api/music/revisions/' + id + '/local-render', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
   musicComposition: (id: string) => request<MusicCompositionSummary>(`/api/music/compositions/${id}`),
   createMusicComposition: (body: { title: string; description: string; style: string; lyrics?: string; tempo: number; meter: string; key: string; sections?: MusicSection[]; performancePrompt?: string; abcNotation?: string }) => request<MusicCompositionSummary>('/api/music/compositions', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
   reviseMusicComposition: (id: string, body: { expectedRevisionId: string; editSummary: string; composition: MusicCompositionDocument; abcNotation: string }) => request<MusicCompositionSummary>(`/api/music/compositions/${id}/revisions`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
