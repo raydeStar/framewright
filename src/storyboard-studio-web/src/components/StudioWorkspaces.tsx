@@ -870,10 +870,11 @@ export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comm
 }
 
 export function MusicLibraryDialog({ jobs, framesPerSecond, onClose, onPlaced, onJobQueued }: { jobs: JobSummary[]; framesPerSecond: number; onClose: () => void; onPlaced: () => void; onJobQueued: (job: JobSummary) => void }) {
+  const [localEditor, setLocalEditor] = useState(() => new URLSearchParams(window.location.search).get('music') === 'local')
   return <Dialog className="edit-dialog music-library music-composition-dialog" onClose={onClose} labelledBy="music-library-title">
-      <header><div><p className="eyebrow">Editorial audio</p><h2 id="music-library-title">Music composition <em className="preview-tag">YuE2</em></h2></div><button onClick={onClose} aria-label="Close music composition">×</button></header>
+      <header><div><p className="eyebrow">Editorial audio</p><h2 id="music-library-title">Music composition <em className="preview-tag">{localEditor ? 'Local instruments' : 'YuE2'}</em></h2></div><button onClick={onClose} aria-label="Close music composition">×</button></header>
       <div className="edit-dialog-body music-library-body" data-testid="music-library">
-        <MusicCompositionWorkspace jobs={jobs} framesPerSecond={framesPerSecond} onPlaced={onPlaced} onJobQueued={onJobQueued} />
+        <MusicCompositionWorkspace localEditor={localEditor} setLocalEditor={setLocalEditor} jobs={jobs} framesPerSecond={framesPerSecond} onPlaced={onPlaced} onJobQueued={onJobQueued} />
       </div>
   </Dialog>
 }
@@ -1900,7 +1901,9 @@ export function ReviewWorkspace({ studio, shot, comments, initialCandidateId, on
   </main>
 }
 
-export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, onJobQueued, launch, onConsumed }: { launch?: 'music' | 'voice' | 'export'; onConsumed: () => void; studio: StudioSnapshot; selectedId: string; onSelect: (id: string) => void; onReordered: () => void; onJobQueued: (job: JobSummary) => void }) {
+export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, onJobQueued, launch, onConsumed, musicOpen, setMusicOpen }: {
+  musicOpen: boolean; setMusicOpen: (open: boolean) => void
+  launch?: 'music' | 'voice' | 'export'; onConsumed: () => void; studio: StudioSnapshot; selectedId: string; onSelect: (id: string) => void; onReordered: () => void; onJobQueued: (job: JobSummary) => void }) {
   const totalFrames = studio.shots.reduce((n, x) => n + x.durationFrames, 0)
   const [playing, setPlaying] = useState(false)
   const [playheadFrame, setPlayheadFrame] = useState(0)
@@ -1908,7 +1911,6 @@ export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, o
   const [profiles, setProfiles] = useState<VoiceProfileSummary[]>([])
   const [clipEditor, setClipEditor] = useState<TimelineClipSummary | 'new' | null>(null)
   const [voicesOpen, setVoicesOpen] = useState(false)
-  const [musicOpen, setMusicOpen] = useState(false)
   const [filmOpen, setFilmOpen] = useState(false)
   useEffect(() => {
     if (!launch) return
@@ -1916,7 +1918,7 @@ export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, o
     if (launch === 'music') setMusicOpen(true)
     if (launch === 'export') setFilmOpen(true)
     onConsumed()
-  }, [launch, onConsumed])
+  }, [launch, onConsumed, setMusicOpen])
   const [synthesis, setSynthesis] = useState<VoiceSynthesisStatus>()
   const [mastering, setMastering] = useState<AudioMasteringStatus>()
   const [exportReadiness, setExportReadiness] = useState<ProductionExportReadiness>()

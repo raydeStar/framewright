@@ -94,7 +94,14 @@ test('preparing a sketch does not start a duplicate autosave before reload', asy
     await page.clock.fastForward(1500)
     await page.evaluate(async () => { await fetch('/api/studio') })
     expect(attempts).toHaveLength(1)
-    await brief.fill('The bird turns toward home.')
+    const updatedBrief = 'The bird turns toward home.'
+    const persisted = page.waitForResponse(response =>
+      response.url().endsWith('/' + shot.id + '/sketch') && response.request().method() === 'PUT'
+      && response.request().postDataJSON().creativeBrief === updatedBrief)
+    await brief.fill(updatedBrief)
+    const update = await persisted
+    expect(update.ok()).toBe(true)
+    expect(await update.json()).toMatchObject({ creativeBrief: updatedBrief, revision: attempts[0] + 2 })
     await expect(page.getByText(/Saved to studio/)).toBeVisible()
     expect(attempts).toEqual([attempts[0], attempts[0] + 1])
   })
@@ -112,6 +119,10 @@ test('Create, feature discovery, keyboard search and music work before the first
     await page.getByRole('combobox', { name: 'Find a shot or workspace' }).fill('compose')
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('music-composition-workspace')).toBeVisible()
+    const music = page.getByRole('dialog', { name: 'Music composition' })
+    await expect(music).toHaveCount(1)
+    await music.getByRole('button', { name: /Local instruments/ }).click()
+    await expect(music.getByLabel('Composition title')).toBeVisible()
     await page.keyboard.press('Escape')
     await button(page, 'New image').click()
     await expect(page.getByRole('dialog', { name: 'New asset' })).toBeVisible()

@@ -262,7 +262,7 @@ export default function SfxReviewWorkspace({ onToast, onLibrary, onCompose }: { 
 
   return <main className="workspace quick-review sfx-review" data-testid="sfx-review">
     <header className="quick-review-header">
-      <div className="quick-review-title"><p className="eyebrow">Sound review</p><h1>{showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
+      <div className="quick-review-title"><button type="button" className="secondary compact" onClick={onCompose}>Compose music</button><h1>{showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
       <div className="quick-review-filters" role="group" aria-label="Show">
         {FILTERS.map(item => <button key={item.id} type="button" aria-pressed={filter === item.id} className={filter === item.id ? 'is-on' : undefined}
           data-testid={`sfx-filter-${item.id}`} onClick={() => chooseFilter(item.id)}>

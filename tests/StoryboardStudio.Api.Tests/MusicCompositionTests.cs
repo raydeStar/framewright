@@ -9,6 +9,18 @@ public sealed class MusicCompositionTests(StudioApiFactory factory) : IClassFixt
     private readonly HttpClient client = factory.CreateClient();
 
     [Fact]
+    public async Task ReferenceMeasurementIsProtectedAndTheStudioDefaultsMatchTheRenderer()
+    {
+        var opts = System.Text.Json.JsonSerializer.Deserialize<LocalScoreOptions>(
+            """{"seed":1729,"room":0.41,"gains":{}}""", System.Text.Json.JsonSerializerOptions.Web)!;
+        Assert.True(opts.Glue);
+        Assert.Equal(.78, opts.Feeling);
+        var path = $"/api/music/local/references/{Guid.NewGuid()}/measure";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path, new ReferenceWindow(48000))).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(HttpMethod.Post, path, new ReferenceWindow(48000))).StatusCode);
+    }
+
+    [Fact]
     public async Task ManualCompositionCreatesImmutableEditableRevisions()
     {
         var createdResponse = await SendAsync(HttpMethod.Post, "/api/music/compositions", new CreateMusicCompositionRequest(
@@ -67,6 +79,24 @@ public sealed class MusicCompositionTests(StudioApiFactory factory) : IClassFixt
             first.Composition,
             first.AbcNotation));
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+    }
+
+    [Fact]
+    public async Task LocalInstrumentsAreIndependentAndOptIn()
+    {
+        var status = await client.GetFromJsonAsync<LocalScoreStatus>("/api/music/local/status");
+        Assert.False(status!.Ready);
+        var before = await client.GetFromJsonAsync<MusicCompositionSummary[]>("/api/music/compositions");
+        var body = new LocalPlanRequest(new("Local test", "Check opt in", "Duet", 96, "4/4", "Dm",
+            [new MusicSection("a", "duet", 1, "", ["Dm"], "D4 F4 A4 R")], ""));
+        var noHeader = await client.PostAsJsonAsync("/api/music/local/plan", body);
+        Assert.Equal(HttpStatusCode.Forbidden, noHeader.StatusCode);
+        var disabled = await SendAsync(HttpMethod.Post, "/api/music/local/plan", body);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, disabled.StatusCode);
+        var after = await client.GetFromJsonAsync<MusicCompositionSummary[]>("/api/music/compositions");
+        Assert.Equal(before!.Length, after!.Length);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.GetAsync($"/api/music/local/{Guid.NewGuid()}/files/score.mid")).StatusCode);
     }
 
     [Fact]

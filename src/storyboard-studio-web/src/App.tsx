@@ -46,6 +46,7 @@ export default function App() {
   // The scene a shot's still came from, when the artist asks to open it.
   const [sceneToOpen, setSceneToOpen] = useState<string>()
   const [boardView, setBoardView] = useState<'shots' | 'authorities'>('shots')
+  const [musicDialog, setMusicDialog] = useState(() => new URLSearchParams(window.location.search).get('music') === 'local')
   const [creatingProject, setCreatingProject] = useState(false)
   const [selectedId, setSelectedId] = useState(() => parseRoute(window.location.pathname, window.location.search).shotId ?? '')
   const [reviewCandidateId, setReviewCandidateId] = useState<string>()
@@ -56,7 +57,6 @@ export default function App() {
   const [toolbox, setToolbox] = useState<'all' | 'updates' | PictureTool>()
   const [libraryLaunch, setLibraryLaunch] = useState<{ token: string; create: boolean; target?: InspectorTool; source?: string }>()
   const [sequenceTool, setSequenceTool] = useState<'voice' | 'music' | 'export'>()
-  const [standaloneMusic, setStandaloneMusic] = useState(false)
   const [videoLaunch, setVideoLaunch] = useState<{ shot: string; asset: string }>()
   const [integrations, setIntegrations] = useState<IntegrationSummary[]>([])
   const [integrationBusy, setIntegrationBusy] = useState(false)
@@ -186,9 +186,9 @@ export default function App() {
   // Every workspace but the asset library writes its own address here; the
   // library writes its view, filter and open asset itself.
   useEffect(() => {
-    if (!studio || workspace === 'assets') return
+    if (!studio || workspace === 'assets' || musicDialog) return
     showRoute(formatWorkspaceRoute(workspace, selectedId || undefined))
-  }, [selectedId, studio, workspace])
+  }, [selectedId, studio, workspace, musicDialog])
 
   const selected = studio?.shots.find(x => x.id === selectedId) ?? studio?.shots[0]
   selectedShotRef.current = { id: selected?.id, version: selected?.version }
@@ -367,7 +367,7 @@ export default function App() {
     if (id === 'video' || id === 'shot') { setEntityEditor({ kind: 'shot', videoSource: picture }); return }
     if (id === 'setup') { setSetupOpen(true); void inspectIntegrations(); return }
     if (id === 'reference') { setEntityEditor({ kind: 'authority' }); return }
-    if (id === 'music' && !selected) { setStandaloneMusic(true); return }
+    if (id === 'music' && !selected) { setMusicDialog(true); return }
     if (id === 'voice' || id === 'export' || id === 'music') {
       if (!selected) { setToast('Add a shot before opening the sequence.'); return }
       setSequenceTool(id)
@@ -406,7 +406,7 @@ export default function App() {
           // Switching replaces every entity on screen, so shot-scoped state is
           // dropped rather than carried into a project that does not contain it.
           setSelectedId(''); setSelectedAuthorityId(undefined); setReviewCandidateId(undefined)
-          setLibraryLaunch(undefined); setVideoLaunch(undefined); setSequenceTool(undefined); setStandaloneMusic(false); setToolbox(undefined)
+          setLibraryLaunch(undefined); setVideoLaunch(undefined); setSequenceTool(undefined); setMusicDialog(false); setToolbox(undefined)
           setAssetGenerationDraft(undefined); setAssetLandingId(undefined); setAuthorityGeneration(undefined)
           setCommentPin(null); setCommentReference(undefined); setCodexResult(null)
           setWorkspace('board'); setBoardView('shots')
@@ -430,24 +430,25 @@ export default function App() {
           showRoute(formatAssetRoute({ ...DEFAULT_ASSET_ROUTE, view: 'images', assetId: id }))
           setToast('Drawing saved in Images. Your editable draft stays in the drawing pad.')
         }} onOpenFrame={() => setAssetGenerationDraft(undefined)} onJobQueued={() => undefined} onAssetJobQueued={job => { acceptQueuedJob(job); setAssetGenerationDraft(undefined); setToast(`${job.shotCode} queued. You can keep working while Framewright renders it.`) }} /></Suspense>}
-        {active === 'sounds' && <Suspense fallback={<WorkspaceLoading label="Opening sound review" />}><SfxReviewWorkspace onCompose={() => openTool('music')} onLibrary={() => openTool('audio')} key={studio.project.id} onToast={setToast} /></Suspense>}
+        {active === 'sounds' && <Suspense fallback={<WorkspaceLoading label="Opening sound review" />}><SfxReviewWorkspace onCompose={() => setMusicDialog(true)} onLibrary={() => openTool('audio')} key={studio.project.id} onToast={setToast} /></Suspense>}
         {active === 'scene' && <Suspense fallback={<WorkspaceLoading label="Opening scenes" />}><SceneWorkspace onTool={openTool} studio={studio} onToast={setToast} proposalSignal={sceneProposalSignal} blockoutSignal={sceneBlockoutSignal} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={view => { sceneViewRef.current = view }} onShotRendered={shotId => { setSelectedId(shotId); setWorkspace('review'); void refresh() }} onTakeRendered={shotId => { setSelectedId(shotId); setWorkspace('shot'); void refresh() }} initialSceneId={sceneToOpen} /></Suspense>}
         {active === 'world' && <WorldWorkspace project={studio.project} onSaved={(saved, message) => { setStudio(current => current ? { ...current, project: saved } : current); setToast(message) }} />}
         {active === 'authority' && selectedAuthority && !assetGenerationDraft && <AuthorityWorkspace studio={studio} authority={selectedAuthority} onBack={() => { setBoardView('authorities'); setWorkspace('board') }} onOpenGeneration={(draft, revision) => { setAuthorityGeneration({ authorityId: selectedAuthority.id, expectedVersion: selectedAuthority.version, ...revision }); setAssetGenerationDraft(draft) }} onJobQueued={acceptQueuedJob} onChanged={(saved, message) => { setSelectedAuthorityId(saved.id); setToast(message); void refresh() }} onDeleted={message => { setSelectedAuthorityId(undefined); setBoardView('authorities'); setWorkspace('board'); setToast(message); void refresh() }} />}
         {active === 'authority' && selectedAuthority && assetGenerationDraft && authorityGeneration && <Suspense fallback={<WorkspaceLoading label="Opening reference workspace" />}><SketchWorkspace key={assetGenerationDraft.id} shot={selected ?? assetFallbackShot(assetGenerationDraft)} references={studio.references} assetDraft={assetGenerationDraft} authorityTarget={{ referenceId: authorityGeneration.authorityId, expectedVersion: authorityGeneration.expectedVersion, description: authorityGeneration.description, lockedConstraint: authorityGeneration.lockedConstraint }} onOpenFrame={() => { setAssetGenerationDraft(undefined); setAuthorityGeneration(undefined) }} onJobQueued={() => undefined} onAssetJobQueued={job => { acceptQueuedJob(job); setAssetGenerationDraft(undefined); setAuthorityGeneration(undefined); setToast(`${job.shotCode} queued. Its new reference version will attach automatically when ready.`) }} /></Suspense>}
         {active === 'shot' && selected && <ShotWorkspace videoLaunch={videoLaunch} onVideoConsumed={() => setVideoLaunch(undefined)} studio={studio} shot={selected} comments={comments} references={references} tool={tool} setTool={setTool} directorMode={directorMode} onDirectorMode={setDirectorMode} onOpenSetup={() => { setSetupOpen(true); void inspectIntegrations() }} setupRevision={integrations} onDisplayedRevision={noteDisplayedRevision} onAddComment={(x, y, reference) => { setCommentPin({ x, y }); setCommentReference(reference); setCommentText(reference ? `Use this approved reference for the subject or region marked here.` : '') }} onMoveComment={moveComment} onResolveReferencePin={resolveComment} onRatify={ratify} onOpenReview={candidateId => { setReviewCandidateId(candidateId); setWorkspace('review') }} onOpenAssets={() => setWorkspace('assets')} onOpenScene={sceneId => { setSceneToOpen(sceneId); setWorkspace('scene') }} onEdit={() => setEntityEditor({ kind: 'shot', shot: selected })} onShotSaved={saved => { setStudio(current => current ? { ...current, shots: current.shots.map(item => item.id === saved.id ? saved : item) } : current); setToast(`${saved.code} intent saved${saved.version !== selected.version ? ` as working v${saved.version}` : ''}.`); void refresh(true) }} onShotContractSaved={(saved, message) => { setStudio(current => current ? { ...current, shots: current.shots.map(item => item.id === saved.id ? saved : item) } : current); setToast(message); void refresh(true) }} onCandidatesChanged={async message => { setToast(message); await refresh() }} onJobQueued={() => { setToast('Generation started. It will keep running if you leave this shot.'); void followGeneration(selected.id, selected.version) }} onAskCodex={() => void askCodex()} codexBusy={codexBusy} generationBusy={generationBusy} activeJob={activeShotJob} implementationRequest={codexImplementation} onImplementationConsumed={() => setCodexImplementation(undefined)} onSketchLaunchConsumed={() => undefined} />}
         {active === 'review' && selected && <ReviewWorkspace studio={studio} shot={selected} comments={comments} initialCandidateId={reviewCandidateId} onReturnToShot={() => setWorkspace('shot')} onResolveComment={id => void resolveComment(id)} onCandidatesChanged={async message => { setToast(message); await refresh() }} generationBusy={generationBusy} />}
-        {active === 'sequence' && selected && <SequenceWorkspace launch={sequenceTool} onConsumed={() => setSequenceTool(undefined)} studio={studio} selectedId={selected.id} onSelect={setSelectedId} onReordered={() => void refresh()} onJobQueued={acceptQueuedJob} />}
+        {active === 'sequence' && selected && <SequenceWorkspace musicOpen={musicDialog} setMusicOpen={setMusicDialog} launch={sequenceTool} onConsumed={() => setSequenceTool(undefined)} studio={studio} selectedId={selected.id} onSelect={setSelectedId} onReordered={() => void refresh()} onJobQueued={acceptQueuedJob} />}
         </ErrorBoundary>
       </div>
 
       <JobsDock jobs={studio.jobs} scopeShotId={active === 'board' ? undefined : shotScoped ? selected?.id : null} frameShotId={active === 'shot' ? selected?.id : undefined} onOpen={() => void refresh()} onRetry={async job => { try { const retry = await studioApi.retryJob(job.id); setToast(`${retry.shotCode} retry ${retry.attempt} queued.`); setDismissedJobs(current => current.filter(id => id !== job.id)); if (retry.workType === 'Shot') void followGeneration(retry.shotId, studio.shots.find(shot => shot.id === retry.shotId)?.version ?? 0); await refresh(true) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not retry this generation.') } }} dismissed={dismissedJobs} onDismiss={id => { setDismissedJobs(current => [...current, id]); void studioApi.acknowledgeJob(id).then(() => refresh(true)).catch(() => undefined) }} />
     </section>
 
+    {musicDialog && active !== 'sequence' && <MusicLibraryDialog key={studio.project.id} jobs={studio.jobs} framesPerSecond={studio.project.framesPerSecond}
+      onClose={() => setMusicDialog(false)} onPlaced={() => void refresh()} onJobQueued={acceptQueuedJob} />}
     {setupOpen && <SetupDrawer project={studio.project} integrations={integrations} pairing={pairing} busy={integrationBusy} onProjectSaved={() => void refresh()} onRefresh={() => { void inspectIntegrations(); void inspectPairing() }} onRotatePairing={async () => setPairing(await studioApi.rotatePairing())} onRevokePairing={async () => setPairing(await studioApi.revokePairing())} onClose={() => setSetupOpen(false)} onAskCodex={() => { setSetupOpen(false); void askCodex('Integration setup', 'Inspect the configured integration status shown by Framewright and recommend the next safe setup steps. Do not change files or submit jobs.') }} />}
     {assistantOpen && selected && <AssistantDrawer shotCode={selected.code} busy={codexBusy} result={codexResult} onClose={() => setAssistantOpen(false)} onAsk={(message) => void askCodex('Directing pass', message)} onImplement={direction => { setCodexImplementation({ id: Date.now(), direction }); setAssistantOpen(false); setWorkspace('shot') }} />}
     {commentPin && selected && <CommentComposer code={selected.code} reference={commentReference} text={commentText} setText={setCommentText} onSave={() => void addComment()} onClose={() => { setCommentPin(null); setCommentReference(undefined); setTool('select') }} />}
-    {standaloneMusic && <MusicLibraryDialog jobs={studio.jobs} framesPerSecond={studio.project.framesPerSecond} onClose={() => setStandaloneMusic(false)} onPlaced={() => void refresh()} onJobQueued={acceptQueuedJob} />}
     {toolbox && <Toolbox key={studio.project.id} projectId={studio.project.id} hasShots={Boolean(selected)} start={toolbox} onClose={() => setToolbox(undefined)} onTool={openTool} />}
     {commandOpen && <CommandPalette studio={studio} onTool={openTool} onAsset={openAsset} onClose={() => setCommandOpen(false)} onWorkspace={next => { setWorkspace(next); setCommandOpen(false) }} onShot={id => { setSelectedId(id); setWorkspace('shot'); setCommandOpen(false) }} />}
     {entityEditor?.kind === 'shot' && <ShotEditorDialog shot={entityEditor.shot} initialImage={entityEditor.initialImage} videoSource={entityEditor.videoSource} references={studio.references} suggestedCode={nextShotCode(studio.shots)} framesPerSecond={studio.project.framesPerSecond} onClose={() => setEntityEditor(null)} onSaved={saved => {

@@ -1,5 +1,7 @@
 # YuE2 music composition
 
+For instrumental writing, CPU synthesis, individual parts and level-matched comparisons, see [Local instruments](goals/local-score.md). Both editors share the composition library. The local editor can project a lead sheet into ABC. YuE2 requires its own explicit render.
+
 Framewright treats YuE2 as a renderer for an editable composition, not as a
 prompt-to-audio button.
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BadgeCheck, ChevronDown, CircleAlert, Code2, GitBranch, LoaderCircle, Music2, Play, Plus, Save, Sparkles, Trash2, WandSparkles } from 'lucide-react'
+import LocalScore from './LocalScore'
+import { showRoute } from '../routes'
 import { studioApi } from '../api'
 import type { JobSummary, MusicCompositionDocument, MusicCompositionRevisionSummary, MusicCompositionSummary, MusicGenerationStatus, MusicSection } from '../types'
 
@@ -14,7 +16,16 @@ function cloneDocument(value: MusicCompositionDocument): MusicCompositionDocumen
   return { ...value, sections: value.sections.map(section => ({ ...section, chords: [...section.chords] })) }
 }
 
-export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPlaced, onJobQueued }: { jobs: JobSummary[]; framesPerSecond: number; onPlaced: () => void; onJobQueued: (job: JobSummary) => void }) {
+function localScore(item: MusicCompositionSummary) {
+  const manifest = item.revisions.find(r => r.id === item.currentRevisionId)?.planArtifactManifestJson
+  if (!manifest) return false
+  try { return JSON.parse(manifest)?.engine === 'score-1' } catch { return false }
+}
+
+export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPlaced, onJobQueued, localEditor, setLocalEditor }: {
+  jobs: JobSummary[]; framesPerSecond: number; onPlaced: () => void; onJobQueued: (job: JobSummary) => void
+  localEditor: boolean; setLocalEditor: (value: boolean) => void
+}) {
   const [status, setStatus] = useState<MusicGenerationStatus>()
   const [compositions, setCompositions] = useState<MusicCompositionSummary[]>([])
   const [selectedId, setSelectedId] = useState('')
@@ -52,9 +63,34 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
 
   useEffect(() => {
     void Promise.all([studioApi.musicStatus(), studioApi.musicCompositions()]).then(([nextStatus, nextCompositions]) => {
-      setStatus(nextStatus); setCompositions(nextCompositions); setSelectedId(nextCompositions[0]?.id ?? '')
+      const params = new URLSearchParams(window.location.search)
+      const local = params.get('music') === 'local'
+      const choices = local ? nextCompositions.filter(localScore) : nextCompositions
+      const first = choices.find(item => item.id === params.get('composition')) ?? choices[0]
+      setStatus(nextStatus); setCompositions(nextCompositions); setSelectedId(first?.id ?? '')
+      setLocalEditor(first ? localScore(first) : local)
     }).catch(problem => setError(problem instanceof Error ? problem.message : 'Music workspace could not load.'))
-  }, [])
+  }, [setLocalEditor])
+
+  useEffect(() => {
+    if (!selected) return
+    if (localEditor) {
+      const address = new URL(window.location.href)
+      address.searchParams.set('music', 'local')
+      address.searchParams.set('composition', selected.id)
+      showRoute(address.pathname + address.search)
+    }
+    // The library returns only the head revision. Fetch its older performances
+    // without allowing a late response to replace the artist's current selection.
+    if (selected.currentRevisionNumber <= 1 || selected.revisions.length > 1) return
+    let active = true
+    void studioApi.musicComposition(selected.id).then(detail => {
+      if (active && detail.revisions.length > 1) {
+        setCompositions(items => items.map(item => item === selected ? detail : item))
+      }
+    }).catch(() => { if (active) setError('Earlier revisions could not be loaded.') })
+    return () => { active = false }
+  }, [selected, localEditor])
 
   useEffect(() => {
     if (!selected) return
@@ -75,7 +111,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
     if (job.state === 'Completed') {
       void refresh(selectedId).finally(() => { setPendingJobId(undefined); setBusy(undefined) })
     } else if (job.state === 'Failed' || job.state === 'Cancelled') {
-      setError(job.error || 'YuE2 rendering stopped.'); setPendingJobId(undefined); setBusy(undefined)
+      setError(job.error || 'Music rendering stopped.'); setPendingJobId(undefined); setBusy(undefined)
     }
   }, [jobs, pendingJobId, refresh, selectedId])
 
@@ -124,7 +160,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
       const assets = await studioApi.assets()
       const asset = assets.find(item => item.id === rendered.assetId)
       const durationFrames = Math.max(1, Math.round((asset?.durationSeconds ?? 30) * framesPerSecond))
-      await studioApi.saveTimelineClip({ track: 'Music', label: `${selected?.title ?? 'Song'} · v${revision?.revisionNumber ?? 1}`, startFrame: 0, durationFrames, trimStartSeconds: 0, volume: 0.7, assetId: rendered.assetId, text: `YuE2 composition revision ${revision?.revisionNumber ?? 1}` })
+      await studioApi.saveTimelineClip({ track: 'Music', label: `${selected?.title ?? 'Song'} · v${revision?.revisionNumber ?? 1}`, startFrame: 0, durationFrames, trimStartSeconds: 0, volume: 0.7, assetId: rendered.assetId, text: `${rendered.renderer} composition revision ${revision?.revisionNumber ?? 1}` })
       onPlaced()
     } catch (problem) { setError(problem instanceof Error ? problem.message : 'The render could not be placed on the Music lane.') }
     finally { setBusy(undefined) }
@@ -145,12 +181,19 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
 
   return <div className="music-composition-workspace" data-testid="music-composition-workspace">
     <aside className="music-composition-list">
-      <button className={!selectedId ? 'active' : ''} onClick={() => setSelectedId('')}><Plus size={15} /><span><strong>New composition</strong><small>Intent → editable score</small></span></button>
-      {compositions.map(item => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => setSelectedId(item.id)}><Music2 size={15} /><span><strong>{item.title}</strong><small>v{item.currentRevisionNumber} · {new Date(item.updatedAt).toLocaleDateString()}</small></span></button>)}
+      <button className={localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(true); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>Local instruments</strong><small>Write a new score · CPU</small></span></button>
+      <button className={!localEditor && !selectedId ? 'active' : ''} onClick={() => { setLocalEditor(false); setSelectedId(''); setError(undefined) }}><Plus size={15} /><span><strong>New composition</strong><small>Intent → editable score</small></span></button>
+      {compositions.map(item => <button key={item.id} className={selectedId === item.id ? 'active' : ''} onClick={() => { setSelectedId(item.id); setError(undefined); setLocalEditor(localScore(item)) }}><Music2 size={15} /><span><strong>{item.title}</strong><small>v{item.currentRevisionNumber} · {new Date(item.updatedAt).toLocaleDateString()}</small></span></button>)}
     </aside>
 
     <section className="music-composition-main">
-      {!selectedId ? <>
+      {localEditor ? <LocalScore key={revision?.id ?? 'write'} selected={selected} revision={revision}
+        onSelect={setSelectedRevisionId}
+        onSave={saved => { setCompositions(current => [saved, ...current.filter(c => c.id !== saved.id)]); setSelectedId(saved.id); setSelectedRevisionId(saved.currentRevisionId) }}
+        onPlace={item => void place(item)}
+        onStart={job => { setBusy('render'); setError(undefined); setPendingJobId(job.id); onJobQueued(job) }}
+        pending={pendingJobId ? renderJob?.phase ?? 'Queued' : undefined} />
+      : !selectedId ? <>
         <div className="music-engine"><span><Music2 size={16} /><strong>YuE2 symbolic composition</strong></span><small>Compose → inspect/edit → render</small></div>
         <p className="asset-creation-note"><BadgeCheck size={15} />Codex proposes lyrics and structure; YuE2 plans editable melody and harmony as ABC before any audio render.</p>
         <label>Song title<input value={title} maxLength={160} onChange={event => setTitle(event.target.value)} /></label>
@@ -176,7 +219,9 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
         {revisionChanged && <p className="music-protected"><CircleAlert size={14} />Save the edited score as a new revision before rendering.</p>}
         <div className="music-render-list"><strong>Renders for v{revision.revisionNumber}</strong>{currentRenders.length === 0 ? <p>No renders yet. The score remains useful and editable without audio.</p> : currentRenders.map(item => <article key={item.id}><audio controls preload="metadata" src={item.assetUrl} /><span><small>{item.renderer} · {new Date(item.createdAt).toLocaleString()}</small><code>{item.assetId.slice(0, 12)}…</code></span><button className="secondary compact" disabled={busy === 'place'} onClick={() => void place(item)}>Add to Music lane</button></article>)}</div>
       </> : null}
-      {status && !status.canCompose && <p className="music-protected"><CircleAlert size={14} />{status.detail}</p>}
+      {revision?.planArtifactManifestJson?.includes('"score-1"') && <button className="secondary compact" disabled={!!busy || (!localEditor && revisionChanged)}
+        onClick={() => setLocalEditor(!localEditor)}>{localEditor ? 'Open lead sheet in YuE2' : 'Back to local instruments'}</button>}
+      {!localEditor && status && !status.canCompose && <p className="music-protected"><CircleAlert size={14} />{status.detail}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   </div>

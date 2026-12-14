@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent as ReactDragEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent as ReactDragEvent } from 'react'
 import { BadgeCheck, Check, CircleAlert, Cloud, Cpu, Eye, EyeOff, FileCheck2, Gauge, Grid3X3, ImagePlus, LockKeyhole, ArrowLeft, Download, FolderOpen, Layers3, PenLine, Save, Scan, Redo2, Sparkles, Trash2, ZoomIn, ZoomOut, Undo2, Upload, UserRound, WandSparkles } from 'lucide-react'
 import { studioApi } from '../api'
 import Artwork from './Artwork'
@@ -88,12 +88,16 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
   const [draftWorkflow, setDraftWorkflow] = useState<DraftWorkflowSummary>()
   const [posePresets, setPosePresets] = useState<PosePresetSummary[]>([])
   const [dispatching, setDispatching] = useState(false)
-  const persistedSignature = useRef<string | undefined>(undefined)
+  const [persistedSignature, setPersistedSignature] = useState<string>()
   const saveInFlight = useRef(false)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const stageShellRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const sketchDoc = history[historyIndex]
+  // A previous revision's green check must disappear in the same render as the edit.
+  const signature = useMemo(() => assetDraft ? '' : JSON.stringify({
+    creativeBrief: prompt, content: sketchDoc, underlayAssetId, compositionAssetId,
+  }), [assetDraft, prompt, sketchDoc, underlayAssetId, compositionAssetId])
   const inkLayers = layersOf(sketchDoc)
   const selectedLayer = inkLayers.find(l => l.id === layerId) ?? inkLayers[inkLayers.length - 1]
   const usesComposition = Boolean(((showUnderlay || !pad) && underlayAssetId) || compositionAssetId || sketchDoc.strokes.length || sketchDoc.labels.length || sketchDoc.objects.length)
@@ -145,7 +149,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
         setCompositionAssetId(remote.compositionAssetId)
         if (remote.underlayAssetId) setImportedUnderlay(`/api/assets/${remote.underlayAssetId}/content`)
         setRevision(remote.revision)
-        persistedSignature.current = JSON.stringify({ creativeBrief: remote.creativeBrief, content: restored, underlayAssetId: remote.underlayAssetId, compositionAssetId: remote.compositionAssetId })
+        setPersistedSignature(JSON.stringify({ creativeBrief: remote.creativeBrief, content: restored, underlayAssetId: remote.underlayAssetId, compositionAssetId: remote.compositionAssetId }))
         setSaveState({ phase: 'saved', at: Date.parse(remote.updatedAt) })
       } else {
         setSaveState({ phase: 'dirty' })
@@ -232,22 +236,23 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
       setSaveState({ phase: 'saved', at: Date.now() })
       return
     }
-    const signature = JSON.stringify({ creativeBrief: prompt, content: sketchDoc, underlayAssetId, compositionAssetId })
-    if (signature === persistedSignature.current) return
-    setSaveState({ phase: 'dirty' })
+    if (signature === persistedSignature) return
+    // A changed signature already marks the edit unsaved. Undo within the
+    // debounce window restores the saved state without another server write.
+    setSaveState(current => current.phase === 'error' ? { phase: 'dirty' } : current)
     const timer = window.setTimeout(() => {
       if (saveInFlight.current) return
       saveInFlight.current = true
       setSaveState({ phase: 'saving' })
       void studioApi.saveSketch(shot.id, { expectedRevision: revision, creativeBrief: prompt, content: sketchDoc, underlayAssetId, compositionAssetId }).then(saved => {
-        persistedSignature.current = signature
+        setPersistedSignature(signature)
         setRevision(saved.revision)
         setSaveState({ phase: 'saved', at: Date.parse(saved.updatedAt) })
       }).catch(error => setSaveState({ phase: 'error', error: error instanceof Error ? error.message : 'Sketch save failed.' }))
         .finally(() => { saveInFlight.current = false })
     }, 550)
     return () => window.clearTimeout(timer)
-  }, [assetDraft, assetName, compositionAssetId, hydrated, pad, prompt, revision, shot.id, showUnderlay, sketchDoc, sourceAspect, sourcePixels, subjectId, underlayAssetId])
+  }, [assetDraft, assetName, compositionAssetId, hydrated, pad, persistedSignature, prompt, revision, signature, shot.id, showUnderlay, sketchDoc, sourceAspect, sourcePixels, subjectId, underlayAssetId])
 
   // Escape for the route packet is handled by <Dialog>'s native `cancel` event.
 
@@ -460,7 +465,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
       setRevision(saved.revision)
       // Compare with the submitted editor state. The API normalizes objects and
       // returns null for absent IDs, which would otherwise trigger another save.
-      persistedSignature.current = JSON.stringify({ creativeBrief: prompt, content: sketchDoc, underlayAssetId, compositionAssetId: nextCompositionAssetId })
+      setPersistedSignature(JSON.stringify({ creativeBrief: prompt, content: sketchDoc, underlayAssetId, compositionAssetId: nextCompositionAssetId }))
       setSaveState({ phase: 'saved', at: Date.parse(saved.updatedAt) })
       const prepared = await studioApi.prepareManifest(shot.id, {
         expectedShotVersion: shot.version,
@@ -484,7 +489,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     }
   }
 
-  const saved = saveState.phase === 'saved'
+  const saved = saveState.phase === 'saved' && (!!assetDraft || signature === persistedSignature)
   const referenceLimit = route === 'fast' ? 3 : 8
   const precisionAdapters = adapters.filter(item => item.id !== 'local-proof' && item.routes.includes('PrecisionDraft') && item.purposes.includes(purpose))
   // The footer speaks for the engine this route would use, not for the form.
