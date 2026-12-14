@@ -94,7 +94,14 @@ test('preparing a sketch does not start a duplicate autosave before reload', asy
     await page.clock.fastForward(1500)
     await page.evaluate(async () => { await fetch('/api/studio') })
     expect(attempts).toHaveLength(1)
-    await brief.fill('The bird turns toward home.')
+    const updatedBrief = 'The bird turns toward home.'
+    const persisted = page.waitForResponse(response =>
+      response.url().endsWith('/' + shot.id + '/sketch') && response.request().method() === 'PUT'
+      && response.request().postDataJSON().creativeBrief === updatedBrief)
+    await brief.fill(updatedBrief)
+    const update = await persisted
+    expect(update.ok()).toBe(true)
+    expect(await update.json()).toMatchObject({ creativeBrief: updatedBrief, revision: attempts[0] + 2 })
     await expect(page.getByText(/Saved to studio/)).toBeVisible()
     expect(attempts).toEqual([attempts[0], attempts[0] + 1])
   })
