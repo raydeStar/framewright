@@ -68,6 +68,38 @@ test('a fresh import becomes the exact video source, then reaches 3D without a r
   })
 })
 
+test('preparing a sketch does not start a duplicate autosave before reload', async ({ page }) => {
+  await page.clock.install()
+  await isolated(page, async () => {
+    const response = await page.request.post('/api/shots', { data: {
+      code: 'SH-PAD', title: 'Rooftops', description: 'A bird takes flight.', durationFrames: 72,
+      camera: 'Wide', action: 'Glide', referenceIds: [], constraints: [],
+    } })
+    expect(response.ok()).toBe(true)
+    const shot = await response.json()
+    await page.goto('/shot/' + shot.id)
+    await page.locator('.shot-toolbar-actions').getByRole('button', { name: 'Sketch' }).click()
+    const brief = page.getByRole('textbox', { name: 'Creative brief' })
+    await brief.fill('The bird flies above the harbor.')
+    await expect(page.getByText(/Saved to studio/)).toBeVisible()
+    const attempts: number[] = []
+    page.on('request', request => {
+      if (request.method() === 'PUT' && request.url().endsWith('/' + shot.id + '/sketch')) {
+        attempts.push(request.postDataJSON().expectedRevision)
+      }
+    })
+    await button(page, 'Generate draft in ComfyUI').click()
+    await expect(page.getByRole('alert')).toContainText('ComfyUI image generation is turned off')
+    // Advance through the 550 ms debounce and drain pending network events.
+    await page.clock.fastForward(1500)
+    await page.evaluate(async () => { await fetch('/api/studio') })
+    expect(attempts).toHaveLength(1)
+    await brief.fill('The bird turns toward home.')
+    await expect(page.getByText(/Saved to studio/)).toBeVisible()
+    expect(attempts).toEqual([attempts[0], attempts[0] + 1])
+  })
+})
+
 test('Create, feature discovery, keyboard search and music work before the first shot', async ({ page }) => {
   await isolated(page, async () => {
     await button(page, 'Create and explore').click()

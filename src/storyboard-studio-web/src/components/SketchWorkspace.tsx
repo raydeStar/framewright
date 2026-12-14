@@ -137,14 +137,15 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
     void studioApi.sketch(shot.id).then(remote => {
       if (cancelled) return
       if (remote) {
-        setHistory([normalizeDocument(remote.content)])
+        const restored = normalizeDocument(remote.content)
+        setHistory([restored])
         setHistoryIndex(0)
         setPrompt(remote.creativeBrief)
         setUnderlayAssetId(remote.underlayAssetId)
         setCompositionAssetId(remote.compositionAssetId)
         if (remote.underlayAssetId) setImportedUnderlay(`/api/assets/${remote.underlayAssetId}/content`)
         setRevision(remote.revision)
-        persistedSignature.current = JSON.stringify({ creativeBrief: remote.creativeBrief, content: remote.content, underlayAssetId: remote.underlayAssetId, compositionAssetId: remote.compositionAssetId })
+        persistedSignature.current = JSON.stringify({ creativeBrief: remote.creativeBrief, content: restored, underlayAssetId: remote.underlayAssetId, compositionAssetId: remote.compositionAssetId })
         setSaveState({ phase: 'saved', at: Date.parse(remote.updatedAt) })
       } else {
         setSaveState({ phase: 'dirty' })
@@ -457,7 +458,9 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
       })
       setCompositionAssetId(nextCompositionAssetId)
       setRevision(saved.revision)
-      persistedSignature.current = JSON.stringify({ creativeBrief: saved.creativeBrief, content: saved.content, underlayAssetId: saved.underlayAssetId, compositionAssetId: saved.compositionAssetId })
+      // Compare with the submitted editor state. The API normalizes objects and
+      // returns null for absent IDs, which would otherwise trigger another save.
+      persistedSignature.current = JSON.stringify({ creativeBrief: prompt, content: sketchDoc, underlayAssetId, compositionAssetId: nextCompositionAssetId })
       setSaveState({ phase: 'saved', at: Date.parse(saved.updatedAt) })
       const prepared = await studioApi.prepareManifest(shot.id, {
         expectedShotVersion: shot.version,
