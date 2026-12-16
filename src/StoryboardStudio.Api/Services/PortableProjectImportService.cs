@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using StoryboardStudio.Api.Persistence;
 using StoryboardStudio.Core;
@@ -669,7 +670,13 @@ public sealed class PortableProjectImportService(
         public ShotRecord[] Shots { get; set; } = [];
         public ShotVersionRecord[] ShotVersions { get; set; } = [];
         public CandidateVersionRecord[] Candidates { get; set; } = [];
+        // The export has always written a project's character, wardrobe, and
+        // other authorities as "authorities". Reading them under any other name
+        // leaves the empty default in place, and every import would silently
+        // drop them while shots, sketches, and cast stand-ins still name them.
+        [JsonPropertyName("authorities")]
         public ReferenceRecord[] References { get; set; } = [];
+        [JsonPropertyName("authorityVersions")]
         public ReferenceVersionRecord[] ReferenceVersions { get; set; } = [];
         public GenerationManifestRecord[] GenerationManifests { get; set; } = [];
         public JobRecord[] GenerationJobs { get; set; } = [];

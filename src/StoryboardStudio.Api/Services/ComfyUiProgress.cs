@@ -9,6 +9,9 @@ namespace StoryboardStudio.Api.Services;
 public sealed record ComfyUiNodeInfo(string ClassType, string? Title);
 
 /// <summary>What ComfyUI has told Framewright's own client id about its prompt.</summary>
+/// <param name="Sampled">Whether the sampler (or a decode after it) has run, so a
+/// scale node can be told apart: before sampling it prepares the input frames,
+/// after it fits the result to the canvas.</param>
 public sealed record ComfyUiProgressSnapshot(
     bool Connected,
     string? NodeId,
@@ -17,7 +20,8 @@ public sealed record ComfyUiProgressSnapshot(
     int? Value,
     int? Max,
     DateTimeOffset? LastActivityAt,
-    TimeSpan? Remaining);
+    TimeSpan? Remaining,
+    bool Sampled = false);
 
 /// <summary>Live progress for one submitted prompt. Read-only: a watch never
 /// sends anything to ComfyUI and never affects the queue.</summary>
@@ -53,6 +57,7 @@ internal sealed class ComfyUiProgressTracker(TimeProvider clock, IReadOnlyDictio
     private const int RateWindow = 6;
     private readonly Queue<(int Value, DateTimeOffset At)> recentSteps = new();
     private string? rateNode;
+    private bool sampled;
 
     public void Track(string id) { lock (gate) promptId = id; }
 
@@ -80,6 +85,7 @@ internal sealed class ComfyUiProgressTracker(TimeProvider clock, IReadOnlyDictio
                     case "executing":
                         var node = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("node", out var nodeValue) && nodeValue.ValueKind == JsonValueKind.String ? nodeValue.GetString() : null;
                         if (!string.Equals(node, nodeId, StringComparison.Ordinal)) { nodeId = node; value = null; max = null; }
+                        sampled |= SamplesOrDecodes(node);
                         lastActivity = now;
                         break;
                     case "progress":
@@ -93,6 +99,7 @@ internal sealed class ComfyUiProgressTracker(TimeProvider clock, IReadOnlyDictio
                         recentSteps.Enqueue((step, now));
                         while (recentSteps.Count > RateWindow) recentSteps.Dequeue();
                         nodeId = progressNode; value = step; max = steps; lastActivity = now;
+                        sampled |= SamplesOrDecodes(progressNode);
                         break;
                     case "progress_state" or "execution_start" or "execution_cached" or "executed" or "execution_success" or "execution_error" or "execution_interrupted":
                         lastActivity = now;
@@ -123,9 +130,15 @@ internal sealed class ComfyUiProgressTracker(TimeProvider clock, IReadOnlyDictio
                     .ToArray();
                 if (perStep.Length > 0) remaining = perStep[perStep.Length / 2] * (total - done);
             }
-            return new(connected, nodeId, info?.ClassType, info?.Title, value, max, lastActivity, remaining);
+            return new(connected, nodeId, info?.ClassType, info?.Title, value, max, lastActivity, remaining, sampled);
         }
     }
+
+    // Decoding happens only after sampling, so a watch that joins late (after
+    // a Framewright restart) still learns the sampler has finished.
+    private bool SamplesOrDecodes(string? node)
+        => node is not null && nodes.TryGetValue(node, out var info)
+           && (ComfyUiProgressText.Stage(info.ClassType, "video") == "Sampling" || info.ClassType.StartsWith("VAEDecode", StringComparison.Ordinal));
 
     private static bool TryInt(JsonElement data, string property, out int number)
     {
@@ -142,11 +155,16 @@ internal static class ComfyUiProgressText
 {
     internal readonly record struct Live(int Percent, string Phase, string? Warning);
 
+    /// <summary>How long ComfyUI may say nothing before the phase says so. A
+    /// healthy H3 step takes seconds; the artist should not have to wonder
+    /// whether a bare "Sampling" is moving.</summary>
+    internal static readonly TimeSpan QuietAfter = TimeSpan.FromMinutes(2);
+
     internal static Live? Describe(ComfyUiProgressSnapshot snapshot, DateTimeOffset now, TimeSpan stallAfter, string kind)
     {
         // Nothing heard yet means nothing to say beyond the queue position.
         if (snapshot.NodeId is null && snapshot.LastActivityAt is null) return null;
-        var stage = Stage(snapshot.NodeClass, kind);
+        var stage = Stage(snapshot.NodeClass, kind, snapshot.Sampled);
         var sampling = stage == "Sampling";
         var counted = snapshot.Value is { } value && snapshot.Max is { } max && max > 1
             ? sampling || snapshot.NodeClass is null ? $"step {value} of {max}" : $"{value} of {max}"
@@ -159,24 +177,34 @@ internal static class ComfyUiProgressText
             return new(
                 Percent(stage, snapshot),
                 $"No progress for {minutes} min{where}",
-                $"ComfyUI hasn't reported progress on this {kind} for {minutes} minute{(minutes == 1 ? "" : "s")}{where}. That usually means it ran out of GPU memory and is swapping the model. Framewright is still waiting and won't stop the render. To recover, close other GPU work or restart ComfyUI; after a restart this job fails within a minute and you can choose Retry.");
+                $"ComfyUI hasn't reported progress on this {kind} for {minutes} minute{(minutes == 1 ? "" : "s")}{where}. That usually means it ran out of GPU memory and is swapping the model. Framewright is still waiting and won't stop the render. To recover, close other GPU work or restart ComfyUI; after a restart this job fails within a minute and you can choose Retry. To keep it from happening again, start ComfyUI with more GPU memory held back, such as --reserve-vram 4.");
         }
 
         var phase = counted is null ? stage : $"{stage} · {counted}";
-        if (sampling && snapshot.Remaining is { } remaining) phase += $" · {Remaining(remaining)}";
+        // Quiet but not yet a stall: say how long, in place of a time left
+        // that is no longer being measured.
+        var quietAfter = stallAfter / 2 < QuietAfter ? stallAfter / 2 : QuietAfter;
+        if (snapshot.Connected && snapshot.LastActivityAt is { } last && now - last >= quietAfter)
+            phase += $" · no update for {Math.Max(1, (int)Math.Floor((now - last).TotalMinutes))} min";
+        else if (sampling && snapshot.Remaining is { } remaining) phase += $" · {Remaining(remaining)}";
         return new(Percent(stage, snapshot), phase, null);
     }
 
-    internal static string Stage(string? classType, string kind) => classType switch
+    /// <param name="sampled">Whether the sampler has run. A scale node before
+    /// it prepares the input frames (H3 scales its start frame or reference
+    /// video first); after it, it fits the result to the canvas.</param>
+    internal static string Stage(string? classType, string kind, bool sampled = true) => classType switch
     {
+        var type when !sampled && type is not null && (type.StartsWith("ImageScale", StringComparison.Ordinal) || type.Contains("Upscale", StringComparison.Ordinal))
+            => kind == "video" ? "Preparing the frames" : "Preparing the picture",
         null => "Rendering",
-        "MiniMaxH3ImageToVideo" => "Preparing the H3 render",
+        "MiniMaxH3ImageToVideo" or "MiniMaxH3ReferenceToVideo" => "Preparing the H3 render",
         var type when type.StartsWith("KSampler", StringComparison.Ordinal) || type.StartsWith("SamplerCustom", StringComparison.Ordinal) => "Sampling",
         var type when type.Contains("Loader", StringComparison.Ordinal) => "Loading models",
         var type when type.Contains("TextEncode", StringComparison.Ordinal) => "Reading the prompt",
         var type when type.StartsWith("VAEDecode", StringComparison.Ordinal) => kind == "video" ? "Decoding frames" : "Decoding the image",
         var type when type.StartsWith("VAEEncode", StringComparison.Ordinal) => "Encoding the source frame",
-        "LoadImage" => "Loading the frames",
+        "LoadImage" or "LoadVideo" or "GetVideoComponents" => "Loading the frames",
         var type when type.StartsWith("ImageScale", StringComparison.Ordinal) || type.Contains("Upscale", StringComparison.Ordinal) => "Scaling to the project canvas",
         "CreateVideo" or "SaveVideo" or "VHS_VideoCombine" => "Writing the video file",
         "SaveImage" => "Saving the image",
@@ -187,7 +215,7 @@ internal static class ComfyUiProgressText
     {
         "Sampling" when snapshot.Value is { } value && snapshot.Max is { } max && max > 0 => 50 + (int)(28.0 * Math.Clamp(value, 0, max) / max),
         "Sampling" => 50,
-        "Loading models" or "Reading the prompt" or "Encoding the source frame" or "Loading the frames" or "Preparing the H3 render" => 48,
+        "Loading models" or "Reading the prompt" or "Encoding the source frame" or "Loading the frames" or "Preparing the H3 render" or "Preparing the frames" or "Preparing the picture" => 48,
         "Decoding frames" or "Decoding the image" or "Scaling to the project canvas" or "Writing the video file" or "Saving the image" => 79,
         _ => 62
     };

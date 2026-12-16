@@ -836,6 +836,20 @@ public sealed class SceneInstanceRecord
     public string? PlaceholderPose { get; set; }
     /// <summary>The library image a Card stand-in shows. Null for every other shape.</summary>
     public Guid? PlaceholderImageAssetId { get; set; }
+    /// <summary>A cast Person's identity mode, "Exact character" or "Anonymous". Null for an uncast person and every other shape.</summary>
+    public string? PlaceholderIdentityMode { get; set; }
+    /// <summary>The character authority an exact-character Person carries. Null otherwise.</summary>
+    public string? PlaceholderCharacterReferenceId { get; set; }
+    /// <summary>The appearance or role authority a Person wears. Null when the shot's direction decides.</summary>
+    public string? PlaceholderWardrobeReferenceId { get; set; }
+    /// <summary>"Replace" when a Card stands in for a subject. Null for the default background plate and every other shape.</summary>
+    public string? PlaceholderCardRole { get; set; }
+    /// <summary>
+    /// A Person's custom pose as JSON: an XYZ turn in radians for every joint, in
+    /// <see cref="Services.PersonPose.Joints"/> order. Null for a preset pose,
+    /// which <see cref="PlaceholderPose"/> names on its own.
+    /// </summary>
+    public string? PlaceholderJointsJson { get; set; }
     /// <summary>What this object is for, when a blockout plan put it here.</summary>
     public string? Role { get; set; }
     /// <summary>The construction plan this object came from, so its reasoning stays inspectable.</summary>
@@ -993,6 +1007,12 @@ public sealed class SceneBlockoutItemRecord
     public string? PlaceholderPose { get; set; }
     /// <summary>The project image a planned Card shows; empty for every other shape.</summary>
     public Guid? PlaceholderImageAssetId { get; set; }
+    /// <summary>A planned Person's identity mode, stored as a scene's cast is: null for an uncast person and every other shape.</summary>
+    public string? PlaceholderIdentityMode { get; set; }
+    /// <summary>The character authority a planned exact-character Person carries. Null otherwise.</summary>
+    public string? PlaceholderCharacterReferenceId { get; set; }
+    /// <summary>The appearance or role authority a planned Person wears. Null when the shot's direction decides.</summary>
+    public string? PlaceholderWardrobeReferenceId { get; set; }
     public double PositionX { get; set; }
     public double PositionY { get; set; }
     public double PositionZ { get; set; }

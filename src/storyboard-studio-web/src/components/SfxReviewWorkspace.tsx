@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, ClipboardCopy, CornerUpLeft, FolderOpen, LoaderCircle, PackageCheck, Play, RefreshCw, Repeat, Square, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, AudioLines, Music2, Headphones, ClipboardCopy, CornerUpLeft, FolderOpen, LoaderCircle, PackageCheck, Play, RefreshCw, Repeat, Square, Undo2, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { formatSeconds, listPosition, matchesSfxFilter, nextSfx, openingTake, rejectedSfxList, SFX_LABELS, sfxCounts, sfxQueue, waveformPeaks, type SfxFilter } from '../sfxReview'
 import type { AssetReviewDecision, SfxReviewBoard, SfxReviewCounts, SfxSoundSummary, SfxTakeSummary } from '../types'
@@ -23,7 +23,7 @@ interface SfxUndo { name: string; made: AssetReviewDecision; decision: AssetRevi
  * The decisions go to Framewright's own store with the asset review values,
  * so whoever regenerates rejected sounds reads them over the same API.
  */
-export default function SfxReviewWorkspace({ onToast }: { onToast: (message: string) => void }) {
+export default function SfxReviewWorkspace({ onToast, onLibrary, onCompose }: { onCompose: () => void; onLibrary: () => void; onToast: (message: string) => void }) {
   const [board, setBoard] = useState<SfxReviewBoard>()
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<SfxFilter>('Pending')
@@ -45,7 +45,6 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
   const load = useCallback(async () => {
     const next = await studioApi.sfxReview()
     setBoard(next)
-    if (!next.sources.listPath) setSourcesOpen(true)
     return next
   }, [])
   useEffect(() => {
@@ -64,6 +63,7 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
   }, [currentName, filter, queue])
   const current = index >= 0 ? queue[index] : undefined
   const take = current ? current.takes.find(item => item.sha256 === chosenTake[current.name]) ?? openingTake(current) : undefined
+  const needsSources = Boolean(board && !board.sources.listPath)
   const showDone = finished || queue.length === 0
   // A sound the list marks as a loop is previewed looping whatever its take's
   // manifest says, so a bed or a machine hum is heard the way the game plays it.
@@ -202,6 +202,7 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
   // never repeat a decision, and while the note box has focus they type.
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
+      if (!board || needsSources) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
@@ -226,6 +227,33 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
 
   if (loading) return <main className="workspace sfx-review"><div className="asset-loading"><LoaderCircle className="spin" /><span>Opening sound review…</span></div></main>
 
+  if (!board || needsSources) return <main className="workspace sound-home" data-testid="sfx-review">
+    <div>
+      <p className="eyebrow">Studio audio</p>
+      <h1>Sound & music</h1>
+      <div className="sound-choices">
+        <section>
+          <Headphones /><h2>Listen to takes</h2>
+          <p>Play songs and recordings, follow available lyrics and leave notes at a precise moment.</p>
+          <button className="primary" onClick={onLibrary}>Open audio library</button>
+        </section>
+        <section>
+          <Music2 /><h2>Write a score</h2>
+          <p>Start a composition, sketch the melody and add lyrics. Choose a rendering engine when you’re ready.</p>
+          <button className="secondary" onClick={onCompose}>Compose music</button>
+        </section>
+        <section>
+          <AudioLines /><h2>Review effects</h2>
+          <p>Connect an existing MOSS sound list to audition each take and export your selections.</p>
+          {board ? <button className="secondary" aria-expanded={sourcesOpen} onClick={() => setSourcesOpen(value => !value)}>{sourcesOpen ? 'Close sources' : 'Connect sources'}</button>
+            : <button className="secondary" onClick={refresh}>Try again</button>}
+        </section>
+      </div>
+      {error && <p role="alert" className="asset-error">{error}</p>}
+      {sourcesOpen && board && <SourcesForm board={board} onSaved={next => { setBoard(next); setSourcesOpen(false) }} />}
+    </div>
+  </main>
+
   const last = undo[undo.length - 1]
   const position = current ? listPosition(sounds, current.name) : undefined
   const decided = queue.length - queue.filter(sound => matchesSfxFilter(sound, filter)).length
@@ -234,7 +262,7 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
 
   return <main className="workspace quick-review sfx-review" data-testid="sfx-review">
     <header className="quick-review-header">
-      <div className="quick-review-title"><p className="eyebrow">Sound review</p><h1>{showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
+      <div className="quick-review-title"><button type="button" className="secondary compact" onClick={onCompose}>Compose music</button><h1>{showDone ? 'All caught up' : current?.name ?? 'Sounds'}</h1></div>
       <div className="quick-review-filters" role="group" aria-label="Show">
         {FILTERS.map(item => <button key={item.id} type="button" aria-pressed={filter === item.id} className={filter === item.id ? 'is-on' : undefined}
           data-testid={`sfx-filter-${item.id}`} onClick={() => chooseFilter(item.id)}>
@@ -247,6 +275,7 @@ export default function SfxReviewWorkspace({ onToast }: { onToast: (message: str
         <span className="quick-review-meter" aria-hidden="true"><i style={{ width: `${counts.total ? Math.round(((counts.approved + counts.changesRequested) / counts.total) * 100) : 0}%` }} /></span>
       </div>
       <button type="button" className="secondary compact" aria-label="Look for new takes" title="Read the list and the MOSS runs again" onClick={refresh}><RefreshCw size={15} /></button>
+      <button type="button" className="secondary compact" onClick={onLibrary}>Audio library</button>
       <button type="button" className="secondary compact" aria-expanded={sourcesOpen} onClick={() => setSourcesOpen(open => !open)}><FolderOpen size={15} />Sources</button>
       <button type="button" className="secondary compact" data-testid="sfx-copy-rejected" disabled={counts.changesRequested === 0} onClick={() => void copyRejected()}><ClipboardCopy size={15} />Copy rejected</button>
       <button type="button" className="secondary compact" data-testid="sfx-export" disabled={exporting || counts.approved === 0 || !board?.sources.exportPath}

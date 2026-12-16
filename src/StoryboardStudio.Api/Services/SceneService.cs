@@ -133,6 +133,24 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
         if (images.Length != cardImageIds.Length)
             return RepositoryResult<SceneSummary>.Invalid("Every image card must show an image in this project.");
 
+        // A cast person names authorities this project holds, the same check a
+        // Sketch blocker's cast gets. References are project-scoped, so another
+        // project's character is as unknown here as an invented id.
+        var castReferenceIds = instances
+            .Select(x => CastColumns(x.Placeholder))
+            .SelectMany(cast => new[] { cast.CharacterReferenceId, cast.WardrobeReferenceId })
+            .Where(id => id is not null).Select(id => id!)
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (castReferenceIds.Length > 0)
+        {
+            var known = await db.References.AsNoTracking()
+                .Where(x => castReferenceIds.Contains(x.Id)).Select(x => x.Id).ToArrayAsync(cancellationToken);
+            var missing = castReferenceIds.Except(known, StringComparer.Ordinal).ToArray();
+            if (missing.Length > 0)
+                return RepositoryResult<SceneSummary>.Invalid(
+                    $"A cast stand-in names an authority this project does not hold: {string.Join(", ", missing)}. Choose the character or appearance again.");
+        }
+
         var existing = await db.SceneInstances.Where(x => x.SceneId == scene.Id).ToListAsync(cancellationToken);
 
         // A clip binding is checked against the clip's own file and against the
@@ -175,6 +193,14 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             record.PlaceholderSizeZ = instance.Placeholder?.Size[2] ?? 0;
             record.PlaceholderPose = instance.Placeholder?.Shape == "Person" ? instance.Placeholder.Pose ?? "Neutral" : null;
             record.PlaceholderImageAssetId = instance.Placeholder?.Shape == "Card" ? instance.Placeholder.ImageAssetId : null;
+            var cast = CastColumns(instance.Placeholder);
+            record.PlaceholderIdentityMode = cast.IdentityMode;
+            record.PlaceholderCharacterReferenceId = cast.CharacterReferenceId;
+            record.PlaceholderWardrobeReferenceId = cast.WardrobeReferenceId;
+            record.PlaceholderCardRole = cast.CardRole;
+            // A custom pose is kept whole and rounded; turns that match the preset store nothing.
+            record.PlaceholderJointsJson = instance.Placeholder?.Shape == "Person"
+                ? PersonPose.ToJson(PersonPose.Normalize(instance.Placeholder.Pose, instance.Placeholder.Joints)) : null;
             record.Name = instance.Name.Trim();
             record.SortOrder = order++;
             record.PositionX = instance.Position[0]; record.PositionY = instance.Position[1]; record.PositionZ = instance.Position[2];
@@ -302,13 +328,45 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
     /// </summary>
     private ScenePlaceholderSummary DescribePlaceholder(SceneInstanceRecord row, string shape, double[] size, AssetRecord[] assetRecords)
     {
-        if (shape == "Person") return new ScenePlaceholderSummary(shape, size, row.PlaceholderPose ?? "Neutral");
+        if (shape == "Person") return new ScenePlaceholderSummary(shape, size, row.PlaceholderPose ?? "Neutral",
+            IdentityMode: row.PlaceholderIdentityMode,
+            CharacterReferenceId: row.PlaceholderCharacterReferenceId,
+            WardrobeReferenceId: row.PlaceholderWardrobeReferenceId,
+            Joints: PersonPose.FromJson(row.PlaceholderJointsJson));
         if (shape != "Card" || row.PlaceholderImageAssetId is not { } imageId) return new ScenePlaceholderSummary(shape, size);
         var image = assetRecords.FirstOrDefault(x => x.Id == imageId);
         var present = image is not null && assets.StoredFileExists(image.StoragePath);
         return new ScenePlaceholderSummary(shape, size, null, imageId,
-            present ? $"/api/assets/{imageId}/content" : null, image?.ContentHash);
+            present ? $"/api/assets/{imageId}/content" : null, image?.ContentHash,
+            CardRole: row.PlaceholderCardRole);
     }
+
+    /// <summary>
+    /// The cast as it is stored. Only the non-default parts are kept, so an
+    /// uncast person and a backdrop card store nothing and describe exactly as
+    /// they did before casting existed. A character authority belongs only to
+    /// an exact-character person: switching a person to another identity drops
+    /// it rather than leaving a face the figure no longer carries.
+    /// </summary>
+    internal static (string? IdentityMode, string? CharacterReferenceId, string? WardrobeReferenceId, string? CardRole) CastColumns(
+        ScenePlaceholderSummary? placeholder)
+    {
+        if (placeholder?.Shape == "Card")
+            return (null, null, null, placeholder.CardRole == ReplaceCard ? ReplaceCard : null);
+        if (placeholder?.Shape != "Person") return (null, null, null, null);
+        var mode = placeholder.IdentityMode ?? BlockingCast.UniquePerson;
+        var wardrobe = string.IsNullOrWhiteSpace(placeholder.WardrobeReferenceId) ? null : placeholder.WardrobeReferenceId.Trim();
+        return (
+            mode == BlockingCast.UniquePerson ? null : mode,
+            mode == BlockingCast.ExactCharacter ? placeholder.CharacterReferenceId?.Trim() : null,
+            wardrobe,
+            null);
+    }
+
+    /// <summary>A card standing in for a subject the finished frame renders, rather than a backdrop it keeps.</summary>
+    internal const string ReplaceCard = "Replace";
+    /// <summary>The default card role: a background plate the finished frame keeps.</summary>
+    internal const string PlateCard = "Plate";
 
     private static SceneClipBindingSummary? DescribeClip(SceneInstanceRecord row, IReadOnlyDictionary<Guid, string> clipNames)
     {
@@ -434,6 +492,20 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             return "Only an image card shows a picture.";
         if (placeholder.Pose is { } pose && !SupportedPoses.Contains(pose))
             return "A Person stand-in's pose must be one of " + string.Join(", ", SupportedPoses) + ".";
+        if (placeholder.Shape != "Person" && (placeholder.IdentityMode is not null
+            || placeholder.CharacterReferenceId is not null || placeholder.WardrobeReferenceId is not null))
+            return "Only a Person stand-in can be cast.";
+        if (placeholder.Shape == "Person" && BlockingCast.Validate("stand-in",
+                placeholder.IdentityMode ?? BlockingCast.UniquePerson,
+                placeholder.CharacterReferenceId, placeholder.WardrobeReferenceId) is { } castError)
+            return castError;
+        if (placeholder.Shape != "Card" && placeholder.CardRole is not null)
+            return "Only an image card is kept as a plate or replaced.";
+        if (placeholder.CardRole is { } role && role is not (PlateCard or ReplaceCard))
+            return $"An image card is either {PlateCard} or {ReplaceCard}.";
+        if (placeholder.Shape != "Person" && placeholder.Joints is not null)
+            return "Only a Person stand-in has joints to pose.";
+        if (PersonPose.Validate(placeholder.Joints) is { } jointsError) return jointsError;
         return null;
     }
 

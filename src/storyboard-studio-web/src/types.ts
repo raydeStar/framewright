@@ -1,8 +1,10 @@
+import type { JointTurns } from './scenePoses.ts'
+
 export type Workspace = 'board' | 'assets' | 'world' | 'authority' | 'scene' | 'shot' | 'review' | 'sequence' | 'sounds'
 export type ShotStage = 'Sketch' | 'Draft' | 'Final' | 'Video'
 export type ApprovalState = 'Working' | 'NeedsWork' | 'Ratified'
 export type GenerationRoute = 'FastDraft' | 'PrecisionDraft'
-export type GenerationPurpose = 'Draft' | 'Final' | 'Video'
+export type GenerationPurpose = 'Draft' | 'Final' | 'Video' | 'Cutout' | 'NewAngle'
 export type VideoQuality = 'Low' | 'Medium' | 'High' | 'Max'
 
 export interface ProjectSummary { id: string; name: string; production: string; sequenceCode: string; sequenceName: string; framesPerSecond: number; aspectRatio: string; deliveryWidth: number; deliveryHeight: number; visualStyle: string; worldCanon: string; promptDirectives: string; negativeDirectives: string; updatedAt: string; colorSpace: 'Rec.709' | 'Display P3 D65' | 'Rec.2020'; audioSampleRate: 44100 | 48000 | 96000; isSample?: boolean }
@@ -52,7 +54,9 @@ export interface CodexAssistResponse { mode: string; headline: string; message: 
 export interface ImprovedGenerationDirection { originalText: string; improvedText: string; summary: string; live: boolean }
 export interface ShotIntentSuggestion { title: string; description: string; durationFrames: number; camera: string; action: string; referenceIds: string[]; constraints: string[]; live: boolean; detail: string }
 export interface SketchPoint { x: number; y: number; pressure: number }
-export interface SketchStroke { id: string; points: SketchPoint[]; color: string; width: number }
+export interface SketchInkLayer { id: string; name: string; visible: boolean; locked: boolean; opacity: number }
+export interface SketchBrush { layerId: string; opacity: number; erase: boolean; canvasWidth: number }
+export interface SketchStroke { id: string; points: SketchPoint[]; color: string; width: number; brush?: SketchBrush }
 export interface SketchLabel { id: string; x: number; y: number; text: string }
 export type SketchObjectKind = 'Human' | 'Chair' | 'Table' | 'Doorway' | 'Arrow' | 'Block'
 export interface SketchJoint { name: string; x: number; y: number }
@@ -76,7 +80,7 @@ export interface SketchObject {
   wardrobeReferenceId?: string
   joints: SketchJoint[]
 }
-export interface SketchContent { strokes: SketchStroke[]; labels: SketchLabel[]; objects: SketchObject[] }
+export interface SketchContent { strokes: SketchStroke[]; labels: SketchLabel[]; objects: SketchObject[]; layers?: SketchInkLayer[] }
 export interface SketchDocumentSummary { id: string; shotId: string; revision: number; creativeBrief: string; content: SketchContent; underlayAssetId?: string; compositionAssetId?: string; contentHash: string; updatedAt: string }
 export interface FrameMarkupSummary { id: string; shotId: string; version: number; revision: number; strokes: SketchStroke[]; contentHash: string; updatedAt: string }
 export type ContinuityCheckState = 'Pass' | 'Info' | 'Review' | 'Block'
@@ -111,12 +115,14 @@ export interface CredentialStatus { isConfigured: boolean; source: string; canMa
  */
 export interface GenerationSetup {
   canManageHere: boolean
-  comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; locked: string[] }
+  comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; cutoutEnabled: boolean; newAngleEnabled: boolean; blockoutMotionEnabled: boolean; locked: string[] }
   codex: { oneClickImages: boolean; locked: string[] }
 }
-export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean }
+export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean; comfyUiBlockoutMotionEnabled?: boolean }
 export interface ComfyUiMissingModel { file: string; node: string; folder: string }
-export interface ComfyUiWorkflowReadiness { route: string; workflow: string; kind: 'Image' | 'Video'; state: 'Ready' | 'Missing' | 'Unknown'; detail: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }
+/** What Cut out can do for one picture, from ComfyUI's own lists. Nothing is sent to ask. */
+export interface ImageCutoutReadiness { assetId: string; canCutOut: boolean; state: 'Ready' | 'Off' | 'NeedsSetup' | 'Missing' | 'Unknown' | 'NotAPicture'; detail: string; model?: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }
+export interface ComfyUiWorkflowReadiness { route: string; workflow: string; kind: 'Image' | 'Video'; state: 'Ready' | 'Missing' | 'Mismatch' | 'Unknown'; detail: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[]; /** Required inputs the workflow leaves out, as NodeType.input. */ missingInputs?: string[] | null }
 export interface ComfyUiConnectionTest { reachable: boolean; detail: string; workflows?: ComfyUiWorkflowReadiness[] }
 export interface AudioMasteringStatus { toolAvailable: boolean; clipsWithMedia: number; guideClips: number; canMix: boolean; detail: string }
 export interface PairingStatusSummary { lanEnabled: boolean; isLoopback: boolean; isPaired: boolean; workstation: string; pairingCode?: string; codeExpiresAt?: string; securityNote: string }
@@ -140,7 +146,7 @@ export interface AssetUsageSummary { assetId: string; shots: number; scenes: num
 export interface AssetPlacementSummary { id: string; assetId: string; shotId: string; shotCode: string; shotTitle: string; role: string; createdAt: string }
 export interface AssetGenerationReference { id: string; assetId: string; label: string; detail: string; imageUrl: string; source: 'Shot' | 'Asset' | 'Authority' }
 export interface RevisionGenerationSource { label: string; version: number; description: string; lockedConstraint: string; imageAssetId?: string; imageUrl?: string; visualVariant: number }
-export interface AssetGenerationDraft { id: string; name: string; initialPrompt: string; route: 'fast' | 'precision'; underlayAssetId?: string; references: AssetGenerationReference[]; destination?: 'asset' | 'authority'; revisionSource?: RevisionGenerationSource; revisionFamilyId?: string; parentAssetId?: string }
+export interface AssetGenerationDraft { id: string; padProjectId?: string; paperAspect?: number; name: string; initialPrompt: string; route: 'fast' | 'precision'; underlayAssetId?: string; references: AssetGenerationReference[]; destination?: 'asset' | 'authority'; revisionSource?: RevisionGenerationSource; revisionFamilyId?: string; parentAssetId?: string }
 export interface GenerationAdapterSummary { id: string; name: string; kind: string; state: string; detail: string; canDispatch: boolean; routes: GenerationRoute[]; purposes: GenerationPurpose[] }
 export interface DraftWorkflowSummary { id: string; name: string; mode: string; summary: string; usesComposition: boolean; capabilities: string[]; maxReferenceImages: number }
 export interface GenerationPreflightReference { id: string; name: string; category: string; version: number; hasApprovedImage: boolean; willBindVisually: boolean; detail: string }
@@ -173,10 +179,19 @@ export interface SceneEnvironmentSummary {
  * Stand-in geometry. Only a Person has a pose, one of the presets in
  * scenePoses.ts. Only a Card shows a picture: the library image it cites, and
  * the URL and content hash the service describes it with.
+ *
+ * A Person may be cast (sceneCast.ts): an identity mode other than the default
+ * "Unique person", the character an exact character carries, and an appearance
+ * or role it wears. A Card's role is "Replace" when the finished frame renders
+ * the subject it stands in for; the default background plate is left out.
  */
 export interface ScenePlaceholderSummary {
   shape: 'Box' | 'Cylinder' | 'Sphere' | 'Plane' | 'Person' | 'Card'; size: number[]; pose?: string | null
   imageAssetId?: string | null; imageUrl?: string | null; imageContentHash?: string | null
+  identityMode?: string | null; characterReferenceId?: string | null; wardrobeReferenceId?: string | null
+  cardRole?: string | null
+  /** A Person's custom pose, a turn at every joint; absent for a preset, which pose names. */
+  joints?: Partial<JointTurns> | null
 }
 /** One placed object: either pinned to an exact model revision or drawn as a placeholder, never both. */
 export interface SceneInstanceSummary {
@@ -216,6 +231,71 @@ export interface SceneShotBindingSummary {
   startTime: number; endTime: number; stillTime: number
   deliveryWidth: number; deliveryHeight: number; framesPerSecond: number; colorSpace: string
   snapshotHash: string; stillAssetId: string; stillAssetUrl: string; createdAt: string
+}
+/**
+ * One object as a scene still shows it, worked out by the service from the
+ * still's frozen snapshot. Placement and size are fractions of the frame
+ * (0,0 top left) for the part the frame shows; cropped names the frame edges
+ * it crosses, and 'camera' when part of it is behind the lens.
+ */
+export interface SceneBlockingObjectSummary {
+  instanceId: string; name: string; kind: ScenePlaceholderSummary['shape'] | 'Model'
+  centreAcross: number; centreDown: number; width: number; height: number; cropped: string[]
+  pose?: string; facing?: string | null; fullBody?: boolean
+  identityMode?: string; characterReferenceId?: string; wardrobeReferenceId?: string; cardRole?: string
+  movesDuringShot: boolean
+  /** For a custom pose: the limbs that differ from pose, the preset it is closest to. */
+  poseChanges?: string[]
+  /** For an object turning on a pivot: the still's time, in seconds, its placement was worked out at. */
+  placedAt?: number
+}
+/** What a render from one scene still would tell the generator about its objects. Read-only. */
+export interface SceneBlockingContractSummary {
+  bindingId: string; sceneId: string; sceneName: string; sceneVersion: number; shotCode: string; snapshotHash: string
+  objects: SceneBlockingObjectSummary[]; omitted: { instanceId: string; name: string; reason: string }[]
+  grounds: string[]; contract: string
+}
+/** One engine a render from blockout can use, and the reference images it would receive. Reading it prepares nothing. */
+export interface SceneBlockoutEngineSummary {
+  adapterId: string; name: string; canDispatch: boolean; detail: string
+  maxReferenceImages: number; references: GenerationPreflightReference[]
+}
+/** What Render from blockout would use for one scene still. A currentSceneVersion above sceneVersion means the scene was saved after the still; null means the scene is gone. */
+export interface SceneBlockoutRenderPlanSummary {
+  bindingId: string; shotId: string; sceneId: string; sceneVersion: number; currentSceneVersion?: number | null
+  engines: SceneBlockoutEngineSummary[]
+  /** Finished drafts from this scene's other stills that this still can be rendered to match, newest first. */
+  startDrafts?: SceneBlockoutStartDraftSummary[] | null
+  /** The start draft the engines' lists assume; it is attached first. */
+  startCandidateId?: string | null
+}
+/** A finished draft of this shot rendered from another still of the same scene. */
+export interface SceneBlockoutStartDraftSummary {
+  candidateId: string; version: number; bindingId: string; stillTime: number; assetId: string; assetUrl: string
+}
+/** A start draft and the end rendered to match it, with a brief of what moved between their stills. Reading it saves nothing. */
+export interface SceneBlockoutPairSummary {
+  startCandidateId: string; startVersion: number; startBindingId: string; startStillTime: number
+  endCandidateId: string; endVersion: number; endBindingId: string; endStillTime: number
+  motionBrief: string
+}
+/** The shot's newest animated blockout take, as it was rendered. */
+export interface BlockoutMotionTakeSummary {
+  jobId: string; assetId: string; bindingId: string
+  framesPerSecond: number; frameCount: number; seconds: number; completedAt?: string | null
+}
+/** One picture H3 would receive, by the tag its prompt calls it. */
+export interface BlockoutMotionPictureSummary { tag: string; name: string; role: string; referenceId?: string | null; assetId?: string | null }
+/**
+ * What Follow blockout motion would send: the take, whether it is re-encoded
+ * to 24 fps first, how many of its frames H3 reads, the pictures in tag order,
+ * and what travels as text only. Refusal says why it cannot be prepared yet.
+ * Reading it saves nothing.
+ */
+export interface BlockoutMotionPlanSummary {
+  enabled: boolean; take?: BlockoutMotionTakeSummary | null; reencode: boolean
+  referenceFrames: number; framesRead: number
+  pictures: BlockoutMotionPictureSummary[]; textOnly: string[]; refusal?: string | null
 }
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {

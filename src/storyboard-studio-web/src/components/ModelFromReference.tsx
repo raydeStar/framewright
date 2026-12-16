@@ -40,7 +40,8 @@ import type { AssetSummary, ModelGenerationReadiness } from '../types'
  * face. That costs one painter run a section, and the panel says so, with the
  * choice to leave it off, before anything is queued.
  */
-export default function ModelFromReference({ asset, onQueued }: {
+export default function ModelFromReference({ asset, onQueued, onSetup }: {
+  onSetup: () => void
   asset: AssetSummary
   onQueued: (message: string) => void
 }) {
@@ -134,6 +135,10 @@ export default function ModelFromReference({ asset, onQueued }: {
           <p className="model-note" data-testid="model-generation-readiness" data-can-run={readiness.canRun ? 'true' : 'false'}>
             {readiness.detail}
           </p>
+          {!readiness.canRun && <div className="model-connection-actions">
+            <button type="button" className="secondary" onClick={onSetup}>Production setup</button>
+            <button type="button" className="secondary" onClick={() => setReadinessAttempt(attempt => attempt + 1)}>Check again</button>
+          </div>}
           <BlenderInstallNote install={readiness.blenderInstall} />
           {readiness.canRun && checks && <>
             <label className="model-size"><span>Measure by</span>
