@@ -62,8 +62,13 @@ public sealed class SceneRenderService(
             return RepositoryResult<SceneRenderSummary>.NotFound();
         if (currentScene.Value.Version != binding.SceneVersion)
             return RepositoryResult<SceneRenderSummary>.Conflict("The editable scene changed after this still was frozen. Render and approve a current still first.");
-        if (!currentScene.Value.Instances.Any(instance => instance.Clip is not null || instance.Motion is not null))
-            return RepositoryResult<SceneRenderSummary>.Invalid("Give at least one scene object a clip or pivot motion before rendering an animated take.");
+        // A take needs something to move: an object with a clip or a pivot, or
+        // the camera itself, which travels from the scene's saved view to the
+        // shot camera. A camera move past still figures is a shot of its own.
+        var shotCamera = JsonSerializer.Deserialize<SceneCameraSummary>(binding.CameraJson, Json);
+        if (!currentScene.Value.Instances.Any(instance => instance.Clip is not null || instance.Motion is not null) &&
+            (shotCamera is null || !CameraMoves(currentScene.Value.Camera, shotCamera)))
+            return RepositoryResult<SceneRenderSummary>.Invalid("Nothing moves in this take. Give a scene object a clip or pivot motion, or frame the shot camera away from the scene's saved view, before rendering an animated take.");
 
         var project = await db.Projects.AsNoTracking().SingleAsync(row => row.Id == projectScope.ProjectId, cancellationToken);
         if (binding.DeliveryWidth != project.DeliveryWidth || binding.DeliveryHeight != project.DeliveryHeight ||
@@ -580,6 +585,20 @@ public sealed class SceneRenderService(
     private string FramePath(Guid manifestId, int index) => Path.Combine(FramesPath(manifestId), $"frame-{index:000000}.png");
     private int CountFrames(Guid manifestId, int count) => Enumerable.Range(0, count).Count(index => File.Exists(FramePath(manifestId, index)));
     private int[] MissingFrames(Guid manifestId, int count) => Enumerable.Range(0, count).Where(index => !File.Exists(FramePath(manifestId, index))).ToArray();
+
+    /// <summary>
+    /// Whether a take's camera travels: the scene's saved view and the shot
+    /// camera differ. Yaw is compared the short way round, as the take turns.
+    /// </summary>
+    internal static bool CameraMoves(SceneCameraSummary from, SceneCameraSummary to)
+    {
+        const double tolerance = 1e-6;
+        static bool Differs(double a, double b) => Math.Abs(a - b) > tolerance;
+        var turn = Math.Atan2(Math.Sin(to.Yaw - from.Yaw), Math.Cos(to.Yaw - from.Yaw));
+        return Math.Abs(turn) > tolerance || Differs(from.Pitch, to.Pitch) || Differs(from.Distance, to.Distance) ||
+            Differs(from.FieldOfView, to.FieldOfView) || from.Target.Length != to.Target.Length ||
+            from.Target.Zip(to.Target).Any(pair => Differs(pair.First, pair.Second));
+    }
 
     private static string HashText(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 

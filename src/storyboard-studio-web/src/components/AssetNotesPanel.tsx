@@ -14,7 +14,7 @@ export type NoteAnchor = { timeSeconds?: number; viewYaw?: number; viewPitch?: n
  * the camera the model was being looked at from. Clicking an attached note
  * goes back there.
  */
-export default function AssetNotesPanel({ assetId, capture, attachLabel, onFocus, duration }: {
+export default function AssetNotesPanel({ assetId, capture, attachLabel, onFocus, duration, onDraftChange }: {
   assetId: string
   /** Reads where a note would attach right now. */
   capture?: () => NoteAnchor | undefined
@@ -24,6 +24,7 @@ export default function AssetNotesPanel({ assetId, capture, attachLabel, onFocus
   onFocus?: (note: AssetReviewNoteSummary) => void
   /** Total length in seconds, for the markers along the timeline. */
   duration?: number
+  onDraftChange?: (dirty: boolean) => void
 }) {
   const [notes, setNotes] = useState<AssetReviewNoteSummary[]>([])
   const [text, setText] = useState('')
@@ -40,6 +41,9 @@ export default function AssetNotesPanel({ assetId, capture, attachLabel, onFocus
       .catch(failure => { if (live) setError(failure instanceof Error ? failure.message : 'Could not load review notes.') })
     return () => { live = false }
   }, [assetId])
+
+  const hasDraft = !!text.trim()
+  useEffect(() => { onDraftChange?.(hasDraft) }, [hasDraft, onDraftChange])
 
   // The anchor is taken when the artist starts writing, not when they press
   // save: a take keeps playing and a camera keeps moving while they type.

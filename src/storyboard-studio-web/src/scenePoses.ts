@@ -57,3 +57,85 @@ export function poseAngles(pose: string | null | undefined): PoseAngles {
 
 /** The height the figure is modelled at; a stand-in's height scales it uniformly. */
 export const PERSON_MODEL_HEIGHT = 1.75
+
+/** Every joint, in the order a custom pose is stored (PersonPose.Joints on the service). */
+export const PERSON_JOINTS: readonly PersonJoint[] = [
+  'body', 'spine', 'neck', 'leftShoulder', 'leftElbow', 'rightShoulder', 'rightElbow', 'leftHip', 'leftKnee', 'rightHip', 'rightKnee',
+]
+
+/** A turn at every joint: a custom pose, or a preset written out in full. */
+export type JointTurns = Record<PersonJoint, [number, number, number]>
+
+/** What the artist sees each joint called. */
+export const JOINT_LABELS: Record<PersonJoint, string> = {
+  body: 'Whole body', spine: 'Torso', neck: 'Head',
+  leftShoulder: 'Left shoulder', leftElbow: 'Left elbow', rightShoulder: 'Right shoulder', rightElbow: 'Right elbow',
+  leftHip: 'Left hip', leftKnee: 'Left knee', rightHip: 'Right hip', rightKnee: 'Right knee',
+}
+
+/** A turn smaller than this from the nearest preset leaves that joint unchanged in words (about six degrees). */
+export const CHANGED_TURN = 0.1
+
+/**
+ * How much more the whole body's lean counts than any one limb when finding the
+ * nearest preset, so standing or lying is settled first: a standing figure with
+ * an arm overhead is not "close to prone". PersonPose.BodyWeight on the service.
+ */
+export const BODY_WEIGHT = 10
+
+/** A preset written out at every joint, rest where it lists none. */
+export function presetTurns(pose: string | null | undefined): JointTurns {
+  const angles = poseAngles(pose)
+  return Object.fromEntries(PERSON_JOINTS.map(joint => [joint, [...(angles[joint] ?? [0, 0, 0])]])) as JointTurns
+}
+
+/** What the figure is drawn with: its custom turns when it has them, else its preset's. */
+export function resolveTurns(pose: string | null | undefined, joints?: Partial<JointTurns> | null): JointTurns {
+  if (!joints) return presetTurns(pose)
+  const preset = presetTurns(pose)
+  return Object.fromEntries(PERSON_JOINTS.map(joint => [joint, [...(joints[joint] ?? preset[joint])]])) as JointTurns
+}
+
+const wrap = (angle: number) => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI))
+
+const LIMBS: [string, PersonJoint[]][] = [
+  ['whole body', ['body']], ['torso', ['spine']], ['head', ['neck']],
+  ['left arm', ['leftShoulder', 'leftElbow']], ['right arm', ['rightShoulder', 'rightElbow']],
+  ['left leg', ['leftHip', 'leftKnee']], ['right leg', ['rightHip', 'rightKnee']],
+]
+
+/** The preset a custom pose is closest to, and the limbs that differ from it, whole body first and legs last. */
+export function describeCustomPose(joints: JointTurns): { preset: PersonPose; changed: string[] } {
+  let preset: PersonPose = PERSON_POSES[0]
+  let best = Infinity
+  for (const candidate of PERSON_POSES) {
+    const turns = presetTurns(candidate)
+    const distance = PERSON_JOINTS.reduce((sum, joint) => sum + (joint === 'body' ? BODY_WEIGHT : 1)
+      * joints[joint].reduce((inner, value, axis) => inner + wrap(value - turns[joint][axis]) ** 2, 0), 0)
+    if (distance < best) { best = distance; preset = candidate }
+  }
+  const turns = presetTurns(preset)
+  const moved = new Set(PERSON_JOINTS.filter(joint => joints[joint].some((value, axis) => Math.abs(wrap(value - turns[joint][axis])) > CHANGED_TURN)))
+  return { preset, changed: LIMBS.filter(([, members]) => members.some(joint => moved.has(joint))).map(([limb]) => limb) }
+}
+
+const joinWords = (words: string[]) => words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+
+/** "pointing pose", or "custom pose close to pointing, with the left arm moved". */
+export function poseWords(pose: string | null | undefined, joints?: Partial<JointTurns> | null): string {
+  if (!joints) return `${((PERSON_POSES as readonly string[]).includes(pose ?? '') ? pose! : 'Neutral').toLowerCase()} pose`
+  const { preset, changed } = describeCustomPose(resolveTurns(pose, joints))
+  return changed.length ? `custom pose close to ${preset.toLowerCase()}, with the ${joinWords(changed)} moved` : `${preset.toLowerCase()} pose`
+}
+
+/**
+ * The turns after setting one joint, rounded as the service stores them, or
+ * null when every joint is back at the preset, so the pose is a name again.
+ */
+export function turnJoint(pose: string | null | undefined, joints: Partial<JointTurns> | null | undefined, joint: PersonJoint, turn: [number, number, number]): JointTurns | null {
+  const next = resolveTurns(pose, joints)
+  next[joint] = turn.map(value => Math.round(wrap(value) * 10000) / 10000 + 0) as [number, number, number]
+  const preset = presetTurns(pose)
+  const same = PERSON_JOINTS.every(name => next[name].every((value, axis) => Math.abs(value - preset[name][axis]) < 1e-4))
+  return same ? null : next
+}

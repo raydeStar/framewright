@@ -18,6 +18,21 @@ export function framedFieldOfView(shotFieldOfView: number, frameAspect: number, 
   return toDegrees(2 * Math.atan(Math.tan(toRadians(shotFieldOfView) / 2) * frameAspect / stageAspect))
 }
 
+/**
+ * Where an orbit camera stands: `distance` metres from its target, turned
+ * `yaw` radians about +Y and raised `pitch` radians, looking at the target
+ * with +Y up. The stage, a scene still, and the service's blocking contract
+ * (SceneFraming.cs) all place the camera this way.
+ */
+export function orbitCameraPosition(view: { yaw: number; pitch: number; distance: number; target: readonly number[] }): [number, number, number] {
+  const { yaw, pitch, distance, target } = view
+  return [
+    target[0] + distance * Math.cos(pitch) * Math.sin(yaw),
+    target[1] + distance * Math.sin(pitch),
+    target[2] + distance * Math.cos(pitch) * Math.cos(yaw),
+  ]
+}
+
 /** Where the delivery frame sits on the stage, in stage pixels. */
 export function frameGuide(stageWidth: number, stageHeight: number, frameAspect: number) {
   if (!(stageWidth > 0) || !(stageHeight > 0) || !(frameAspect > 0)) return { left: 0, top: 0, width: 0, height: 0 }
