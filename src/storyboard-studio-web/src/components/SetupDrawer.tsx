@@ -100,6 +100,9 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
   const [endpoint, setEndpoint] = useState('')
   const [imagesEnabled, setImagesEnabled] = useState(false)
   const [videoEnabled, setVideoEnabled] = useState(false)
+  const [cutoutEnabled, setCutoutEnabled] = useState(false)
+  const [newAngleEnabled, setNewAngleEnabled] = useState(false)
+  const [blockoutMotionEnabled, setBlockoutMotionEnabled] = useState(false)
   const [codexOneClick, setCodexOneClick] = useState(false)
   const [loadError, setLoadError] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -110,17 +113,17 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
 
   const adopt = (next: GenerationSetup) => {
     setSetup(next)
-    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled)
+    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled); setNewAngleEnabled(next.comfyUi.newAngleEnabled); setBlockoutMotionEnabled(next.comfyUi.blockoutMotionEnabled)
     setCodexOneClick(next.codex.oneClickImages)
   }
   useEffect(() => { studioApi.generationSetup().then(adopt).catch(reason => setLoadError(reason instanceof Error ? reason.message : 'Could not read the generation settings.')) }, [])
 
-  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || codexOneClick !== setup!.codex.oneClickImages)
+  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || newAngleEnabled !== setup!.comfyUi.newAngleEnabled || blockoutMotionEnabled !== setup!.comfyUi.blockoutMotionEnabled || codexOneClick !== setup!.codex.oneClickImages)
   const editable = Boolean(setup?.canManageHere)
   const save = async () => {
     setSaving(true); setSaveError(undefined); setSaved(false)
     try {
-      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, codexOneClickImages: codexOneClick }))
+      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, comfyUiNewAngleEnabled: newAngleEnabled, comfyUiBlockoutMotionEnabled: blockoutMotionEnabled, codexOneClickImages: codexOneClick }))
       setSaved(true); onChanged()
     } catch (reason) { setSaveError(reason instanceof Error ? reason.message : 'Could not save the generation settings.') }
     finally { setSaving(false) }
@@ -151,6 +154,12 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
         {lockedNote(setup?.comfyUi.locked, 'imagesEnabled')}
         <Toggle label="Make video with ComfyUI" detail="Turns an approved frame into a short video take. Needs the video workflow and models in ComfyUI." checked={videoEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'videoEnabled')} onChange={value => { setVideoEnabled(value); setSaved(false) }} />
         {lockedNote(setup?.comfyUi.locked, 'videoEnabled')}
+        <Toggle label="Cut out backgrounds with ComfyUI" detail="Adds Cut out to library pictures: a new revision with a transparent background, made when you press it. Needs birefnet.safetensors (MIT, 444 MB) in ComfyUI/models/background_removal." checked={cutoutEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'cutoutEnabled')} onChange={value => { setCutoutEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'cutoutEnabled')}
+        <Toggle label="See pictures from a new angle with ComfyUI" detail="Adds New angle to pictures: the same subject seen from another place around it, as a draft on the shot you pick, made when you press Generate. Needs qwen-image-edit-2511-multiple-angles-lora.safetensors (Apache-2.0, 295 MB) in ComfyUI/models/loras, beside the Qwen image edit models." checked={newAngleEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'newAngleEnabled')} onChange={value => { setNewAngleEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'newAngleEnabled')}
+        <Toggle label="Follow blockout motion with ComfyUI H3 (experimental)" detail="Adds a choice to Generate video: H3 takes the camera move, timing and blocking from the shot's animated blockout take, and its look from the start frame. Uses the H3 video models already in ComfyUI. An experiment: judge its takes before relying on it." checked={blockoutMotionEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'blockoutMotionEnabled')} onChange={value => { setBlockoutMotionEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'blockoutMotionEnabled')}
       </div>
     </IntegrationCard>}
     {codex && <IntegrationCard integration={codex}>
@@ -175,11 +184,12 @@ function WorkflowInstallCheck({ workflows }: { workflows: ComfyUiWorkflowReadine
     {workflows.map(item => <li key={item.route} className={`state-${item.state.toLowerCase()}`}>
       <span aria-hidden="true">{item.state === 'Ready' ? <Check size={14} /> : <CircleAlert size={14} />}</span>
       <div>
-        <strong>{item.route}<em>{item.state === 'Ready' ? 'Ready' : item.state === 'Missing' ? 'Missing files' : 'Not confirmed'}</em></strong>
+        <strong>{item.route}<em>{item.state === 'Ready' ? 'Ready' : item.state === 'Missing' ? 'Missing files' : item.state === 'Mismatch' ? 'Workflow needs updating' : 'Not confirmed'}</em></strong>
         <small>{item.workflow}</small>
         {item.state !== 'Ready' && <p>{item.detail}</p>}
         {item.missingModels.map(model => <code key={`${model.node}-${model.file}`} title={`Used by ${model.node}`}>models/{model.folder}/{model.file}</code>)}
         {item.missingNodes.map(node => <code key={node}>node: {node}</code>)}
+        {(item.missingInputs ?? []).map(input => <code key={input}>input: {input}</code>)}
       </div>
     </li>)}
   </ul>

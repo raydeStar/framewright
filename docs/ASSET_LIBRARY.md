@@ -14,7 +14,38 @@ Primary references: [DaVinci Resolve Media](https://www.blackmagicdesign.com/pro
 
 ## Artist workflow
 
-The Assets rail opens a project-level workspace; it does not require a selected shot.
+Before the first shot, the board shows up to four recent images and a shortcut for each kind of asset in the project. The counts follow current, unarchived revisions and refresh when another client adds an asset.
+
+Open **Assets** from any project, including an empty one. **Create** groups the tools by Picture, Sound and Production. **New & updated** lists recent additions. Press **Ctrl+K** or **Cmd+K** to find a tool, shot, current asset name or tag in this project.
+
+### Start with one picture
+
+Select a revision in **Assets → Images**. The **Use this image** panel names its version. You can also start **Image to video** or **Image to 3D** on the board and import a PNG or JPEG there.
+
+| Goal | What happens next |
+| --- | --- |
+| Image to video | Describe the motion and choose the length. **Add shot and set up video** saves a draft shot from this exact revision and opens the render settings. Closing those settings keeps the shot. Rendering needs a separate action. |
+| Image to 3D | Choose real size, detail and applicable options. The compiler reports availability before you can queue work. **Back to image tools** returns to the same revision. |
+| Draw over | The image becomes a tracing underlay. **Save to Assets** opens a flattened PNG. The source stays intact. |
+| Cut out or New angle | Check the selected tool's settings, prerequisites and destination before submitting. |
+| Guide an existing shot | In **Use in production**, select a shot and choose **Add**. This attaches an image guide. |
+
+### Draw without a provider
+
+Open **Create → Drawing pad**. Use **Files** for a new canvas or another drawing from the project. Choose **Layers** for the brush controls or **Image settings** for generation. Standalone drafts live in this browser on this device. Clearing site data removes them. **Save to Assets** keeps a flat PNG in the project. **Download PNG** saves a local copy.
+
+| Control | Shortcut |
+| --- | --- |
+| Brush, eraser, eyedropper | B, E, I |
+| Line, rectangle, ellipse | L, R, O. Hold Shift to constrain the shape. |
+| Text, select a blocking object | T, V |
+| Pan, fit | H or hold Space and drag, then 0 to fit |
+| Adjust brush size | [ and ] |
+| Undo, redo | Ctrl+Z, Ctrl+Shift+Z. Use Cmd on Mac. |
+
+The eraser works only on the selected ink layer. Hiding a layer excludes it from the PNG. Text and blocking objects remain separate from the ink. The grid, selection handles and zoom stay out of exports. Shot sketches continue to save their editable content to the studio.
+
+### Organize and reuse assets
 
 1. Use a smart view for All assets, Images, Music & audio, Video takes, Authorities, or Archived.
 2. Search name, tags, notes, or provenance. Sort by newest, name, or type and switch between grid and list views.
