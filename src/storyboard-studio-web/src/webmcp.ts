@@ -1,4 +1,5 @@
 import { studioApi } from './api'
+import { IDENTITY_MODES } from './sceneCast'
 import { PERSON_POSES } from './scenePoses'
 import type { DirectorViewQuery, ShotRevisionProposalSummary, WebMcpEnvelope } from './types'
 
@@ -216,7 +217,7 @@ export function registerFramewrightWebMcp(options: WebMcpBridgeOptions): () => v
     },
     {
       name: 'propose_scene_blockout', title: 'Propose a scene blockout',
-      description: 'Read the reference the artist has selected and stage a construction plan for it: what objects the scene needs, which of them the library already has, what stands in for the rest, and what the reference does not show. A Person stand-in may hold a pose. A Card shows a picture and must name an image in the active project by imageAssetId: the assetId of the selected reference in the director context, or one returned by search_project_images. It builds nothing until the artist approves it.',
+      description: 'Read the reference the artist has selected and stage a construction plan for it: what objects the scene needs, which of them the library already has, what stands in for the rest, and what the reference does not show. A Person stand-in may hold a pose and may be cast: identityMode Exact character needs a characterReferenceId, and any person may wear a wardrobeReferenceId; both name authorities listed in castAuthorities by get_director_context. A Card shows a picture and must name an image in the active project by imageAssetId: the assetId of the selected reference in the director context, or one returned by search_project_images. It builds nothing until the artist approves it, and nothing here renders or generates.',
       inputSchema: {
         type: 'object', properties: {
           observedReferenceHash: { type: 'string', minLength: 1, maxLength: 128 },
@@ -243,6 +244,10 @@ export function registerFramewrightWebMcp(options: WebMcpBridgeOptions): () => v
                 // Only for a Person, and only for a Card: the service refuses either on any other shape.
                 pose: { type: 'string', enum: [...PERSON_POSES] },
                 imageAssetId: { type: 'string', format: 'uuid', maxLength: 36 },
+                // Only for a Person: who it is and what it wears, checked by the rule the artist's own casting follows.
+                identityMode: { type: 'string', enum: [...IDENTITY_MODES] },
+                characterReferenceId: { type: 'string', minLength: 1, maxLength: 100 },
+                wardrobeReferenceId: { type: 'string', minLength: 1, maxLength: 100 },
                 position: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
                 rotation: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
                 scale: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },

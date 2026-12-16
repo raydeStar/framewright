@@ -1,0 +1,8 @@
+{
+  "1": { "class_type": "LoadImage", "_meta": { "title": "Picture to cut out" }, "inputs": { "image": "{{INPUT_IMAGE}}" } },
+  "2": { "class_type": "LoadBackgroundRemovalModel", "_meta": { "title": "BiRefNet background removal (MIT)" }, "inputs": { "bg_removal_name": "birefnet.safetensors" } },
+  "3": { "class_type": "RemoveBackground", "_meta": { "title": "Foreground mask" }, "inputs": { "bg_removal_model": ["2", 0], "image": ["1", 0], "resolution": 1024 } },
+  "4": { "class_type": "InvertMask", "_meta": { "title": "Join Image with Alpha treats its mask as transparency" }, "inputs": { "mask": ["3", 0] } },
+  "5": { "class_type": "JoinImageWithAlpha", "_meta": { "title": "Picture with a transparent background" }, "inputs": { "image": ["1", 0], "alpha": ["4", 0] } },
+  "6": { "class_type": "SaveImage", "inputs": { "images": ["5", 0], "filename_prefix": "framewright/cutout" } }
+}
