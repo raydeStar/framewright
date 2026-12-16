@@ -2256,9 +2256,27 @@ public sealed class StudioRepository(
         if (request.Content.Strokes.Count > 1_000) return "A sketch can contain at most 1,000 strokes.";
         if (request.Content.Labels.Count > 250) return "A sketch can contain at most 250 text labels.";
         if (request.Content.Strokes.Sum(stroke => stroke?.Points?.Count ?? 0) > 50_000) return "A sketch can contain at most 50,000 points.";
+        var ink = new HashSet<string>(StringComparer.Ordinal);
+        if (request.Content.Layers is { } layers)
+        {
+            if (layers.Count is < 1 or > 24) return "Use between 1 and 24 ink layers.";
+            foreach (var layer in layers)
+            {
+                if (layer is null || string.IsNullOrWhiteSpace(layer.Id) || layer.Id.Length > 100 ||
+                    layer.Id != layer.Id.Trim() || !ink.Add(layer.Id)) return "Every ink layer needs a unique id.";
+                if (string.IsNullOrWhiteSpace(layer.Name) || layer.Name.Length > 60 || layer.Opacity is < 0 or > 100)
+                    return "Each layer needs a name up to 60 characters and opacity from 0 to 100.";
+            }
+        }
+        else ink.Add("ink");
         foreach (var stroke in request.Content.Strokes)
         {
             if (stroke is null || string.IsNullOrWhiteSpace(stroke.Id) || stroke.Id.Length > 100) return "Every stroke needs a valid id.";
+            if (!ink.Contains(stroke.Brush?.LayerId ?? "ink") || stroke.Brush is { LayerId: null })
+                return "Every stroke must belong to an existing ink layer.";
+            if (stroke.Brush is { } brush && (brush.Opacity is < 1 or > 100 ||
+                !double.IsFinite(brush.CanvasWidth) || brush.CanvasWidth is < 1 or > 32768))
+                return "Use brush opacity from 1 to 100 and a valid canvas width.";
             if (stroke.Points is null || stroke.Points.Count is < 1 or > 10_000) return "Every stroke must contain between 1 and 10,000 points.";
             if (stroke.Color is null || !HexColor.IsMatch(stroke.Color)) return "Stroke colors must use six-digit hex notation.";
             if (!double.IsFinite(stroke.Width) || stroke.Width is < 1 or > 64) return "Stroke width must be between 1 and 64.";
@@ -2323,6 +2341,7 @@ public sealed class StudioRepository(
         foreach (var stroke in strokes)
         {
             if (stroke is null || string.IsNullOrWhiteSpace(stroke.Id) || stroke.Id.Length > 100) return "Every stroke needs a valid id.";
+            if (stroke.Brush is not null) return "Layered brushes belong to a sketch, not frame markup.";
             if (stroke.Points is null || stroke.Points.Count is < 1 or > 10_000) return "Every stroke must contain between 1 and 10,000 points.";
             if (stroke.Color is null || !HexColor.IsMatch(stroke.Color)) return "Stroke colors must use six-digit hex notation.";
             if (!double.IsFinite(stroke.Width) || stroke.Width is < 1 or > 64) return "Stroke width must be between 1 and 64.";
@@ -2441,14 +2460,15 @@ public sealed class StudioRepository(
     }
 
     private static SketchContent NormalizeSketch(SketchContent content) => new(
-        content.Strokes.Select(stroke => new SketchStroke(stroke.Id.Trim(), stroke.Points.ToArray(), stroke.Color.ToLowerInvariant(), stroke.Width)).ToArray(),
+        content.Strokes.Select(stroke => new SketchStroke(stroke.Id.Trim(), stroke.Points.ToArray(), stroke.Color.ToLowerInvariant(), stroke.Width, stroke.Brush)).ToArray(),
         content.Labels.Select(label => new SketchLabel(label.Id.Trim(), label.X, label.Y, label.Text.Trim())).ToArray(),
         (content.Objects ?? []).Select(item => new SketchObject(
             item.Id.Trim(), item.Kind.Trim(), item.X, item.Y, item.Width, item.Height, item.Rotation,
             item.Color.ToLowerInvariant(), item.Label.Trim(), item.Pose.Trim(), item.Facing.Trim(), item.Build.Trim(), item.IdentityMode.Trim(), item.FullBody,
             string.IsNullOrWhiteSpace(item.CharacterReferenceId) ? null : item.CharacterReferenceId.Trim(),
             string.IsNullOrWhiteSpace(item.WardrobeReferenceId) ? null : item.WardrobeReferenceId.Trim(),
-            (item.Joints ?? []).Select(joint => new SketchJoint(joint.Name.Trim(), joint.X, joint.Y)).ToArray())).ToArray());
+            (item.Joints ?? []).Select(joint => new SketchJoint(joint.Name.Trim(), joint.X, joint.Y)).ToArray())).ToArray(),
+        content.Layers?.Select(layer => layer with { Name = layer.Name.Trim() }).ToArray());
 
     private static string BuildBlockingContract(IReadOnlyList<SketchObject> objects, IReadOnlyList<ReferenceRecord> references)
     {
