@@ -151,7 +151,7 @@ Modelling, rigging, and texture work is done by the separate [Reference Asset Co
 | **Video**            | Text- or image-to-video with an approved start frame and optional last frame, generated or set up as a camera move (push in, truck, crane) across one image | Allowlisted external ComfyUI video workflow (H3)                          |
 | **3D models**        | Props from reference images, runtime preparation, and humanoid rigging    | Local [Reference Asset Compiler](docs/REFERENCE_ASSET_COMPILER.md) and Blender |
 | **Local voice**      | Character voice auditions and approved voice profiles                     | Optional authenticated native Windows worker                                 |
-| **Music**            | Editable compositions rendered to audio, kept separate from picture (preview) | Optional local [YuE2 service](docs/YUE2_MUSIC.md)                         |
+| **Music**            | Editable compositions rendered to audio, kept separate from picture (preview) | [Local CPU instruments](docs/goals/local-score.md) or [YuE2](docs/YUE2_MUSIC.md) |
 
 Every route starts switched off. Provider credentials never persist in browser storage. Codex authentication and OpenAI API authentication are deliberately separate: a ChatGPT/Codex login is not an API bearer token, and the direct OpenAI lane needs its own project key.
 
@@ -260,7 +260,7 @@ Voice inference stays native on Windows so it can use the local GPU. Setup downl
 <details>
 <summary><strong>Music setup</strong></summary>
 
-Framewright stores an editable composition and immutable ABC-backed revisions, then asks a separate local YuE2 service to render a chosen revision. See [YuE2 music setup and architecture](docs/YUE2_MUSIC.md).
+Framewright stores editable compositions and immutable revisions. Use [Local instruments](docs/goals/local-score.md) to write a lead sheet, render piano, cello and band parts on the CPU, compare level-matched takes and export MIDI and stems. The separate [YuE2 service](docs/YUE2_MUSIC.md) can render an ABC-backed revision.
 
 </details>
 
