@@ -1,0 +1,42 @@
+dialog.studio-dialog.edit-dialog.music-composition-dialog { grid-template-columns: minmax(0,1fr); justify-content: stretch; }
+.music-composition-dialog .music-composition-workspace { height: 100%; min-height: 0; }
+.music-composition-dialog .music-composition-main { grid-template-columns: minmax(0,1fr); }
+.music-composition-dialog .music-composition-list > button span { white-space: normal; overflow-wrap: anywhere; }
+.music-composition-dialog .music-composition-list > button strong { white-space: normal; }
+.local-score { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; color: var(--text); min-width: 0; }
+.local-score :is(h3, p) { margin: 0; }
+.local-score small, .local-score p, .score-row > span, .score-parts { font-size: var(--text-xs); color: var(--muted); line-height: 1.55; }
+.local-score button { min-height: 34px; white-space: normal; }
+.local-score label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
+.local-score input[type=range] { margin: 0; border: none; min-height: 28px; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.local-score label.score-glue { display: flex; align-items:center; }
+.local-score input[type=checkbox] { width: auto; accent-color: var(--accent); }
+.score-row, .score-files, .score-parts { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.score-row > label { flex: 1 1 72px; }
+.score-row > label:first-of-type, .score-section > .score-row > label:last-of-type { flex-grow: 2; }
+.score-row > :is(input, select) { flex: 1 1 115px; min-width: 0; width: auto; }
+.score-row > h3 { flex: 2 1 140px; }
+.score-row > strong { margin-right: auto; }
+.score-section .score-row > strong { margin-right: 0; }
+.score-block, .score-listen, .score-section { padding: 13px; border: 1px solid var(--line); background: var(--surface-1); border-radius: 10px; min-width: 0; }
+.score-listen { background: linear-gradient(120deg, var(--accent-bg),var(--surface-1)); border-color: var(--accent-line); }
+.score-block > * + *, .score-listen > * + *, .score-section > * + * { margin-top: 12px !important; }
+.score-section { background: var(--surface-0); }
+.score-block summary { font-weight: 650; cursor: pointer; padding-block: 4px; }
+.score-listen [aria-pressed=true] { background: var(--accent); color: var(--ink-inverse,#101318); border-color: var(--accent); }
+.score-files a { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); color: var(--accent-strong); text-underline-offset: 3px; min-height: 26px; }
+.score-parts span { text-transform: capitalize; background: var(--surface-2); padding: 4px 8px; border-radius: 5px; }
+.score-parts b { color: var(--accent); padding-left: 4px; }
+.score-sliders { display: grid; grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 10px 16px; }
+.score-sliders label::first-letter { text-transform: uppercase; }
+@media(max-width:650px) {
+  .local-score { gap: 11px; }
+  .score-block, .score-listen, .score-section { padding: 10px; }
+  .score-sliders { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .score-row > label { min-width: 86px; }
+}
+
+.score-row.score-players label { flex: 1 1 185px; }
+.score-players select { width:100%; min-width:0; }
+.score-block summary { cursor:pointer; }
+.score-scrub { display:flex; align-items:center; }

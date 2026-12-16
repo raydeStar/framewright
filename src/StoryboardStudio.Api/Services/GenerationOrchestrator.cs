@@ -119,6 +119,18 @@ public sealed class GenerationOrchestrator(
             return RepositoryResult<JobSummary>.Conflict($"This manifest is already {manifest.State.ToLowerInvariant()} and cannot be dispatched again.");
         if (!adapters.TryGetValue(request.AdapterId, out var adapter))
             return RepositoryResult<JobSummary>.Invalid("The selected generation adapter is not installed.");
+        // A render from blockout freezes the engine the artist chose.
+        var frozenEngine = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson);
+        if (frozenEngine is not null && !string.Equals(frozenEngine, adapter.Describe().Id, StringComparison.OrdinalIgnoreCase))
+            return RepositoryResult<JobSummary>.Invalid("This render from blockout was prepared for another engine. Prepare it again for the engine you chose.");
+        // A follow-motion video has exactly one engine: any other would ignore
+        // the blockout take, and that engine makes nothing else.
+        var followsBlockout = BlockoutMotion.Read(manifest.ManifestJson) is not null;
+        var motionEngine = string.Equals(adapter.Describe().Id, ComfyUiBlockoutMotionAdapter.AdapterId, StringComparison.OrdinalIgnoreCase);
+        if (followsBlockout && !motionEngine)
+            return RepositoryResult<JobSummary>.Invalid("This video follows the blockout take's motion. Only ComfyUI H3 · follow blockout motion can make it; another engine would ignore the take.");
+        if (!followsBlockout && motionEngine)
+            return RepositoryResult<JobSummary>.Invalid("ComfyUI H3 · follow blockout motion makes only videos prepared with Follow blockout motion.");
         var descriptor = adapter.Describe();
         var route = Enum.Parse<GenerationRoute>(manifest.Route);
         var purpose = Enum.Parse<GenerationPurpose>(manifest.Purpose);
@@ -142,7 +154,7 @@ public sealed class GenerationOrchestrator(
             Id = Guid.NewGuid(),
             ShotId = shot.Id,
             ShotCode = shot.Code,
-            Kind = purpose switch { GenerationPurpose.Final => "Final still", GenerationPurpose.Video => "Video", _ => "Draft frame" },
+            Kind = purpose switch { GenerationPurpose.Final => "Final still", GenerationPurpose.Video => "Video", GenerationPurpose.NewAngle => "New angle", _ => "Draft frame" },
             State = JobState.Queued.ToString(),
             Progress = 0,
             Phase = "Frozen manifest queued",
@@ -583,6 +595,7 @@ public sealed class GenerationOrchestrator(
         var constraints = packet.Constraints;
         var currentFrameEdit = GenerationReferenceDispatchPlanner.IsCurrentFrameManifest(manifest.ManifestJson, packet.CreativeBrief);
         var markupEdit = GenerationReferenceDispatchPlanner.IsMarkupEditManifest(manifest.ManifestJson, packet.CreativeBrief);
+        var sceneBlockout = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson) is not null;
         var prompt = new StringBuilder(currentFrameEdit
             ? BuildCurrentFrameDeltaPrompt(packet.CreativeBrief, bindings)
             : packet.CreativeBrief.Trim());
@@ -605,6 +618,15 @@ public sealed class GenerationOrchestrator(
         {
             prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE CURRENT GENERATED FRAME, NOT THE ORIGINAL SKETCH. Treat it as the visual base for an image edit. Preserve composition, identity, wardrobe, lighting, environment, and all unmentioned details unless the requested change requires otherwise.");
         }
+        else if (composition is not null && sceneBlockout)
+        {
+            prompt.Append("\n\n").Append(SceneBlockoutWording.Composition);
+        }
+        else if (composition is not null && packet.Purpose == GenerationPurpose.NewAngle.ToString())
+        {
+            // The engine sends only the LoRA's sentence; this is the record of the job.
+            prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE PICTURE TO SEE FROM A NEW ANGLE. Keep its subject, identity, wardrobe, setting, light, and rendering; move only the camera.");
+        }
         else if (composition is not null && packet.Purpose == GenerationPurpose.Video.ToString())
         {
             prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE RATIFIED PRODUCTION FIRST FRAME, NOT A SKETCH. Preserve its character identities, wardrobe, styling, lighting, camera, environment, and screen positions. Animate only the restrained motion described above; do not redesign or replace the frame.");
@@ -620,10 +642,14 @@ public sealed class GenerationOrchestrator(
             prompt.Append("\n\nGENERATE THIS AS A NEW FRAME FROM THE SHOT INTENT. There is no composition sketch for this pass. Use the camera guidance, action, approved authorities, and locked constraints to choose clear cinematic blocking. Do not invent changes to world canon merely because a feature is outside the crop.");
         }
         var videoQuality = VideoQuality.Low; long? videoSeed = null; int? videoWidth = null; int? videoHeight = null; int? deliveryWidth = null; int? deliveryHeight = null; int? videoFramesPerSecond = null; int? videoFrameCount = null; string? deliveryColorSpace = null;
+        string? newAnglePrompt = null;
+        BlockoutMotionInput? blockoutMotion = null;
         try
         {
             using var payload = JsonDocument.Parse(manifest.ManifestJson);
             var root = payload.RootElement;
+            if (root.TryGetProperty("newAngle", out var angle) && angle.TryGetProperty("prompt", out var anglePrompt) && anglePrompt.ValueKind == JsonValueKind.String)
+                newAnglePrompt = anglePrompt.GetString();
             if (root.TryGetProperty("projectFormat", out var format))
             {
                 if (format.TryGetProperty("deliveryWidth", out var widthNode) && widthNode.TryGetInt32(out var parsedWidth)) deliveryWidth = parsedWidth;
@@ -644,7 +670,19 @@ public sealed class GenerationOrchestrator(
             }
         }
         catch (JsonException ex) { throw new GenerationDispatchException("The frozen manifest payload cannot be read.", false, null, ex); }
-        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace);
+        // The blockout take is checked by its frozen hash like every picture;
+        // its cast pictures were resolved with the authorities above.
+        if (BlockoutMotion.Read(manifest.ManifestJson) is { } follow)
+        {
+            if (follow.ReferenceVideo.FramesPerSecond != BlockoutMotion.FramesPerSecond)
+                throw new GenerationDispatchException("The frozen blockout take is not at 24 fps. Prepare the video again; the provider was not called.");
+            var video = await ResolveFrozenVideoAsync(follow.ReferenceVideo.Asset, "blockout take", manifest.ProjectId, cancellationToken);
+            var castIds = follow.Pictures.Where(item => item.ReferenceId is not null).Select(item => item.ReferenceId!).ToArray();
+            if (castIds.Any(id => !referenceImages.Any(item => string.Equals(item.Binding.Id, id, StringComparison.OrdinalIgnoreCase))))
+                throw new GenerationDispatchException("A cast picture in this packet is not among its frozen authorities. Prepare the video again; the provider was not called.");
+            blockoutMotion = new(follow.Prompt, video.Asset, video.Path, castIds);
+        }
+        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace, sceneBlockout, newAnglePrompt, blockoutMotion);
     }
 
     private async Task<ResolvedGenerationManifest> ResolveFrozenManifestAsync(
@@ -726,7 +764,45 @@ public sealed class GenerationOrchestrator(
             referenceImages.Add((binding, image.Asset, image.Path));
         }
 
+        // An end to match binds its start draft ahead of every authority. The
+        // hash-protected packet names it, and its picture is checked like any
+        // other frozen input.
+        if (SceneBlockoutContinuity.Read(manifest.ManifestJson) is { } anchor)
+        {
+            var image = await ResolveFrozenImageAsync(anchor.Image, $"start frame v{anchor.CandidateVersion}", manifest.ProjectId, cancellationToken);
+            referenceImages.Insert(0, (anchor.Binding, image.Asset, image.Path));
+        }
+
         return new(packet, composition, lastFrame, referenceImages, authorityCanon);
+    }
+
+    /// <summary>A frozen video input, checked like a frozen picture: same row, same project, same bytes.</summary>
+    private async Task<ResolvedGenerationImage> ResolveFrozenVideoAsync(
+        FrozenGenerationImageInput frozen, string label, Guid manifestProjectId, CancellationToken cancellationToken)
+    {
+        var current = await db.Assets.AsNoTracking().IgnoreQueryFilters()
+            .SingleOrDefaultAsync(candidate => candidate.Id == frozen.Id, cancellationToken);
+        if (current is null || current.Kind != AssetKind.Video.ToString())
+            throw new GenerationDispatchException($"The frozen {label} video is no longer available. The provider was not called.");
+        if (current.ProjectId != manifestProjectId || current.ProjectId != frozen.ProjectId)
+            throw new GenerationDispatchException($"The frozen {label} video no longer belongs to the prepared project. The provider was not called.");
+        if (!string.Equals(current.ContentHash, frozen.ContentHash, StringComparison.OrdinalIgnoreCase))
+            throw new GenerationDispatchException($"The frozen {label} video row no longer matches its prepared content hash. The provider was not called.");
+        var path = assets.ResolveContentPath(current);
+        if (!File.Exists(path))
+            throw new GenerationDispatchException($"The frozen {label} video file is no longer available. The provider was not called.");
+        await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81_920, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        {
+            var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
+            if (!string.Equals(actualHash, frozen.ContentHash, StringComparison.OrdinalIgnoreCase))
+                throw new GenerationDispatchException($"The frozen {label} video bytes no longer match their prepared content hash. The provider was not called.");
+        }
+        return new(new AssetRecord
+        {
+            Id = frozen.Id, ProjectId = frozen.ProjectId, Kind = AssetKind.Video.ToString(), OriginalFileName = frozen.OriginalFileName,
+            MimeType = frozen.MimeType, Bytes = frozen.Bytes, Width = frozen.Width, Height = frozen.Height,
+            ContentHash = frozen.ContentHash, StoragePath = current.StoragePath, DisplayName = frozen.DisplayName
+        }, path);
     }
 
     private async Task<ResolvedGenerationImage> ResolveFrozenImageAsync(

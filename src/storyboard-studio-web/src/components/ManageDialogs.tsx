@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type DragEvent, type FormEvent } from 'react'
 import { BadgeCheck, Clapperboard, ImagePlus, LoaderCircle, LockKeyhole, Plus, Sparkles, Upload, X } from 'lucide-react'
 import { studioApi } from '../api'
-import type { ReferenceSummary, ReferenceVersionSummary, ShotSummary } from '../types'
+import type { AssetSummary, ReferenceSummary, ReferenceVersionSummary, ShotSummary } from '../types'
 import Dialog from './Dialog'
 
 const categories = ['Character', 'Role', 'Wardrobe', 'Pose', 'Location', 'Architecture', 'Prop', 'Style', 'World']
@@ -24,9 +24,10 @@ function titleFromDescription(description: string) {
  * code) is kept, but folded away until the artist wants it. Duration is asked
  * in seconds and stored in frames at the project's rate.
  */
-export function ShotEditorDialog({ shot, initialImage, references, suggestedCode, framesPerSecond, onClose, onSaved }: {
+export function ShotEditorDialog({ shot, initialImage, videoSource, references, suggestedCode, framesPerSecond, onClose, onSaved }: {
   shot?: ShotSummary
   initialImage?: File
+  videoSource?: AssetSummary
   references: ReferenceSummary[]
   suggestedCode?: string
   framesPerSecond: number
@@ -35,7 +36,7 @@ export function ShotEditorDialog({ shot, initialImage, references, suggestedCode
 }) {
   const fps = framesPerSecond > 0 ? framesPerSecond : 24
   const [code, setCode] = useState(shot?.code ?? suggestedCode ?? '')
-  const [title, setTitle] = useState(shot?.title ?? '')
+  const [title, setTitle] = useState(shot?.title ?? videoSource?.displayName.slice(0, 120) ?? '')
   const [description, setDescription] = useState(shot?.description ?? '')
   const [seconds, setSeconds] = useState(() => Math.round(((shot?.durationFrames ?? 3 * fps) / fps) * 10) / 10)
   const [camera, setCamera] = useState(shot?.camera ?? '')
@@ -94,13 +95,13 @@ export function ShotEditorDialog({ shot, initialImage, references, suggestedCode
         description: description.trim(),
         durationFrames: Math.max(1, Math.round(seconds * fps)),
         camera: camera.trim(),
-        action: action.trim(),
+        action: action.trim() || (videoSource ? description.trim().slice(0, 1200) : ''),
         referenceIds,
         constraints: lines(constraintsText),
       }
       const saved = shot
         ? await studioApi.updateShot(shot.id, { expectedUpdatedAt: shot.updatedAt, ...common })
-        : await studioApi.createShot({ code: code.trim(), ...common, initialImageAssetId: asset?.id })
+        : await studioApi.createShot({ code: code.trim(), ...common, initialImageAssetId: videoSource?.id ?? asset?.id })
       onSaved(saved)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'The shot could not be saved.') }
     finally { setBusy(false) }
@@ -110,9 +111,12 @@ export function ShotEditorDialog({ shot, initialImage, references, suggestedCode
 
   return <Dialog className="modal-backdrop entity-backdrop" onClose={onClose} labelledBy="shot-editor-title" initialFocus="#shot-description">
     <form className="entity-dialog" onSubmit={submit} noValidate>
-      <header><div className="entity-icon"><Clapperboard /></div><div><p className="eyebrow">{shot ? `${shot.code} · working intent` : 'New shot'}</p><h2 id="shot-editor-title">{shot ? 'Edit shot' : 'Add a shot'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close shot editor"><X /></button></header>
+      <header><div className="entity-icon"><Clapperboard /></div><div><p className="eyebrow">{shot ? `${shot.code} · working intent` : 'New shot'}</p><h2 id="shot-editor-title">{shot ? 'Edit shot' : videoSource ? 'Image to video' : 'Add a shot'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close shot editor"><X /></button></header>
       <div className="entity-form">
-        {!shot && <label className={`shot-intake-image ${imageDragging ? 'dragging' : ''}`}
+        {videoSource && <div className="shot-intake-image video-source"><span className="shot-intake-preview"><img src={videoSource.contentUrl} alt="First frame" /></span>
+          <span><strong>{videoSource.displayName} · v{videoSource.revisionNumber ?? 1}</strong><small>This exact image becomes the first draft of a new shot. Review motion and quality next. Rendering is a separate step.</small></span>
+        </div>}
+        {!shot && !videoSource && <label className={`shot-intake-image ${imageDragging ? 'dragging' : ''}`}
           onDragEnter={event => { event.preventDefault(); setImageDragging(true) }}
           onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}
           onDragLeave={event => { if (event.currentTarget.contains(event.relatedTarget as Node)) return; setImageDragging(false) }}
@@ -122,7 +126,7 @@ export function ShotEditorDialog({ shot, initialImage, references, suggestedCode
           <span><strong>{image ? image.name : 'Have an image already? Drop it here'}</strong><small>{image ? 'This becomes the first draft of the shot.' : 'Optional. Or tap to choose a PNG or JPEG.'}</small></span>
           <Upload size={18} />
         </label>}
-        <label><span>Describe the shot</span><textarea id="shot-description" value={description} onChange={event => { setDescription(event.target.value); setError(undefined) }} aria-required="true" maxLength={4000} placeholder="What happens, and what do we see? e.g. An old lighthouse on a cliff in a storm; the lamp sweeps across the waves." /></label>
+        <label><span>{videoSource ? 'What moves in the shot?' : 'Describe the shot'}</span><textarea id="shot-description" value={description} onChange={event => { setDescription(event.target.value); setError(undefined) }} aria-required="true" maxLength={4000} placeholder="What happens, and what do we see? e.g. An old lighthouse on a cliff in a storm; the lamp sweeps across the waves." /></label>
         {!shot && <div className="shot-intake-suggest">
           <button type="button" className="secondary compact" onClick={() => void suggestDetails()} disabled={suggesting || !description.trim()}>{suggesting ? <LoaderCircle className="spin" /> : <Sparkles />}{suggesting ? 'Suggesting details…' : 'Suggest details with Codex'}</button>
           <small>Optional. Fills in the title, camera and action from your description for you to review.</small>
@@ -145,7 +149,7 @@ export function ShotEditorDialog({ shot, initialImage, references, suggestedCode
         {shot?.approval === 'Ratified' && <div className="form-warning"><LockKeyhole size={16} /><span><strong>The approved version stays as it is.</strong> Saving creates a new working version; the approved one remains in history.</span></div>}
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
-      <footer><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : shot ? <BadgeCheck /> : <Plus />}{busy ? 'Saving…' : shot ? 'Save changes' : image ? 'Add shot with image' : 'Add shot'}</button></footer>
+      <footer><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : shot ? <BadgeCheck /> : <Plus />}{busy ? 'Saving…' : shot ? 'Save changes' : videoSource ? 'Add shot and set up video' : image ? 'Add shot with image' : 'Add shot'}</button></footer>
     </form>
   </Dialog>
 }
