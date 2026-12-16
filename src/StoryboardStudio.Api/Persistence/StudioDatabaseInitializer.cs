@@ -33,6 +33,12 @@ public static class StudioDatabaseInitializer
     private const string PersonStandInMigration = "20261008-person-stand-in-pose-v22";
     private const string ImageCardMigration = "20261008-image-card-stand-in-v23";
     private const string BlockoutPersonCardMigration = "20261008-blockout-person-and-card-v24";
+    private const string JobWarningMigration = "20261101-job-warnings-v25";
+    private const string SfxReviewMigration = "20261113-sfx-review-decisions-v26";
+    private const string AssetReferenceMigration = "20261122-asset-reference-image-v27";
+    private const string StandInCastMigration = "20261210-stand-in-cast-v28";
+    private const string BlockoutCastMigration = "20261210-blockout-plan-cast-v29";
+    private const string StandInJointsMigration = "20261210-stand-in-joint-pose-v30";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -345,6 +351,98 @@ public static class StudioDatabaseInitializer
             }, cancellationToken);
         }
 
+        // A running job can now carry a warning, such as a ComfyUI render that
+        // stopped making progress. No earlier job had one, so it starts empty.
+        if (!await HasMigrationAsync(db, JobWarningMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+                await CreatePreMigrationBackupAsync(db, databasePath, JobWarningMigration, cancellationToken);
+            await RunMigrationAsync(db, JobWarningMigration,
+                () => EnsureColumnAsync(db, "Jobs", "Warning", "TEXT NULL", cancellationToken), cancellationToken);
+        }
+
+        // Sound review: a decision per sound on a MOSS list. A new table that
+        // nothing existing refers to, so every sound starts with no row, which
+        // reads as Pending.
+        if (!await HasMigrationAsync(db, SfxReviewMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+                await CreatePreMigrationBackupAsync(db, databasePath, SfxReviewMigration, cancellationToken);
+            await RunMigrationAsync(db, SfxReviewMigration, () => db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "SfxReviews" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_SfxReviews" PRIMARY KEY,
+                    "ProjectId" TEXT NOT NULL,
+                    "SoundName" TEXT COLLATE NOCASE NOT NULL,
+                    "Decision" TEXT NOT NULL,
+                    "Note" TEXT NOT NULL,
+                    "DecidedAt" TEXT NULL,
+                    "AcceptedTakeSha256" TEXT NULL,
+                    "UpdatedAt" TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_SfxReviews_ProjectId_SoundName" ON "SfxReviews" ("ProjectId", "SoundName");
+                """, cancellationToken), cancellationToken);
+        }
+
+        // A model can name the image it was made from. Nothing had one before,
+        // so the column starts empty everywhere.
+        if (!await HasMigrationAsync(db, AssetReferenceMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+                await CreatePreMigrationBackupAsync(db, databasePath, AssetReferenceMigration, cancellationToken);
+            await RunMigrationAsync(db, AssetReferenceMigration,
+                () => EnsureColumnAsync(db, "Assets", "ReferenceAssetId", "TEXT NULL", cancellationToken), cancellationToken);
+        }
+
+        // A person stand-in can be cast as a character, and a card can stand in
+        // for a subject rather than a backdrop. No existing person was cast and
+        // every existing card is a backdrop, so all four columns start empty.
+        if (!await HasMigrationAsync(db, StandInCastMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+                await CreatePreMigrationBackupAsync(db, databasePath, StandInCastMigration, cancellationToken);
+            await RunMigrationAsync(db, StandInCastMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneInstances", "PlaceholderIdentityMode", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "SceneInstances", "PlaceholderCharacterReferenceId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "SceneInstances", "PlaceholderWardrobeReferenceId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "SceneInstances", "PlaceholderCardRole", "TEXT NULL", cancellationToken);
+            }, cancellationToken);
+        }
+
+        // An agent's blockout plan can cast the people it proposes, as the
+        // artist does by hand. No existing plan cast anyone, so all three
+        // columns start empty.
+        if (!await HasMigrationAsync(db, BlockoutCastMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, BlockoutCastMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, BlockoutCastMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneBlockoutItems", "PlaceholderIdentityMode", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "SceneBlockoutItems", "PlaceholderCharacterReferenceId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "SceneBlockoutItems", "PlaceholderWardrobeReferenceId", "TEXT NULL", cancellationToken);
+            }, cancellationToken);
+        }
+
+        // A person stand-in can hold a custom pose, a turn at every joint. Every
+        // existing figure holds a preset, which its pose name already says, so
+        // the column starts empty.
+        if (!await HasMigrationAsync(db, StandInJointsMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, StandInJointsMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, StandInJointsMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneInstances", "PlaceholderJointsJson", "TEXT NULL", cancellationToken);
+            }, cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -497,6 +595,12 @@ public static class StudioDatabaseInitializer
             PersonStandInMigration => "person-stand-in-pose-preset-on-scene-instances",
             ImageCardMigration => "card-stand-in-showing-a-project-image-asset-on-scene-instances",
             BlockoutPersonCardMigration => "blockout-plan-items-carry-a-person-pose-and-a-card-project-image",
+            JobWarningMigration => "a-running-job-carries-an-attention-warning-that-never-fails-it",
+            SfxReviewMigration => "project-scoped-sound-review-decision-note-and-accepted-take-per-moss-sound-name",
+            AssetReferenceMigration => "asset-names-the-image-it-was-made-from-and-revisions-inherit-it",
+            StandInCastMigration => "person-stand-in-identity-character-and-appearance-authorities-and-card-replace-role-on-scene-instances",
+            BlockoutCastMigration => "blockout-plan-person-items-carry-identity-character-and-appearance-authorities",
+            StandInJointsMigration => "person-stand-ins-store-a-custom-pose-as-a-turn-at-every-joint",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")

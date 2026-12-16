@@ -1719,6 +1719,14 @@ public sealed class StudioApiTests : IClassFixture<StudioApiFactory>
             await db.SaveChangesAsync();
             var repository = scope.ServiceProvider.GetRequiredService<StudioRepository>();
             var liveShot = await db.Shots.SingleAsync(x => x.Id == shot.Id);
+            // The shot's saved endpoints moved after the review render: this take
+            // no longer lands where the shot now says, so it is not promoted.
+            liveShot.VideoLastFrameCandidateId = null;
+            await db.SaveChangesAsync();
+            var movedEndpoints = await repository.PrepareVideoPromotionManifestAsync(shot.Id, sourceJobId, shot.Version, CancellationToken.None);
+            Assert.Equal(RepositoryResultKind.Conflict, movedEndpoints.Kind);
+            Assert.Contains("video endpoints changed", movedEndpoints.Error, StringComparison.Ordinal);
+            liveShot.VideoLastFrameCandidateId = lastCandidateId;
             liveShot.Description += " This edit happened after the review render.";
             liveShot.DurationFrames += 13;
             await db.SaveChangesAsync();
@@ -3096,6 +3104,46 @@ public sealed class StudioApiTests : IClassFixture<StudioApiFactory>
         var record = await db.Assets.AsNoTracking().SingleAsync(x => x.Id == first.Id);
         var expectedAssetRoot = Path.GetFullPath(Path.Combine(factory.DataRoot, "assets")) + Path.DirectorySeparatorChar;
         Assert.StartsWith(expectedAssetRoot, store.ResolveContentPath(record), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task BinaryImageUploadsUseTheSameValidationAndStoredBytesAsMultipart()
+    {
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        // Keep this fixture distinct in the content-addressed test store.
+        var bytes = png.Concat(Guid.NewGuid().ToByteArray()).ToArray();
+        const string fileName = "A + B & C.png";
+        static HttpRequestMessage Upload(byte[] data, string name)
+        {
+            var content = new ByteArrayContent(data);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/assets/images?fileName=" + Uri.EscapeDataString(name)) { Content = content };
+            request.Headers.Add("X-Storyboard-Studio", "1");
+            return request;
+        }
+
+        using var upload = Upload(bytes, fileName);
+        using var response = await client.SendAsync(upload);
+        response.EnsureSuccessStatusCode();
+        var image = await response.Content.ReadFromJsonAsync<AssetSummary>();
+        Assert.NotNull(image);
+        Assert.Equal(fileName, image.OriginalFileName);
+        Assert.Equal(bytes, await client.GetByteArrayAsync(image.ContentUrl));
+
+        using var multipart = new HttpRequestMessage(HttpMethod.Post, "/api/assets/images") { Content = CreateImageUpload(bytes, fileName) };
+        multipart.Headers.Add("X-Storyboard-Studio", "1");
+        using var duplicate = await client.SendAsync(multipart);
+        duplicate.EnsureSuccessStatusCode();
+        Assert.Equal(image.Id, (await duplicate.Content.ReadFromJsonAsync<AssetSummary>())!.Id);
+
+        using var missingName = Upload(bytes, "");
+        using var invalid = Upload("not an image"u8.ToArray(), fileName);
+        using var empty = Upload([], fileName);
+        foreach (var badRequest in new[] { missingName, invalid, empty })
+        {
+            using var rejected = await client.SendAsync(badRequest);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
     }
 
     [Fact]

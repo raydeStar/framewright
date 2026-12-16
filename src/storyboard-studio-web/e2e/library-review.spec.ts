@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -60,7 +61,15 @@ async function openLibrary(page: Page) {
   await expect(page.getByRole('heading', { name: 'Asset library' })).toBeVisible()
 }
 
-async function importInto(page: Page, file: { name: string; mimeType: string; buffer: Buffer }) {
+// Exercise the native file picker with files on disk, as in the artist workflow.
+function fixtureFile(name: string, bytes: Buffer) {
+  const path = test.info().outputPath('uploads', name)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, bytes)
+  return path
+}
+
+async function importInto(page: Page, file: string) {
   await page.locator('.asset-hero input[type="file"]').setInputFiles(file)
   await expect(page.getByText(/asset imported into the library/i)).toBeVisible()
 }
@@ -69,7 +78,7 @@ test('an image is sent back with a reason, and its next revision says what it an
   const verifyConsole = failOnConsoleErrors(page)
   const name = `review-plate-${testInfo.project.name}-${Date.now()}`
   await openLibrary(page)
-  await importInto(page, { name: `${name}.png`, mimeType: 'image/png', buffer: png(name) })
+  await importInto(page, fixtureFile(`${name}.png`, png(name)))
   await page.getByRole('button', { name: `Open ${name}` }).click()
 
   const panel = page.getByTestId('asset-review-decision')
@@ -92,7 +101,7 @@ test('an image is sent back with a reason, and its next revision says what it an
   await expect(panel.getByTestId('asset-review-reason-shown')).toContainText('Warmer light on the left pane.')
 
   // The answer arrives as a new revision: pending, and saying what it answers.
-  await page.getByLabel('Import image revision').setInputFiles({ name: `${name}-v2.png`, mimeType: 'image/png', buffer: png(`${name}-v2`) })
+  await page.getByLabel('Import image revision').setInputFiles(fixtureFile(`${name}-v2.png`, png(`${name}-v2`)))
   await expect(page.getByText(/Imported v2/)).toBeVisible()
   // The older announcement, arriving late, does not replace the newer one.
   const sendBackRefreshed = page.waitForResponse('**/api/asset-placements')
@@ -113,7 +122,7 @@ test('a model is approved or sent back from its own panel, with a note from the 
   const verifyConsole = failOnConsoleErrors(page)
   const name = `review-block-${testInfo.project.name}-${Date.now()}`
   await openLibrary(page)
-  await importInto(page, { name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: ownModel(name) })
+  await importInto(page, fixtureFile(`${name}.glb`, ownModel(name)))
   await page.getByRole('button', { name: /^Models/ }).click()
   await page.getByRole('button', { name: `Open ${name}` }).click()
   await expect(page.getByTestId('model-viewer')).toHaveAttribute('data-state', 'ready')
@@ -163,7 +172,7 @@ test('audio is approved from the library, with a note pinned to the moment that 
   const verifyConsole = failOnConsoleErrors(page)
   const name = `review-cue-${testInfo.project.name}-${Date.now()}`
   await openLibrary(page)
-  await importInto(page, { name: `${name}.wav`, mimeType: 'audio/wav', buffer: wav(name) })
+  await importInto(page, fixtureFile(`${name}.wav`, wav(name)))
   await page.getByRole('button', { name: `Open ${name}` }).click()
 
   const inspector = page.getByRole('complementary', { name: new RegExp(`${name} details`) })
@@ -190,5 +199,77 @@ test('audio is approved from the library, with a note pinned to the moment that 
   await expect(panel).toHaveAttribute('data-decision', 'Approved')
   const card = page.locator('.asset-card').filter({ has: page.getByRole('button', { name: `Open ${name}` }) })
   await expect(card.getByTestId('asset-review-badge')).toHaveText('Approved')
+  verifyConsole()
+})
+
+test('music player retains a chosen cover, follows timed lyrics and uses the same clock for review', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  const name = 'sleeve-' + testInfo.project.name + '-' + Date.now()
+  await openLibrary(page)
+  await importInto(page, fixtureFile(name + '-art.png', png(name)))
+  await expect(page.getByRole('button', { name: 'Open ' + name + '-art', exact: true })).toBeVisible()
+  await importInto(page, fixtureFile(name + '.wav', wav(name)))
+  await page.getByRole('button', { name: 'Open ' + name, exact: true }).click()
+  await page.getByRole('button', { name: 'Music player & cover art' }).click()
+  const player = page.getByTestId('asset-player')
+  await page.getByRole('button', { name: 'Add cover' }).click()
+  await page.getByRole('searchbox', { name: 'Find cover art' }).fill(name)
+  await page.getByRole('dialog').getByRole('button', { name: name + '-art' }).click()
+  await page.getByRole('button', { name: 'Set cover' }).click()
+  await expect(page.getByRole('img', { name: name + '-art cover' })).toBeVisible()
+  await page.getByRole('button', { name: 'Review & details' }).click()
+  const notes = page.locator('.record-details label textarea').last()
+  await notes.fill('An ordinary note.\n[00:00.00]First line\n[00:01.21]Second line')
+  await page.getByRole('button', { name: 'Save details' }).click()
+  await expect(page.locator('.record-lyric')).toHaveCount(2)
+  await expect(page.getByText(name + ' metadata saved.', { exact: true })).toBeVisible()
+  const assetId = new URL(page.url()).pathname.split('/').at(-1)
+  // Use the ordinary library server for every write. Only the composer's
+  // score is a fixture, so this test needs no inference or private media.
+  await page.route('**/api/music/compositions', route => route.fulfill({ json: [{
+    currentRevisionNumber: 1, revisions: [{ revisionNumber: 1, renders: [{ assetId }],
+      abcNotation: 'M:4/4\nK:G\nL:1/8\nV: Ins\nG4B4|F4D4|',
+      composition: { title: 'Two measures', key: 'G', meter: '4/4', tempo: 240, sections: [
+        { type: 'Intro', bars: 1, chords: ['G'], lyrics: '', melody: 'Piano' },
+        { type: 'Verse', bars: 1, chords: ['D'], lyrics: 'Second line', melody: 'Strings' },
+      ] },
+    }],
+  }] }))
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Two measures' })).toBeVisible()
+  await page.getByRole('button', { name: 'Score notes' }).click()
+  await page.locator('.record-section').filter({ hasText: 'Strings' }).click()
+  const bar = page.getByRole('button', { name: 'Bar 2 D F♯4 D4' })
+  await bar.click()
+  await expect(bar).toHaveAttribute('aria-current', 'true')
+  await expect(page.locator('.record-section[aria-current=true]')).toContainText('Strings')
+  await page.getByRole('button', { name: 'Lyrics', exact: true }).click()
+  await expect(page.getByRole('img', { name: name + '-art cover' })).toBeVisible()
+  await expect(page.getByText('An ordinary note.', { exact: true })).toBeVisible()
+  const line = page.locator('.record-lyric').filter({ hasText: 'Second line' })
+  await expect.poll(() => player.evaluate(el => (el as HTMLAudioElement).duration)).toBeGreaterThan(1.9)
+  await line.click()
+  await expect(line).toHaveAttribute('aria-current', 'true')
+  await expect.poll(() => player.evaluate(el => (el as HTMLAudioElement).currentTime)).toBeCloseTo(1.21, 1)
+  await page.getByRole('button', { name: 'Review & details' }).click()
+  const review = page.getByTestId('asset-notes')
+  await review.getByTestId('asset-note-text').fill('Keep the second beat.')
+  await page.getByRole('button', { name: 'Review & details' }).click()
+  await page.locator('.record-lyric').first().click()
+  const leave = page.waitForEvent('dialog')
+  const returnToLibrary = page.getByRole('button', { name: 'Asset library', exact: true }).click()
+  const prompt = await leave
+  await prompt.dismiss()
+  await returnToLibrary
+  await page.getByRole('button', { name: 'Review & details' }).click()
+  await expect(review.getByTestId('asset-note-text')).toHaveValue('Keep the second beat.')
+  await review.getByTestId('asset-note-add').click()
+  await expect(review.getByTestId('asset-note')).toContainText('At 0:01.2')
+  await page.getByRole('button', { name: 'Review & details' }).click()
+  await page.locator('.record-lyric').first().click()
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect(line).toHaveAttribute('aria-current', 'true')
+  await page.getByRole('button', { name: 'Asset library', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Open ' + name, exact: true }).locator('img.record-card-cover')).toBeVisible()
   verifyConsole()
 })

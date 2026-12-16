@@ -101,6 +101,7 @@ public sealed class GenerationOrchestrator(
     IProjectScope projectScope,
     RuntimeReadinessService readiness,
     IVideoMediaProbe videoMediaProbe,
+    IVideoDeliveryConverter videoDeliveryConverter,
     TimeProvider timeProvider)
 {
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
@@ -118,6 +119,18 @@ public sealed class GenerationOrchestrator(
             return RepositoryResult<JobSummary>.Conflict($"This manifest is already {manifest.State.ToLowerInvariant()} and cannot be dispatched again.");
         if (!adapters.TryGetValue(request.AdapterId, out var adapter))
             return RepositoryResult<JobSummary>.Invalid("The selected generation adapter is not installed.");
+        // A render from blockout freezes the engine the artist chose.
+        var frozenEngine = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson);
+        if (frozenEngine is not null && !string.Equals(frozenEngine, adapter.Describe().Id, StringComparison.OrdinalIgnoreCase))
+            return RepositoryResult<JobSummary>.Invalid("This render from blockout was prepared for another engine. Prepare it again for the engine you chose.");
+        // A follow-motion video has exactly one engine: any other would ignore
+        // the blockout take, and that engine makes nothing else.
+        var followsBlockout = BlockoutMotion.Read(manifest.ManifestJson) is not null;
+        var motionEngine = string.Equals(adapter.Describe().Id, ComfyUiBlockoutMotionAdapter.AdapterId, StringComparison.OrdinalIgnoreCase);
+        if (followsBlockout && !motionEngine)
+            return RepositoryResult<JobSummary>.Invalid("This video follows the blockout take's motion. Only ComfyUI H3 · follow blockout motion can make it; another engine would ignore the take.");
+        if (!followsBlockout && motionEngine)
+            return RepositoryResult<JobSummary>.Invalid("ComfyUI H3 · follow blockout motion makes only videos prepared with Follow blockout motion.");
         var descriptor = adapter.Describe();
         var route = Enum.Parse<GenerationRoute>(manifest.Route);
         var purpose = Enum.Parse<GenerationPurpose>(manifest.Purpose);
@@ -141,7 +154,7 @@ public sealed class GenerationOrchestrator(
             Id = Guid.NewGuid(),
             ShotId = shot.Id,
             ShotCode = shot.Code,
-            Kind = purpose switch { GenerationPurpose.Final => "Final still", GenerationPurpose.Video => "Video", _ => "Draft frame" },
+            Kind = purpose switch { GenerationPurpose.Final => "Final still", GenerationPurpose.Video => "Video", GenerationPurpose.NewAngle => "New angle", _ => "Draft frame" },
             State = JobState.Queued.ToString(),
             Progress = 0,
             Phase = "Frozen manifest queued",
@@ -158,6 +171,32 @@ public sealed class GenerationOrchestrator(
         AddAudit("ManifestDispatched", "GenerationManifest", manifest.Id.ToString(), new { job.Id, adapter = descriptor.Id, manifest.ManifestHash });
         await db.SaveChangesAsync(cancellationToken);
         return RepositoryResult<JobSummary>.Ok(MapJob(job));
+    }
+
+    /// <summary>
+    /// Starts the Max render of a promoted take. The promotion packet is
+    /// deterministic, so pressing Promote again after a Max attempt failed finds
+    /// the same frozen packet: that becomes a Retry of the failed attempt rather
+    /// than a refusal, and a Max render already underway is returned as is
+    /// instead of queueing a duplicate.
+    /// </summary>
+    public async Task<RepositoryResult<JobSummary>> DispatchPromotionAsync(Guid manifestId, DispatchManifestRequest request, CancellationToken cancellationToken)
+    {
+        var manifest = await db.GenerationManifests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == manifestId, cancellationToken);
+        if (manifest is null) return RepositoryResult<JobSummary>.NotFound();
+        if (manifest.State == ManifestState.Prepared.ToString()) return await DispatchAsync(manifestId, request, cancellationToken);
+        var attempts = await db.Jobs.AsNoTracking().Where(x => x.ManifestId == manifestId).ToListAsync(cancellationToken);
+        var latest = attempts.OrderByDescending(x => x.Attempt).ThenByDescending(x => x.CreatedAt).FirstOrDefault();
+        if (latest is null) return RepositoryResult<JobSummary>.Conflict($"This Max packet is {manifest.State.ToLowerInvariant()} but has no render attempt to resume.");
+        // A retry re-runs the attempt on its own engine; never report it as the one requested.
+        if (!string.Equals(latest.AdapterId, request.AdapterId, StringComparison.OrdinalIgnoreCase))
+            return RepositoryResult<JobSummary>.Conflict($"This Max render was started with {latest.Backend}. Promote it with that engine, or generate a fresh review take to change engines.");
+        return latest.State switch
+        {
+            "Queued" or "Running" => RepositoryResult<JobSummary>.Ok(MapJob(latest)),
+            "Failed" or "Cancelled" => await RetryAsync(latest.Id, cancellationToken),
+            _ => RepositoryResult<JobSummary>.Conflict("This take was already rendered at Max quality.")
+        };
     }
 
     /// <summary>Retries a terminal job from its original immutable manifest.
@@ -309,7 +348,7 @@ public sealed class GenerationOrchestrator(
             .ToListAsync(cancellationToken);
         var jobs = candidates.Where(x =>
             x.State == JobState.Queued.ToString() ||
-            x.LeaseExpiresAt is null || x.LeaseExpiresAt <= now).ToArray();
+            GenerationJobLeaseService.IsAbandoned(x, now)).ToArray();
         var recoverable = new List<Guid>();
         foreach (var job in jobs)
         {
@@ -324,6 +363,7 @@ public sealed class GenerationOrchestrator(
                 job.State = JobState.Failed.ToString();
                 job.Progress = 100;
                 job.Phase = "Needs an explicit retry after restart";
+                job.Warning = null;
                 job.Error = "Framewright restarted after this provider accepted the request, but that provider cannot be reconnected safely. Retry when ready; no duplicate was submitted automatically.";
                 job.CompletedAt = now;
                 job.LeaseOwner = null;
@@ -338,6 +378,7 @@ public sealed class GenerationOrchestrator(
             job.State = JobState.Queued.ToString();
             job.Progress = canResume ? Math.Max(job.Progress, 35) : 0;
             job.Phase = canResume ? "Reconnecting to provider after restart" : "Recovered before provider submission";
+            job.Warning = null;
             job.LastHeartbeatAt = now;
             job.LeaseOwner = null;
             job.LeaseExpiresAt = null;
@@ -382,30 +423,39 @@ public sealed class GenerationOrchestrator(
             await db.SaveChangesAsync(cancellationToken);
             var output = await adapter.ExecuteAsync(context, cancellationToken);
             await using var outputContent = output.Content;
-            job.Progress = 82; job.Phase = "Validating and importing candidate"; job.LastHeartbeatAt = timeProvider.GetUtcNow();
+            job.Progress = 82; job.Phase = "Validating and importing candidate"; job.Warning = null; job.LastHeartbeatAt = timeProvider.GetUtcNow();
             await db.SaveChangesAsync(cancellationToken);
             var imported = output.Kind == AssetKind.Image
                 ? await assets.ImportGeneratedImageAsync(outputContent, output.FileName, outputContent.CanSeek ? outputContent.Length : null, cancellationToken)
                 : await assets.ImportGeneratedMediaAsync(outputContent, output.FileName, output.MimeType, outputContent.CanSeek ? outputContent.Length : null, output.Kind, cancellationToken);
             if (imported.Kind != RepositoryResultKind.Ok || imported.Value is null)
                 throw new GenerationDispatchException(imported.Error ?? "The generated output failed local image validation.", output.ProviderCallMade, output.ProviderRequestId);
+            var outputAsset = imported.Value;
 
             if (output.Kind == AssetKind.Video && context.VideoQuality == VideoQuality.Max)
             {
                 if (context.DeliveryWidth is not > 0 || context.DeliveryHeight is not > 0 ||
                     context.VideoFramesPerSecond is not > 0 || context.VideoFrameCount is not > 0)
                     throw new GenerationDispatchException("The Max video packet is missing its frozen delivery dimensions or timing.", output.ProviderCallMade, output.ProviderRequestId);
-                var importedVideo = await db.Assets.SingleAsync(x => x.Id == imported.Value.Id, cancellationToken);
-                var mediaValidation = await videoMediaProbe.ValidateAsync(
-                    assets.ResolveContentPath(importedVideo),
-                    new VideoMediaExpectation(
-                        context.DeliveryWidth.Value,
-                        context.DeliveryHeight.Value,
-                        context.VideoFramesPerSecond.Value,
-                        context.VideoFrameCount.Value),
-                    cancellationToken);
+                var importedVideo = await db.Assets.SingleAsync(x => x.Id == outputAsset.Id, cancellationToken);
+                var expectation = new VideoMediaExpectation(
+                    context.DeliveryWidth.Value,
+                    context.DeliveryHeight.Value,
+                    context.VideoFramesPerSecond.Value,
+                    context.VideoFrameCount.Value);
+                var mediaValidation = await videoMediaProbe.ValidateAsync(assets.ResolveContentPath(importedVideo), expectation, cancellationToken);
                 if (!mediaValidation.IsValid)
                     throw new GenerationDispatchException($"The Max render did not satisfy its frozen delivery contract. {mediaValidation.Detail}", output.ProviderCallMade, output.ProviderRequestId);
+                // A Rec.709 delivery also needs tagged BT.709, which approval checks.
+                // A provider that writes none is converted once here, so the take
+                // the artist reviews is the one that is approved.
+                if (string.Equals(context.DeliveryColorSpace, "Rec.709", StringComparison.OrdinalIgnoreCase))
+                {
+                    var delivery = expectation with { ColorSpace = context.DeliveryColorSpace };
+                    var tagged = await videoMediaProbe.ValidateAsync(assets.ResolveContentPath(importedVideo), delivery, cancellationToken);
+                    if (!tagged.IsValid)
+                        outputAsset = await ConvertForDeliveryAsync(job.Id, importedVideo, tagged.Metadata ?? mediaValidation.Metadata, delivery, output, cancellationToken);
+                }
             }
 
             var shot = await db.Shots.SingleAsync(x => x.Id == job.ShotId, cancellationToken);
@@ -422,13 +472,13 @@ public sealed class GenerationOrchestrator(
                 shot.Version = Math.Max(shot.Version, highestVersion) + 1;
                 shot.Stage = manifest.Purpose switch { nameof(GenerationPurpose.Final) => ShotStage.Final.ToString(), nameof(GenerationPurpose.Video) => ShotStage.Video.ToString(), _ => ShotStage.Draft.ToString() };
                 shot.Approval = ApprovalState.Working.ToString();
-                if (output.Kind == AssetKind.Image) shot.CurrentAssetId = imported.Value.Id;
+                if (output.Kind == AssetKind.Image) shot.CurrentAssetId = outputAsset.Id;
                 shot.ProductionVideoJobId = null;
                 shot.ProductionVideoAssetId = null;
                 if (output.Kind == AssetKind.Video && context.VideoQuality == VideoQuality.Max)
                 {
                     shot.ProductionVideoJobId = job.Id;
-                    shot.ProductionVideoAssetId = imported.Value.Id;
+                    shot.ProductionVideoAssetId = outputAsset.Id;
                 }
                 shot.ContinuityState = "Pending";
                 shot.UpdatedAt = now;
@@ -440,7 +490,7 @@ public sealed class GenerationOrchestrator(
                     Stage = shot.Stage,
                     Approval = shot.Approval,
                     IsCurrent = true,
-                    AssetId = output.Kind == AssetKind.Image ? imported.Value.Id : shot.CurrentAssetId,
+                    AssetId = output.Kind == AssetKind.Image ? outputAsset.Id : shot.CurrentAssetId,
                     SourceManifestId = manifest.Id,
                     CreatedAt = now
                 };
@@ -462,19 +512,19 @@ public sealed class GenerationOrchestrator(
                     Id = Guid.NewGuid(), ShotId = shot.Id, Version = variantVersion,
                     Stage = manifest.Purpose == nameof(GenerationPurpose.Final) ? ShotStage.Final.ToString() : ShotStage.Draft.ToString(),
                     Approval = ApprovalState.Working.ToString(), IsCurrent = false,
-                    AssetId = imported.Value.Id, SourceManifestId = manifest.Id,
+                    AssetId = outputAsset.Id, SourceManifestId = manifest.Id,
                     CreatedAt = now, SupersededAt = now
                 });
                 await CarryOpenFeedbackForwardAsync(shot.Id, manifest.ShotVersion, variantVersion, now, cancellationToken);
                 siblingCandidate = true;
             }
-            job.OutputAssetId = imported.Value.Id;
+            job.OutputAssetId = outputAsset.Id;
             job.ProviderRequestId = output.ProviderRequestId;
             job.State = JobState.Completed.ToString(); job.Progress = 100;
             job.Phase = promoted ? "Candidate ready for review" : siblingCandidate ? "Variant ready for comparison" : "Output ready; shot changed after dispatch";
             job.CompletedAt = timeProvider.GetUtcNow(); job.LastHeartbeatAt = job.CompletedAt;
             manifest.State = ManifestState.Completed.ToString(); manifest.ProviderCallMade = output.ProviderCallMade;
-            AddAudit("GenerationCompleted", "GenerationManifest", manifest.Id.ToString(), new { job.Id, outputAssetId = imported.Value.Id, promoted, output.ProviderCallMade, output.ProviderRequestId });
+            AddAudit("GenerationCompleted", "GenerationManifest", manifest.Id.ToString(), new { job.Id, outputAssetId = outputAsset.Id, promoted, output.ProviderCallMade, output.ProviderRequestId });
             await db.SaveChangesAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -531,12 +581,21 @@ public sealed class GenerationOrchestrator(
             await db.SaveChangesAsync(ct);
         }
 
+        async Task Attention(string? warning, CancellationToken ct)
+        {
+            if (string.Equals(job.Warning, warning, StringComparison.Ordinal)) return;
+            job.Warning = warning;
+            job.LastHeartbeatAt = timeProvider.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+        }
+
         var bindings = packet.Authorities;
         var referenceImages = frozen.AuthorityImages;
         var authorityCanon = frozen.AuthorityCanon;
         var constraints = packet.Constraints;
         var currentFrameEdit = GenerationReferenceDispatchPlanner.IsCurrentFrameManifest(manifest.ManifestJson, packet.CreativeBrief);
         var markupEdit = GenerationReferenceDispatchPlanner.IsMarkupEditManifest(manifest.ManifestJson, packet.CreativeBrief);
+        var sceneBlockout = GenerationReferenceDispatchPlanner.SceneBlockoutAdapter(manifest.ManifestJson) is not null;
         var prompt = new StringBuilder(currentFrameEdit
             ? BuildCurrentFrameDeltaPrompt(packet.CreativeBrief, bindings)
             : packet.CreativeBrief.Trim());
@@ -559,6 +618,15 @@ public sealed class GenerationOrchestrator(
         {
             prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE CURRENT GENERATED FRAME, NOT THE ORIGINAL SKETCH. Treat it as the visual base for an image edit. Preserve composition, identity, wardrobe, lighting, environment, and all unmentioned details unless the requested change requires otherwise.");
         }
+        else if (composition is not null && sceneBlockout)
+        {
+            prompt.Append("\n\n").Append(SceneBlockoutWording.Composition);
+        }
+        else if (composition is not null && packet.Purpose == GenerationPurpose.NewAngle.ToString())
+        {
+            // The engine sends only the LoRA's sentence; this is the record of the job.
+            prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE PICTURE TO SEE FROM A NEW ANGLE. Keep its subject, identity, wardrobe, setting, light, and rendering; move only the camera.");
+        }
         else if (composition is not null && packet.Purpose == GenerationPurpose.Video.ToString())
         {
             prompt.Append("\n\nTHE COMPOSITION IMAGE IS THE RATIFIED PRODUCTION FIRST FRAME, NOT A SKETCH. Preserve its character identities, wardrobe, styling, lighting, camera, environment, and screen positions. Animate only the restrained motion described above; do not redesign or replace the frame.");
@@ -573,16 +641,21 @@ public sealed class GenerationOrchestrator(
         {
             prompt.Append("\n\nGENERATE THIS AS A NEW FRAME FROM THE SHOT INTENT. There is no composition sketch for this pass. Use the camera guidance, action, approved authorities, and locked constraints to choose clear cinematic blocking. Do not invent changes to world canon merely because a feature is outside the crop.");
         }
-        var videoQuality = VideoQuality.Low; long? videoSeed = null; int? videoWidth = null; int? videoHeight = null; int? deliveryWidth = null; int? deliveryHeight = null; int? videoFramesPerSecond = null; int? videoFrameCount = null;
+        var videoQuality = VideoQuality.Low; long? videoSeed = null; int? videoWidth = null; int? videoHeight = null; int? deliveryWidth = null; int? deliveryHeight = null; int? videoFramesPerSecond = null; int? videoFrameCount = null; string? deliveryColorSpace = null;
+        string? newAnglePrompt = null;
+        BlockoutMotionInput? blockoutMotion = null;
         try
         {
             using var payload = JsonDocument.Parse(manifest.ManifestJson);
             var root = payload.RootElement;
+            if (root.TryGetProperty("newAngle", out var angle) && angle.TryGetProperty("prompt", out var anglePrompt) && anglePrompt.ValueKind == JsonValueKind.String)
+                newAnglePrompt = anglePrompt.GetString();
             if (root.TryGetProperty("projectFormat", out var format))
             {
                 if (format.TryGetProperty("deliveryWidth", out var widthNode) && widthNode.TryGetInt32(out var parsedWidth)) deliveryWidth = parsedWidth;
                 if (format.TryGetProperty("deliveryHeight", out var heightNode) && heightNode.TryGetInt32(out var parsedHeight)) deliveryHeight = parsedHeight;
                 if (format.TryGetProperty("framesPerSecond", out var fpsNode) && fpsNode.TryGetInt32(out var parsedFps)) videoFramesPerSecond = parsedFps;
+                if (format.TryGetProperty("colorSpace", out var colorNode) && colorNode.ValueKind == JsonValueKind.String) deliveryColorSpace = colorNode.GetString();
             }
             if (packet.Purpose == GenerationPurpose.Video.ToString())
             {
@@ -597,7 +670,19 @@ public sealed class GenerationOrchestrator(
             }
         }
         catch (JsonException ex) { throw new GenerationDispatchException("The frozen manifest payload cannot be read.", false, null, ex); }
-        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount);
+        // The blockout take is checked by its frozen hash like every picture;
+        // its cast pictures were resolved with the authorities above.
+        if (BlockoutMotion.Read(manifest.ManifestJson) is { } follow)
+        {
+            if (follow.ReferenceVideo.FramesPerSecond != BlockoutMotion.FramesPerSecond)
+                throw new GenerationDispatchException("The frozen blockout take is not at 24 fps. Prepare the video again; the provider was not called.");
+            var video = await ResolveFrozenVideoAsync(follow.ReferenceVideo.Asset, "blockout take", manifest.ProjectId, cancellationToken);
+            var castIds = follow.Pictures.Where(item => item.ReferenceId is not null).Select(item => item.ReferenceId!).ToArray();
+            if (castIds.Any(id => !referenceImages.Any(item => string.Equals(item.Binding.Id, id, StringComparison.OrdinalIgnoreCase))))
+                throw new GenerationDispatchException("A cast picture in this packet is not among its frozen authorities. Prepare the video again; the provider was not called.");
+            blockoutMotion = new(follow.Prompt, video.Asset, video.Path, castIds);
+        }
+        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace, sceneBlockout, newAnglePrompt, blockoutMotion);
     }
 
     private async Task<ResolvedGenerationManifest> ResolveFrozenManifestAsync(
@@ -679,7 +764,45 @@ public sealed class GenerationOrchestrator(
             referenceImages.Add((binding, image.Asset, image.Path));
         }
 
+        // An end to match binds its start draft ahead of every authority. The
+        // hash-protected packet names it, and its picture is checked like any
+        // other frozen input.
+        if (SceneBlockoutContinuity.Read(manifest.ManifestJson) is { } anchor)
+        {
+            var image = await ResolveFrozenImageAsync(anchor.Image, $"start frame v{anchor.CandidateVersion}", manifest.ProjectId, cancellationToken);
+            referenceImages.Insert(0, (anchor.Binding, image.Asset, image.Path));
+        }
+
         return new(packet, composition, lastFrame, referenceImages, authorityCanon);
+    }
+
+    /// <summary>A frozen video input, checked like a frozen picture: same row, same project, same bytes.</summary>
+    private async Task<ResolvedGenerationImage> ResolveFrozenVideoAsync(
+        FrozenGenerationImageInput frozen, string label, Guid manifestProjectId, CancellationToken cancellationToken)
+    {
+        var current = await db.Assets.AsNoTracking().IgnoreQueryFilters()
+            .SingleOrDefaultAsync(candidate => candidate.Id == frozen.Id, cancellationToken);
+        if (current is null || current.Kind != AssetKind.Video.ToString())
+            throw new GenerationDispatchException($"The frozen {label} video is no longer available. The provider was not called.");
+        if (current.ProjectId != manifestProjectId || current.ProjectId != frozen.ProjectId)
+            throw new GenerationDispatchException($"The frozen {label} video no longer belongs to the prepared project. The provider was not called.");
+        if (!string.Equals(current.ContentHash, frozen.ContentHash, StringComparison.OrdinalIgnoreCase))
+            throw new GenerationDispatchException($"The frozen {label} video row no longer matches its prepared content hash. The provider was not called.");
+        var path = assets.ResolveContentPath(current);
+        if (!File.Exists(path))
+            throw new GenerationDispatchException($"The frozen {label} video file is no longer available. The provider was not called.");
+        await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81_920, FileOptions.Asynchronous | FileOptions.SequentialScan))
+        {
+            var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken)).ToLowerInvariant();
+            if (!string.Equals(actualHash, frozen.ContentHash, StringComparison.OrdinalIgnoreCase))
+                throw new GenerationDispatchException($"The frozen {label} video bytes no longer match their prepared content hash. The provider was not called.");
+        }
+        return new(new AssetRecord
+        {
+            Id = frozen.Id, ProjectId = frozen.ProjectId, Kind = AssetKind.Video.ToString(), OriginalFileName = frozen.OriginalFileName,
+            MimeType = frozen.MimeType, Bytes = frozen.Bytes, Width = frozen.Width, Height = frozen.Height,
+            ContentHash = frozen.ContentHash, StoragePath = current.StoragePath, DisplayName = frozen.DisplayName
+        }, path);
     }
 
     private async Task<ResolvedGenerationImage> ResolveFrozenImageAsync(
@@ -827,10 +950,48 @@ public sealed class GenerationOrchestrator(
 
     private async Task FailAsync(JobRecord job, GenerationManifestRecord? manifest, string error, bool providerCallMade, string? providerRequestId, CancellationToken cancellationToken)
     {
-        job.State = JobState.Failed.ToString(); job.Progress = 100; job.Phase = "Generation failed"; job.Error = error; job.ProviderRequestId = providerRequestId ?? job.ProviderRequestId; job.CompletedAt = timeProvider.GetUtcNow(); job.LastHeartbeatAt = job.CompletedAt;
+        job.State = JobState.Failed.ToString(); job.Progress = 100; job.Phase = "Generation failed"; job.Error = error; job.Warning = null; job.ProviderRequestId = providerRequestId ?? job.ProviderRequestId; job.CompletedAt = timeProvider.GetUtcNow(); job.LastHeartbeatAt = job.CompletedAt;
         if (manifest is not null) { manifest.State = ManifestState.Failed.ToString(); manifest.ProviderCallMade = providerCallMade; }
         AddAudit("GenerationFailed", manifest is null ? "Job" : "GenerationManifest", manifest?.Id.ToString() ?? job.Id.ToString(), new { job.Id, error, providerCallMade, providerRequestId });
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>Imports a BT.709 copy of a Max take. The provider's own file
+    /// stays in the asset store as evidence, and the audit names both.</summary>
+    private async Task<AssetSummary> ConvertForDeliveryAsync(
+        Guid jobId, AssetRecord source, VideoMediaMetadata? metadata, VideoMediaExpectation delivery,
+        GenerationAdapterOutput output, CancellationToken cancellationToken)
+    {
+        if (metadata is null)
+            throw new GenerationDispatchException("The Max render's colour could not be read, so it cannot be delivered in Rec.709.", output.ProviderCallMade, output.ProviderRequestId);
+        var work = Path.Combine(Path.GetTempPath(), "framewright-delivery", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var converted = Path.Combine(work, $"{Path.GetFileNameWithoutExtension(source.OriginalFileName)}-rec709.mp4");
+            var conversion = await videoDeliveryConverter.ConvertToRec709Async(assets.ResolveContentPath(source), metadata, converted, cancellationToken);
+            if (!conversion.Success)
+                throw new GenerationDispatchException($"The Max render could not be delivered in Rec.709. {conversion.Detail}", output.ProviderCallMade, output.ProviderRequestId);
+            var check = await videoMediaProbe.ValidateAsync(converted, delivery, cancellationToken);
+            if (!check.IsValid)
+                throw new GenerationDispatchException($"The Max render did not satisfy its frozen delivery contract after conversion to Rec.709. {check.Detail}", output.ProviderCallMade, output.ProviderRequestId);
+            await using var content = File.OpenRead(converted);
+            var imported = await assets.ImportGeneratedMediaAsync(content, Path.GetFileName(converted), "video/mp4", content.Length, AssetKind.Video, cancellationToken);
+            if (imported.Kind != RepositoryResultKind.Ok || imported.Value is null)
+                throw new GenerationDispatchException(imported.Error ?? "The Rec.709 take failed local validation.", output.ProviderCallMade, output.ProviderRequestId);
+            AddAudit("VideoConvertedForDelivery", "Job", jobId.ToString(), new
+            {
+                jobId, sourceAssetId = source.Id, sourceHash = source.ContentHash, outputAssetId = imported.Value.Id,
+                colorSpace = delivery.ColorSpace, sourceMatrix = metadata.ColorSpace, sourceRange = metadata.ColorRange
+            });
+            return imported.Value;
+        }
+        finally
+        {
+            try { Directory.Delete(work, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private void AddAudit(string type, string targetType, string targetId, object payload) => db.AuditEvents.Add(new AuditEventRecord
@@ -856,7 +1017,7 @@ public sealed class GenerationOrchestrator(
         shot.VideoLastFrameCandidateId = candidate.Id;
     }
 
-    private static JobSummary MapJob(JobRecord x) => new(x.Id, x.ShotId, x.ShotCode, x.Kind, Enum.Parse<JobState>(x.State), x.Progress, x.Phase, x.Backend, x.CreatedAt, x.CompletedAt, x.Error, x.ManifestId, x.AdapterId, x.OutputAssetId, x.OutputAssetId is null ? null : $"/api/assets/{x.OutputAssetId}/content", x.ProviderRequestId, x.Attempt, x.RetryOfJobId, x.LastHeartbeatAt, x.WorkType);
+    private static JobSummary MapJob(JobRecord x) => new(x.Id, x.ShotId, x.ShotCode, x.Kind, Enum.Parse<JobState>(x.State), x.Progress, x.Phase, x.Backend, x.CreatedAt, x.CompletedAt, x.Error, x.ManifestId, x.AdapterId, x.OutputAssetId, x.OutputAssetId is null ? null : $"/api/assets/{x.OutputAssetId}/content", x.ProviderRequestId, x.Attempt, x.RetryOfJobId, x.LastHeartbeatAt, x.WorkType, x.AcknowledgedAt, x.Warning);
 }
 
 public sealed partial class GenerationJobWorker(GenerationJobSignal queue, IServiceScopeFactory scopeFactory, ILogger<GenerationJobWorker> logger) : BackgroundService
@@ -882,6 +1043,8 @@ public sealed partial class GenerationJobWorker(GenerationJobSignal queue, IServ
             // same job afterwards, by the same identity.
             var modelPending = await scope.ServiceProvider.GetRequiredService<ModelGenerationService>().RecoverableJobsAsync(stoppingToken);
             foreach (var jobId in modelPending) await queue.QueueAsync(jobId, stoppingToken);
+            var filmPending = await scope.ServiceProvider.GetRequiredService<FilmExportService>().RecoverableJobsAsync(stoppingToken);
+            foreach (var jobId in filmPending) await queue.QueueAsync(jobId, stoppingToken);
         }
 
         // Always scan once on startup, including when there was no state change
@@ -940,6 +1103,8 @@ public sealed partial class GenerationJobWorker(GenerationJobSignal queue, IServ
                 await scope.ServiceProvider.GetRequiredService<AudioGenerationJobService>().RunAsync(lease.JobId, cancellationToken);
             else if (string.Equals(lease.WorkType, ModelGenerationService.ModelWorkType, StringComparison.Ordinal))
                 await scope.ServiceProvider.GetRequiredService<ModelGenerationService>().RunAsync(lease.JobId, cancellationToken);
+            else if (string.Equals(lease.WorkType, FilmExportService.WorkType, StringComparison.Ordinal))
+                await scope.ServiceProvider.GetRequiredService<FilmExportService>().RunAsync(lease.JobId, cancellationToken);
             else
                 await scope.ServiceProvider.GetRequiredService<GenerationOrchestrator>().RunAsync(lease.JobId, cancellationToken);
 

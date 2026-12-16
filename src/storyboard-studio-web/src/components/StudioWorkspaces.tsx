@@ -1,16 +1,23 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Aperture, ArrowLeft, ArrowRight, BadgeCheck, Check, CircleAlert, Clapperboard, Cpu, Download, Film, ImagePlus, Layers3, Library, LoaderCircle, LockKeyhole, Maximize2, MessageCircle, Minimize2, Music2, Pause, PenLine, Play, Plus, Redo2, RotateCcw, Scan, Sparkles, Trash2, Undo2, Volume2, WandSparkles, X } from 'lucide-react'
+import { Aperture, ArrowLeft, ArrowRight, AudioWaveform, BadgeCheck, Check, CircleAlert, Clapperboard, Cpu, Download, Film, ImagePlus, Layers3, Library, LoaderCircle, LockKeyhole, Maximize2, MessageCircle, Mic, Minimize2, Music2, Pause, PenLine, Play, Plus, Redo2, RotateCcw, Scan, Sparkles, Trash2, Undo2, Volume2, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
+import { canvasToPngBlob } from '../canvasExport'
 import { getSupersededJobIds } from '../jobState'
+import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
+import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
+import { BLOCKOUT_MOTION_ADAPTER, describeBlockoutTake, videoEngines } from '../blockoutMotion'
+import BlockoutContract from './BlockoutContract'
+import CameraMoveEndpoints from './CameraMoveEndpoints'
+import FilmExportDialog from './FilmExportDialog'
 import Artwork from './Artwork'
 import ConfirmDialog from './ConfirmDialog'
 import Dialog from './Dialog'
 import MusicCompositionWorkspace from './MusicCompositionWorkspace'
-import type { AssetPlacementSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus } from '../types'
+import type { AssetPlacementSummary, BlockoutMotionPlanSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
 
 const SketchWorkspace = lazy(() => import('./SketchWorkspace'))
 
-export function BoardWorkspace({ studio, selectedId, initialView, banner, onViewChange, onSelect, onOpen, onCreateShot, onCreateAuthority, onEditAuthority, onOpenLibrary, onChanged }: { studio: StudioSnapshot; selectedId: string; banner?: React.ReactNode; initialView?: 'shots' | 'authorities'; onViewChange?: (view: 'shots' | 'authorities') => void; onSelect: (id: string) => void; onOpen: (id: string) => void; onCreateShot: (image?: File) => void; onCreateAuthority: () => void; onEditAuthority: (reference: ReferenceSummary) => void; onOpenLibrary: () => void; onChanged: (message?: string) => void }) {
+export function BoardWorkspace({ studio, selectedId, initialView, banner, shortcuts, onViewChange, onSelect, onOpen, onCreateShot, onCreateAuthority, onEditAuthority, onOpenLibrary, onChanged }: { studio: StudioSnapshot; selectedId: string; banner?: React.ReactNode; shortcuts: React.ReactNode; initialView?: 'shots' | 'authorities'; onViewChange?: (view: 'shots' | 'authorities') => void; onSelect: (id: string) => void; onOpen: (id: string) => void; onCreateShot: (image?: File) => void; onCreateAuthority: () => void; onEditAuthority: (reference: ReferenceSummary) => void; onOpenLibrary: () => void; onChanged: (message?: string) => void }) {
   const [view, setView] = useState<'shots' | 'authorities'>(initialView ?? 'shots')
   const [fileDragging, setFileDragging] = useState(false)
   const fileDragDepth = useRef(0)
@@ -48,13 +55,14 @@ export function BoardWorkspace({ studio, selectedId, initialView, banner, onView
         </div>
       </div>
     </section>
-    {view === 'shots' && studio.shots.length === 0 ? <EmptyBoard
+    {view === 'shots' && shortcuts}
+    {view === 'shots' && studio.shots.length === 0 ? <EmptyBoard board="shots"
       icon={<Clapperboard />}
       title="No shots in this sequence yet"
       body="Start with a sentence about what happens. You can sketch it, generate it, or drop in an image you already have."
       action={<button type="button" className="primary" onClick={() => onCreateShot()}><Plus size={17} />Add your first shot</button>}
       note="Tip: dropping an image anywhere on this board starts a shot from it." />
-    : view === 'authorities' && studio.references.length === 0 ? <EmptyBoard
+    : view === 'authorities' && studio.references.length === 0 ? <EmptyBoard board="authorities"
       icon={<LockKeyhole />}
       title="No approved references yet"
       body="References are the immutable truth for identity, wardrobe, location, props, and style. Shots cite exact versions of them."
@@ -334,7 +342,7 @@ function ShotBoard({ studio, selectedId, onSelect, onOpen, onCreateShot, onChang
             <div className="shot-thumb">
               <ShotArtwork shot={shot} label={`${shot.code} ${shot.title}`} />
               <div className="safe-frame" />
-              {job && <div className="shot-job" role="status"><LoaderCircle className="spin" size={13} />{job.phase}</div>}
+              {job && <div className={`shot-job${job.warning ? ' has-warning' : ''}`} role="status">{job.warning ? <CircleAlert size={13} /> : <LoaderCircle className="spin" size={13} />}{job.phase}</div>}
               {failed && <div className="shot-job failed"><CircleAlert size={13} />Generation failed</div>}
             </div>
 
@@ -400,8 +408,9 @@ function DeleteShotDialog({ shot, busy, onCancel, onConfirm }: { shot: ShotSumma
 
 /** Empty states say what the surface is for and when it becomes usable, rather
  *  than leaving a blank grid that reads as a loading failure. */
-function EmptyBoard({ icon, title, body, note, action }: { icon: React.ReactNode; title: string; body: string; note?: string; action?: React.ReactNode }) {
-  return <section className="empty-board" data-testid="empty-board">
+function EmptyBoard({ board, icon, title, body, note, action }: { board: 'shots' | 'authorities'; icon: React.ReactNode; title: string; body: string; note?: string; action?: React.ReactNode }) {
+  return <section className="empty-board" data-testid="empty-board" role="tabpanel"
+    id={board === 'shots' ? 'shot-board-panel' : 'authority-board-panel'} aria-labelledby={board + '-board-tab'}>
     <div className="empty-board-icon">{icon}</div>
     <h2>{title}</h2>
     <p>{body}</p>
@@ -452,14 +461,16 @@ function CameraGuide({ value, disabled, onChange }: { value: string; disabled: b
   </div>
 }
 
-export function ShotWorkspace({ studio, shot, comments, references, tool, setTool, directorMode, onDirectorMode, onOpenSetup, setupRevision, onDisplayedRevision, onAddComment, onMoveComment, onResolveReferencePin, onRatify, onOpenReview, onOpenAssets, onEdit, onShotSaved, onShotContractSaved, onCandidatesChanged, onJobQueued, onAskCodex, codexBusy, generationBusy, activeJob, implementationRequest, onImplementationConsumed, sketchLaunch, onSketchLaunchConsumed }: {
+export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comments, references, tool, setTool, directorMode, onDirectorMode, onOpenSetup, setupRevision, onDisplayedRevision, onAddComment, onMoveComment, onResolveReferencePin, onRatify, onOpenReview, onOpenAssets, onOpenScene, onEdit, onShotSaved, onShotContractSaved, onCandidatesChanged, onJobQueued, onAskCodex, codexBusy, generationBusy, activeJob, implementationRequest, onImplementationConsumed, sketchLaunch, onSketchLaunchConsumed }: {
   studio: StudioSnapshot; shot: ShotSummary; comments: CommentSummary[]; references: ReferenceSummary[];
   tool: 'select' | 'draw' | 'comment'; setTool: (tool: 'select' | 'draw' | 'comment') => void;
   directorMode: boolean; onDirectorMode: (directorMode: boolean) => void;
+  videoLaunch?: { shot: string; asset: string }
+  onVideoConsumed: () => void
   /** Opens Production setup; `setupRevision` changes whenever setup state may have. */
   onOpenSetup: () => void; setupRevision: unknown;
   onDisplayedRevision: (revision: { shotId: string; version: number; archived: boolean }) => void;
-  onAddComment: (x: number, y: number, reference?: ReferenceSummary) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveReferencePin: (id: string) => void; onRatify: () => void; onOpenReview: (candidateId?: string) => void; onOpenAssets: () => void; onEdit: () => void; onShotSaved: (shot: ShotSummary) => void; onShotContractSaved: (shot: ShotSummary, message: string) => void; onCandidatesChanged: (message: string) => Promise<void>; onJobQueued: () => void; onAskCodex: () => void; codexBusy: boolean; generationBusy: boolean; activeJob?: JobSummary; implementationRequest?: { id: number; direction: string }; onImplementationConsumed: () => void; sketchLaunch?: { id: number; prompt?: string; route?: 'fast' | 'precision'; underlayAssetId?: string }; onSketchLaunchConsumed: () => void
+  onAddComment: (x: number, y: number, reference?: ReferenceSummary) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveReferencePin: (id: string) => void; onRatify: () => void; onOpenReview: (candidateId?: string) => void; onOpenAssets: () => void; onOpenScene?: (sceneId: string) => void; onEdit: () => void; onShotSaved: (shot: ShotSummary) => void; onShotContractSaved: (shot: ShotSummary, message: string) => void; onCandidatesChanged: (message: string) => Promise<void>; onJobQueued: () => void; onAskCodex: () => void; codexBusy: boolean; generationBusy: boolean; activeJob?: JobSummary; implementationRequest?: { id: number; direction: string }; onImplementationConsumed: () => void; sketchLaunch?: { id: number; prompt?: string; route?: 'fast' | 'precision'; underlayAssetId?: string }; onSketchLaunchConsumed: () => void
 }) {
   const [tab, setTab] = useState<'intent' | 'refs' | 'rules' | 'media'>('intent')
   const [canvasMode, setCanvasMode] = useState<'frame' | 'sketch'>('frame')
@@ -477,9 +488,19 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
   const [sketchPurpose, setSketchPurpose] = useState<'Draft' | 'Final'>('Draft')
   const [candidates, setCandidates] = useState<CandidateVersionSummary[]>([])
   const [videoOpen, setVideoOpen] = useState(false)
+  useEffect(() => {
+    if (videoLaunch?.shot !== shot.id) return
+    if (videoLaunch.asset === shot.currentAssetId && shot.stage === 'Draft') setVideoOpen(true)
+    onVideoConsumed()
+  }, [videoLaunch, onVideoConsumed, shot.id, shot.currentAssetId, shot.stage])
   const [finalOpen, setFinalOpen] = useState(false)
   const [repairAudit, setRepairAudit] = useState<ShotVisualAuditSummary>()
   const [lastFrameOpen, setLastFrameOpen] = useState(false)
+  // The motion words for the camera move the artist just set up, so the next
+  // video brief describes the same move the endpoints encode. They apply only
+  // while those exact endpoints are still the selected ones.
+  const [cameraMove, setCameraMove] = useState<{ first?: string; last?: string; brief: string }>()
+  const cameraMoveHint = cameraMove && cameraMove.first === shot.videoFirstFrameCandidateId && cameraMove.last === shot.videoLastFrameCandidateId ? cameraMove.brief : undefined
   const [markupReady, setMarkupReady] = useState(false)
   const [intentDraft, setIntentDraft] = useState({ description: shot.description, action: shot.action, camera: shot.camera })
   const [intentSaving, setIntentSaving] = useState(false)
@@ -705,7 +726,9 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
     if (!latestVideoTake || currentVideoQuality === 'Max' || videoPromoting || generationBusy) return
     setVideoPromoting(true); setQuickGenerationError(undefined)
     try {
-      await studioApi.promoteVideoTake(shot.id, latestVideoTake.id, shot.version)
+      // A take that followed the blockout is rendered at Max by the same engine;
+      // the ordinary H3 engine would ignore its take, and the server refuses it.
+      await studioApi.promoteVideoTake(shot.id, latestVideoTake.id, shot.version, latestVideoTake.adapterId === BLOCKOUT_MOTION_ADAPTER ? BLOCKOUT_MOTION_ADAPTER : undefined)
       onJobQueued()
     } catch (error) { setQuickGenerationError(error instanceof Error ? error.message : 'Could not promote this take to max quality.') }
     finally { setVideoPromoting(false) }
@@ -725,7 +748,7 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
       throw error
     } finally { setEndpointBusy(false) }
   }
-  if (canvasMode === 'sketch') return <Suspense fallback={<main className="workspace workspace-loading" role="status"><LoaderCircle className="spin" /><p>Opening composition lab</p></main>}><SketchWorkspace key={`${shot.id}-${sketchPurpose}`} shot={shot} references={references} purpose={sketchPurpose} launch={sketchLaunch} onLaunchConsumed={onSketchLaunchConsumed} onOpenFrame={() => setCanvasMode('frame')} onJobQueued={onJobQueued} /></Suspense>
+  if (canvasMode === 'sketch') return <Suspense fallback={<main className="workspace workspace-loading" role="status"><LoaderCircle className="spin" /><p>Opening composition lab</p></main>}><SketchWorkspace key={`${shot.id}-${sketchPurpose}`} shot={shot} references={references} purpose={sketchPurpose} launch={sketchLaunch} deliveryAspect={studio.project.deliveryWidth / studio.project.deliveryHeight} onLaunchConsumed={onSketchLaunchConsumed} onOpenFrame={() => setCanvasMode('frame')} onJobQueued={onJobQueued} /></Suspense>
   return <main className={`workspace shot-workspace${directorMode ? ' director-mode' : ''}`} data-testid="shot-workspace" style={{
     '--project-aspect': `${studio.project.deliveryWidth} / ${studio.project.deliveryHeight}`,
     // Full view fits the frame to whichever container edge binds first, so the
@@ -790,6 +813,7 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
           {intentError && <p className="form-error" role="alert">{intentError}</p>}
           <div className={`intent-edit-actions ${intentDirty ? 'visible' : ''}`} aria-live="polite"><span>{archivedPreview ? 'Archived contract is read-only' : intentDirty ? 'Unsaved intent changes' : 'Intent is saved'}</span><button className="secondary compact" onClick={resetIntent} disabled={!intentDirty || intentSaving || archivedPreview}>Reset</button><button className="primary compact" onClick={() => void saveIntent()} disabled={!intentDirty || intentSaving || generationBusy || archivedPreview}>{intentSaving ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />}{intentSaving ? 'Saving…' : 'Save intent'}</button></div>
           <button className="codex-note" onClick={onAskCodex} disabled={codexBusy || archivedPreview}><Sparkles size={17} /><span><strong>{codexBusy ? 'Codex is reviewing…' : archivedPreview ? 'Promote before refining' : 'Ask Codex to refine the shot'}</strong><small>{archivedPreview ? 'Codex actions apply only to the live working head' : 'Directing, pacing, camera language'}</small></span><ArrowRight size={16} /></button>
+          <BlockoutContract shotId={shot.id} shotVersion={shot.version} references={studio.references} onQueued={onJobQueued} onOpenScene={onOpenScene} />
         </>}
         {tab === 'refs' && <>
           {archivedPreview && <ArchivedContractNotice version={displayedVersion} />}
@@ -811,7 +835,7 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
           <div className="generation-state"><StageBadge shot={shot} /><span>v{shot.version} · {shot.openComments} open notes</span></div>
           {draftWorkflow && ((!activeJob && shot.stage === 'Sketch') || activeJob?.adapterId === 'comfyui-fast-draft') && <div className={`workflow-badge ${activeJob ? 'running' : ''}`} title={draftWorkflow.summary}><Cpu size={15} /><span><small>Fast local workflow</small><strong>{draftWorkflow.name}</strong></span><em>{draftWorkflow.mode}</em></div>}
           {activeJob?.adapterId === 'codex-imagegen' && <div className="workflow-badge running" title="High-fidelity image generation through your Codex ChatGPT login"><Sparkles size={15} /><span><small>Precision image engine</small><strong>Codex ImageGen</strong></span><em>ChatGPT login</em></div>}
-          {activeJob && <div className="active-job-note" role="status"><LoaderCircle className="spin" size={14} />{activeJob.phase}</div>}
+          {activeJob && <div className={`active-job-note${activeJob.warning ? ' has-warning' : ''}`} role="status">{activeJob.warning ? <CircleAlert size={14} /> : <LoaderCircle className="spin" size={14} />}{activeJob.phase}</div>}
           {shot.stage === 'Sketch' && <p className="inspector-footnote">Generate from the description now, or add a sketch when composition needs tighter control.</p>}
           {shot.stage === 'Sketch' ? <div className="generation-action-stack initial-draft-actions"><button className="primary" onClick={() => void generateInitialDraft('comfyui-fast-draft')} disabled={generationBusy || Boolean(quickGenerating) || engineBlocked('comfyui-fast-draft')}><WandSparkles size={18} />{quickGenerating === 'comfyui-fast-draft' ? 'Starting ComfyUI…' : 'Generate fast draft'}</button><button className="secondary" onClick={() => void generateInitialDraft('codex-imagegen')} disabled={generationBusy || Boolean(quickGenerating) || engineBlocked('codex-imagegen')}><Sparkles size={17} />{quickGenerating === 'codex-imagegen' ? 'Starting Codex ImageGen…' : 'Generate with Codex'}</button></div>
             : shot.stage === 'Video' && latestVideoTake ? <div className="video-take-actions"><div className="video-quality-status"><Film size={16} /><span><strong>{currentVideoQuality ?? 'Low'} quality take</strong><small>{currentVideoQuality === 'Max' ? shot.approval === 'Ratified' ? 'Immutable production video · approved' : 'Maximum production pass ready for approval' : 'Review motion, then promote this exact take or try another pass'}</small></span></div>{currentVideoQuality === 'Max' ? shot.approval === 'Ratified' ? <button className="primary" disabled><BadgeCheck size={18} />Max video approved</button> : <button className="primary" onClick={onRatify} disabled={generationBusy}><BadgeCheck size={18} />Approve max video</button> : <button className="primary" onClick={() => void promoteLatestVideo()} disabled={generationBusy || videoPromoting}><WandSparkles size={18} />{videoPromoting ? 'Promoting to max…' : `Promote ${currentVideoQuality ?? 'Low'} take to Max`}</button>}<button className="secondary" onClick={() => setVideoOpen(true)} disabled={generationBusy || videoPromoting}><Film size={17} />Generate another pass</button></div>
@@ -838,17 +862,19 @@ export function ShotWorkspace({ studio, shot, comments, references, tool, setToo
     {draftToDelete && <ConfirmDialog title={`Delete draft v${draftToDelete.version}?`} confirmLabel={`Delete v${draftToDelete.version}`} busy={candidateBusy} onCancel={() => setDraftToDelete(undefined)} onConfirm={() => void deleteCandidate(draftToDelete.id)}>
       <p>This removes draft <strong>v{draftToDelete.version}</strong> and its notes from this shot's version history. The current version is not affected.</p>
     </ConfirmDialog>}
-    {videoOpen && <VideoGenerationDialog shot={shot} project={studio.project} onSaveEndpoints={saveVideoEndpoints} onClose={() => setVideoOpen(false)} onQueued={() => { setVideoOpen(false); onJobQueued() }} />}
-    {lastFrameOpen && <LastFrameCreationDialog shot={shot} candidates={candidates} referenceCount={references.length} onClose={() => setLastFrameOpen(false)} onQueued={() => { setLastFrameOpen(false); onJobQueued() }} />}
+    {videoOpen && <VideoGenerationDialog shot={shot} project={studio.project} motionHint={cameraMoveHint} onSaveEndpoints={saveVideoEndpoints} onClose={() => setVideoOpen(false)} onQueued={() => { setVideoOpen(false); onJobQueued() }} />}
+    {lastFrameOpen && <LastFrameCreationDialog shot={shot} candidates={candidates} referenceCount={references.length} deliveryAspect={studio.project.deliveryWidth / studio.project.deliveryHeight} onClose={() => setLastFrameOpen(false)} onQueued={() => { setLastFrameOpen(false); onJobQueued() }}
+      onCameraMove={async (saved, brief) => { onShotSaved(saved); setCandidates(await studioApi.candidates(shot.id)); setCameraMove({ first: saved.videoFirstFrameCandidateId, last: saved.videoLastFrameCandidateId, brief }); setLastFrameOpen(false) }} />}
     {feedbackRequest !== undefined && <FeedbackRegenerationDialog shot={shot} comments={comments} references={references} initialDirection={feedbackRequest} markupGuide={markupGuide.current} compositionGuide={compositionGuide.current} onClose={() => setFeedbackRequest(undefined)} onQueued={() => { setFeedbackRequest(undefined); onJobQueued() }} />}
   </main>
 }
 
-function MusicLibraryDialog({ jobs, framesPerSecond, onClose, onPlaced, onJobQueued }: { jobs: JobSummary[]; framesPerSecond: number; onClose: () => void; onPlaced: () => void; onJobQueued: (job: JobSummary) => void }) {
+export function MusicLibraryDialog({ jobs, framesPerSecond, onClose, onPlaced, onJobQueued }: { jobs: JobSummary[]; framesPerSecond: number; onClose: () => void; onPlaced: () => void; onJobQueued: (job: JobSummary) => void }) {
+  const [localEditor, setLocalEditor] = useState(() => new URLSearchParams(window.location.search).get('music') === 'local')
   return <Dialog className="edit-dialog music-library music-composition-dialog" onClose={onClose} labelledBy="music-library-title">
-      <header><div><p className="eyebrow">Editorial audio</p><h2 id="music-library-title">Music composition <em className="preview-tag">YuE2</em></h2></div><button onClick={onClose} aria-label="Close music composition">×</button></header>
+      <header><div><p className="eyebrow">Editorial audio</p><h2 id="music-library-title">Music composition <em className="preview-tag">{localEditor ? 'Local instruments' : 'YuE2'}</em></h2></div><button onClick={onClose} aria-label="Close music composition">×</button></header>
       <div className="edit-dialog-body music-library-body" data-testid="music-library">
-        <MusicCompositionWorkspace jobs={jobs} framesPerSecond={framesPerSecond} onPlaced={onPlaced} onJobQueued={onJobQueued} />
+        <MusicCompositionWorkspace localEditor={localEditor} setLocalEditor={setLocalEditor} jobs={jobs} framesPerSecond={framesPerSecond} onPlaced={onPlaced} onJobQueued={onJobQueued} />
       </div>
   </Dialog>
 }
@@ -1072,11 +1098,14 @@ function VideoEndpointStrip({ shot, candidates, busy, error, onChange, onView, o
   </section>
 }
 
-function LastFrameCreationDialog({ shot, candidates, referenceCount, onClose, onQueued }: { shot: ShotSummary; candidates: CandidateVersionSummary[]; referenceCount: number; onClose: () => void; onQueued: () => void }) {
+function LastFrameCreationDialog({ shot, candidates, referenceCount, deliveryAspect, onClose, onQueued, onCameraMove }: { shot: ShotSummary; candidates: CandidateVersionSummary[]; referenceCount: number; deliveryAspect: number; onClose: () => void; onQueued: () => void; onCameraMove: (saved: ShotSummary, brief: string) => Promise<void> }) {
   const imageCandidates = candidates.filter(candidate => candidate.assetId && candidate.assetUrl && candidate.stage !== 'Video')
   const start = imageCandidates.find(candidate => candidate.id === shot.videoFirstFrameCandidateId)
     ?? imageCandidates.find(candidate => candidate.isCurrent)
     ?? imageCandidates.find(candidate => candidate.approval === 'Ratified')
+  // A camera move frames the live picture, not an earlier window of it.
+  const cameraSource = imageCandidates.find(candidate => candidate.isCurrent) ?? start
+  const [mode, setMode] = useState<'moment' | 'camera'>('moment')
   const [direction, setDirection] = useState(`By the end of the shot: ${shot.action} Keep the same camera setup and visual continuity unless the action requires a deliberate change.`)
   const [adapterId, setAdapterId] = useState('comfyui-fast-draft')
   const [sketchRevision, setSketchRevision] = useState<number>()
@@ -1140,7 +1169,12 @@ function LastFrameCreationDialog({ shot, candidates, referenceCount, onClose, on
   }
   return <Dialog className="modal-backdrop route-backdrop" onClose={onClose} labelledBy="last-frame-title" initialFocus="textarea">
     <section className="route-modal last-frame-modal">
-      <header><div><p className="eyebrow">Copy with directions</p><h2 id="last-frame-title">Create Last Frame</h2></div><button onClick={onClose} aria-label="Close Last Frame creator">×</button></header>
+      <header><div><p className="eyebrow">{mode === 'camera' ? 'Two windows of one image' : 'Copy with directions'}</p><h2 id="last-frame-title">Create Last Frame</h2></div><button onClick={onClose} aria-label="Close Last Frame creator">×</button></header>
+      <div className="last-frame-mode" role="radiogroup" aria-label="How the shot ends">
+        <button type="button" role="radio" aria-checked={mode === 'moment'} className={mode === 'moment' ? 'selected' : ''} onClick={() => setMode('moment')}><strong>Generate a later moment</strong><small>The action moves on; an image engine draws the end</small></button>
+        <button type="button" role="radio" aria-checked={mode === 'camera'} className={mode === 'camera' ? 'selected' : ''} disabled={!cameraSource} onClick={() => setMode('camera')}><strong>Move the camera</strong><small>Push in, truck or crane across this image · no generation</small></button>
+      </div>
+      {mode === 'camera' && cameraSource ? <CameraMoveEndpoints shot={shot} source={cameraSource} aspect={deliveryAspect} onCancel={onClose} onCreated={onCameraMove} /> : <>
       <div className="route-modal-body">
         <div className="feedback-source last-frame-source"><div>{start ? <CandidateArtwork candidate={start} fallbackVariant={shot.visualVariant} /> : <ShotArtwork shot={shot} muted />}<span>Start Frame · {start ? `v${start.version}` : 'unavailable'}</span></div><div><strong>Describe only what changes by the end</strong><p>Framewright carries the source image, style, camera, crop, {referenceCount} {referenceCount === 1 ? 'authority' : 'authorities'}, and every locked rule. The result becomes the selected working Last Frame automatically.</p></div></div>
         <label><span>What is different at the end?</span><textarea aria-label="Last Frame directions" maxLength={2500} value={direction} onChange={event => { setDirection(event.target.value); setRefinement(undefined) }} /></label>
@@ -1157,15 +1191,20 @@ function LastFrameCreationDialog({ shot, candidates, referenceCount, onClose, on
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
       <footer><button className="secondary" onClick={onClose}>Cancel</button><button className="primary feedback-regenerate-action" disabled={busy || refining || !ready} onClick={() => void generate()}>{refining ? 'Codex is refining…' : busy ? 'Creating Last Frame…' : ready ? `${autoRefine && !refinement ? 'Refine & generate' : 'Generate Last Frame'} with ${selected?.name ?? 'selected engine'}` : sketchRevision === undefined ? 'Loading continuity…' : `${selected?.name ?? 'Image engine'} needs setup`}<ArrowRight size={16} /></button></footer>
+      </>}
     </section>
   </Dialog>
 }
 
 function GenerationPacketProof({ summary }: { summary?: GenerationPreflightSummary }) {
+  const proof = useRef<HTMLDetailsElement>(null)
+  // A blocking check is the reason Generate is unavailable, and it usually
+  // lands below the fold of a long dialog. Bring it into view.
+  useEffect(() => { if (summary && !summary.ready) proof.current?.scrollIntoView({ block: 'nearest' }) }, [summary])
   if (!summary) return null
   const visual = summary.references.filter(reference => reference.willBindVisually).length
   const review = summary.checks.filter(check => check.state === 'Review').length
-  return <details className={`generation-packet-proof ${summary.ready ? 'ready' : 'blocked'}`} open={!summary.ready}>
+  return <details ref={proof} className={`generation-packet-proof ${summary.ready ? 'ready' : 'blocked'}`} open={!summary.ready}>
     <summary><span><strong>{summary.ready ? 'Generation packet verified' : 'Generation packet needs attention'}</strong><small>{summary.workflowName} · {visual}/{summary.references.length} visual references · {summary.deliveryWidth} × {summary.deliveryHeight} · {summary.colorSpace}</small></span><em>{summary.ready ? review ? `${review} review` : 'Ready' : 'Blocked'}</em></summary>
     <div>{summary.checks.map(check => <p key={`${check.state}-${check.title}`} className={`state-${check.state.toLowerCase()}`}><span>{check.state === 'Pass' ? <Check size={14} /> : <CircleAlert size={14} />}</span><span><strong>{check.title}</strong><small>{check.detail}</small></span></p>)}</div>
   </details>
@@ -1319,8 +1358,10 @@ function FeedbackRegenerationDialog({ shot, comments, references, initialDirecti
   </Dialog>
 }
 
-function VideoGenerationDialog({ shot, project, onSaveEndpoints, onClose, onQueued }: { shot: ShotSummary; project: StudioSnapshot['project']; onSaveEndpoints: (firstFrameCandidateId?: string, lastFrameCandidateId?: string) => Promise<void>; onClose: () => void; onQueued: () => void }) {
-  const [brief, setBrief] = useState(`${shot.action} Preserve the selected composition and camera: ${shot.camera}. Design a stable opening and a clean landing; prioritize believable motion over forcing an incompatible endpoint.`)
+function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onClose, onQueued }: { shot: ShotSummary; project: StudioSnapshot['project']; motionHint?: string; onSaveEndpoints: (firstFrameCandidateId?: string, lastFrameCandidateId?: string) => Promise<void>; onClose: () => void; onQueued: () => void }) {
+  const [brief, setBrief] = useState(motionHint
+    ? `${motionHint} ${shot.action} Keep subjects, lighting and style identical between the two endpoints; the camera does the moving.`
+    : `${shot.action} Preserve the selected composition and camera: ${shot.camera}. Design a stable opening and a clean landing; prioritize believable motion over forcing an incompatible endpoint.`)
   const [quality, setQuality] = useState<Exclude<VideoQuality, 'Max'>>('Low')
   const [takeId] = useState(() => crypto.randomUUID())
   const [candidates, setCandidates] = useState<CandidateVersionSummary[]>([])
@@ -1333,18 +1374,46 @@ function VideoGenerationDialog({ shot, project, onSaveEndpoints, onClose, onQueu
   const [selectedAdapter, setSelectedAdapter] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [pairs, setPairs] = useState<SceneBlockoutPairSummary[]>([])
+  const [pairIndex, setPairIndex] = useState(0)
+  // Follow blockout motion: the take, not an end frame, decides where the shot goes.
+  const [follow, setFollow] = useState(false)
+  const [motionPlan, setMotionPlan] = useState<BlockoutMotionPlanSummary>()
   useEffect(() => {
+    // A shot with no blockout pair, or a pair that cannot be read, simply offers none.
+    void studioApi.blockoutPairs(shot.id).then(setPairs, () => setPairs([]))
     void Promise.all([studioApi.generationAdapters(), studioApi.candidates(shot.id)])
       .then(([items, versions]) => {
         const compatible = items.filter(item => item.purposes.includes('Video'))
         setAdapters(compatible)
-        setSelectedAdapter(compatible.find(item => item.canDispatch)?.id ?? compatible[0]?.id)
+        const ordinary = videoEngines(compatible, false)
+        setSelectedAdapter(ordinary.find(item => item.canDispatch)?.id ?? ordinary[0]?.id)
         const imageVersions = versions.filter(item => item.assetId && item.assetUrl && item.stage !== 'Video')
         setCandidates(imageVersions)
         setFirstFrameCandidateId(current => current ?? imageVersions.find(item => item.isCurrent)?.id ?? imageVersions.find(item => item.approval === 'Ratified')?.id)
       })
       .catch(reason => setError(reason instanceof Error ? reason.message : 'Could not load the shot endpoints.'))
   }, [shot.id])
+  useEffect(() => {
+    if (!follow) { setMotionPlan(undefined); return }
+    let live = true
+    setMotionPlan(undefined)
+    studioApi.blockoutMotionPlan(shot.id, firstFrameCandidateId).then(
+      plan => { if (live) setMotionPlan(plan) },
+      reason => { if (live) setError(reason instanceof Error ? reason.message : 'Could not read the blockout take.') })
+    return () => { live = false }
+  }, [follow, shot.id, firstFrameCandidateId])
+  const motionEngine = adapters.find(item => item.id === BLOCKOUT_MOTION_ADAPTER)
+  // Offered only once the artist turns it on in Production setup.
+  const offerFollow = Boolean(motionEngine && motionEngine.state !== 'Protected')
+  const listedEngines = videoEngines(adapters, follow)
+  const chooseFollow = (next: boolean) => {
+    const engines = videoEngines(adapters, next)
+    setFollow(next)
+    setSelectedAdapter(engines.find(item => item.canDispatch)?.id ?? engines[0]?.id)
+    setManifest(undefined)
+    setPreflight(undefined)
+  }
   const firstCandidate = candidates.find(item => item.id === firstFrameCandidateId)
   const firstAssetId = firstCandidate?.assetId ?? shot.currentAssetId
   const lastCandidates = candidates.filter(item => item.assetId !== firstAssetId)
@@ -1364,7 +1433,24 @@ function VideoGenerationDialog({ shot, project, onSaveEndpoints, onClose, onQueu
     setManifest(undefined)
     setPreflight(undefined)
   }
-  const prepare = async () => { setBusy(true); setError(undefined); try { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); const prepared = await studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }); setManifest(prepared); if (selectedAdapter) setPreflight(await studioApi.generationPreflight(prepared.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
+  // Pairs whose two drafts are both still image versions of this shot.
+  const usablePairs = pairs.filter(pair => [pair.startCandidateId, pair.endCandidateId].every(id => candidates.some(item => item.id === id)))
+  const pair = usablePairs[Math.min(pairIndex, usablePairs.length - 1)]
+  // Fills in the form only; the endpoint check stays for the artist to tick.
+  const useBlockoutPair = () => {
+    if (!pair) return
+    const filled = blockoutPairEndpoints(pair, candidates)
+    setFirstFrameCandidateId(filled.firstFrameCandidateId)
+    setLastFrameCandidateId(filled.lastFrameCandidateId)
+    setBrief(filled.motionBrief)
+    setConfirmed(false)
+    setManifest(undefined)
+    setPreflight(undefined)
+  }
+  const prepare = async () => { setBusy(true); setError(undefined); try { const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (selectedAdapter) setPreflight(await studioApi.generationPreflight(prepared.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
+  // After a blocked check (a model file ComfyUI lacks, say) the artist fixes
+  // it outside Framewright and asks again; the frozen packet is unchanged.
+  const recheck = async () => { if (!manifest || !selectedAdapter) return; setBusy(true); setError(undefined); try { setPreflight(await studioApi.generationPreflight(manifest.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not check the video packet again.') } finally { setBusy(false) } }
   const dispatch = async () => { if (!manifest || !selectedAdapter) return; setBusy(true); setError(undefined); try { const proof = await studioApi.generationPreflight(manifest.id, selectedAdapter); setPreflight(proof); if (!proof.ready) throw new Error(proof.checks.filter(check => check.state === 'Block').map(check => check.detail).join(' ')); await studioApi.dispatchManifest(manifest.id, manifest.manifestHash, selectedAdapter); onQueued() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not dispatch the video packet.'); setBusy(false) } }
   const selected = adapters.find(item => item.id === selectedAdapter)
   const hasFirstFrame = Boolean(firstAssetId)
@@ -1373,9 +1459,20 @@ function VideoGenerationDialog({ shot, project, onSaveEndpoints, onClose, onQueu
   return <Dialog className="edit-dialog video-generation-dialog" onClose={onClose} labelledBy="video-generation-title">
     <header><div><p className="eyebrow">Shot endpoints to motion</p><h2 id="video-generation-title">Generate {shot.code} video</h2></div><button onClick={onClose} aria-label="Close video generator">×</button></header>
     <div className="edit-dialog-body">
-      <div className="video-endpoint-intro"><Film size={17} /><span><strong>MiniMax H3 · {qualityProfile.label} · {Math.max(1, Math.round(shot.durationFrames / project.framesPerSecond))} seconds</strong><small>{qualityProfile.detail} Any selected image revision can start the shot; an ending frame remains optional.</small></span></div>
+      <div className="video-endpoint-intro"><Film size={17} /><span><strong>MiniMax H3 · {qualityProfile.label} · {Math.max(1, Math.round(shot.durationFrames / project.framesPerSecond))} seconds</strong><small>{qualityProfile.detail} {follow ? 'The blockout take sets the motion, so there is no end frame.' : 'Any selected image revision can start the shot; an ending frame remains optional.'}</small></span></div>
       <div className="project-format-banner"><LockKeyhole size={16} /><span><strong>Project delivery · {project.deliveryWidth} × {project.deliveryHeight}</strong><small>{project.aspectRatio} · {project.framesPerSecond}fps · every Max take uses this exact canvas</small></span></div>
       <div className="video-quality-picker" role="radiogroup" aria-label="Video quality pass">{(Object.keys(VIDEO_QUALITY_PROFILES) as Exclude<VideoQuality, 'Max'>[]).map(value => { const item = VIDEO_QUALITY_PROFILES[value]; const canvas = videoProxyCanvas(project.deliveryWidth, project.deliveryHeight, value); return <button type="button" role="radio" aria-checked={quality === value} className={quality === value ? 'selected' : ''} key={value} onClick={() => { setQuality(value); setManifest(undefined) }}><span><strong>{value}</strong><small>{canvas.width} × {canvas.height}{value === 'High' ? ` → ${project.deliveryWidth} × ${project.deliveryHeight}` : ' proxy'}</small></span><em>{item.cost}</em></button> })}</div>
+      {offerFollow && <div className="video-follow-motion" data-testid="video-follow-motion">
+        <label className="video-follow-toggle"><input type="checkbox" checked={follow} onChange={event => chooseFollow(event.target.checked)} /><span><strong>Follow the animated blockout take (experimental)</strong><small>H3 takes the camera move, timing and blocking from the shot&apos;s blockout take, and its look from the start frame. The take decides where the shot lands, so there is no end frame.</small></span></label>
+        {follow && <FollowBlockoutPlan plan={motionPlan} />}
+      </div>}
+      {pair && !follow && <div className="video-blockout-pair" data-testid="video-blockout-pair">
+        <span><strong>Blockout pair · {describeBlockoutPair(pair)}</strong><small>A start draft and the end rendered to match it. Using it fills in both frames and a brief of what moved between their stills; you review both before anything is prepared.</small></span>
+        <button type="button" className="secondary compact" onClick={useBlockoutPair}>Use blockout pair</button>
+        {usablePairs.length > 1 && <select aria-label="Blockout pair" value={usablePairs.indexOf(pair)} onChange={event => setPairIndex(Number(event.target.value))}>
+          {usablePairs.map((item, index) => <option key={item.endCandidateId} value={index}>{describeBlockoutPair(item)}</option>)}
+        </select>}
+      </div>}
       <div className="video-anchor-row">
         <div className="video-anchor-card">
           <span>START FRAME · REQUIRED</span>
@@ -1383,24 +1480,40 @@ function VideoGenerationDialog({ shot, project, onSaveEndpoints, onClose, onQueu
           <small className="endpoint-resolution">{firstCandidate?.width && firstCandidate.height ? `Source ${firstCandidate.width} × ${firstCandidate.height}` : 'Current image source'} · center-cropped to {proxyCanvas.width} × {proxyCanvas.height}</small>
           <label>Start on<select aria-label="Start frame" value={firstFrameCandidateId ?? ''} onChange={event => chooseFirst(event.target.value)}><option value="" disabled={!shot.currentAssetId}>{shot.currentAssetId ? `Current frame · v${shot.version}${shot.approval === 'Ratified' ? ' · approved' : ' · working'}` : `Current frame unavailable · v${shot.version}`}</option>{candidates.filter(item => !item.isCurrent).map(item => <option key={item.id} value={item.id}>Shot revision v{item.version} · {item.stage}{item.approval === 'Ratified' ? ' · approved' : ' · working'}</option>)}</select></label>
         </div>
-        <div className={`video-anchor-card ${lastCandidate ? '' : 'optional-anchor'}`}>
+        {!follow && <div className={`video-anchor-card ${lastCandidate ? '' : 'optional-anchor'}`}>
           <span>END FRAME · OPTIONAL</span>
           {lastCandidate ? <CandidateArtwork candidate={lastCandidate} fallbackVariant={shot.visualVariant} /> : <div className="endpoint-empty"><Film size={24} /><strong>Motion-only ending</strong><small>Let motion settle naturally without forcing a second image.</small></div>}
           {lastCandidate && <small className="endpoint-resolution">Source {lastCandidate.width ?? '?'} × {lastCandidate.height ?? '?'} · center-cropped to {proxyCanvas.width} × {proxyCanvas.height}</small>}
           <label>Land on<select aria-label="End frame" value={lastFrameCandidateId ?? ''} onChange={event => chooseLast(event.target.value)}><option value="">No fixed end frame</option>{lastCandidates.map(item => <option key={item.id} value={item.id}>Shot revision v{item.version} · {item.stage}{item.approval === 'Ratified' ? ' · approved' : ' · working'}</option>)}</select></label>
-        </div>
+        </div>}
       </div>
-      {lastCandidates.length === 0 && <p className="endpoint-help"><CircleAlert size={14} />To use a fixed ending, create another still revision on {shot.code}. It will appear here automatically; approval is optional.</p>}
+      {lastCandidates.length === 0 && !follow && <p className="endpoint-help"><CircleAlert size={14} />To use a fixed ending, create another still revision on {shot.code}. It will appear here automatically; approval is optional.</p>}
       <label>Motion and directing brief<textarea value={brief} onChange={event => { setBrief(event.target.value); setManifest(undefined) }} /></label>
-      {lastFrameCandidateId && <label className="endpoint-confirm"><input type="checkbox" checked={confirmed} onChange={event => { setConfirmed(event.target.checked); setManifest(undefined) }} />I reviewed scale, composition, subject identity, and camera compatibility. This endpoint is a target, not a command to leap.</label>}
+      {lastFrameCandidateId && !follow && <label className="endpoint-confirm"><input type="checkbox" checked={confirmed} onChange={event => { setConfirmed(event.target.checked); setManifest(undefined) }} />I reviewed scale, composition, subject identity, and camera compatibility. This endpoint is a target, not a command to leap.</label>}
       <p className="safety-copy"><Music2 size={15} />The frozen video prompt explicitly excludes music, dialogue, voices, narration, and sound effects. Add them later on separate timeline tracks.</p>
-      {manifest && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
+      {manifest && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{follow ? `v${firstCandidate?.version ?? shot.version} + the blockout take's motion` : lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
       <GenerationPacketProof summary={preflight} />
-      <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{adapters.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>
+      <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{listedEngines.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
-    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || Boolean(lastFrameCandidateId && !confirmed)}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : `Review ${quality} settings`}</button>}</footer>
+    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest && preflight?.ready === false ? <button className="primary" onClick={() => void recheck()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button> : manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || (follow ? !motionPlan || Boolean(motionPlan.refusal) : Boolean(lastFrameCandidateId && !confirmed))}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : `Review ${quality} settings`}</button>}</footer>
   </Dialog>
+}
+
+/** What following the blockout take would send, or why it cannot yet. */
+function FollowBlockoutPlan({ plan }: { plan?: BlockoutMotionPlanSummary }) {
+  if (!plan) return <p className="endpoint-help" role="status"><LoaderCircle size={14} />Reading the blockout take…</p>
+  const take = describeBlockoutTake(plan)
+  return <div className="video-follow-plan" data-testid="video-follow-plan">
+    {take && <p><strong>Blockout take</strong><span>{take}</span></p>}
+    {plan.refusal
+      ? <p className="endpoint-help" role="status"><CircleAlert size={14} />{plan.refusal}</p>
+      : <>
+        <ul aria-label="Pictures H3 receives">{plan.pictures.map(picture => <li key={picture.tag}><strong>{picture.tag}</strong><span>{picture.name}{picture.role === 'Start frame' ? '' : ` · ${picture.role}`}</span></li>)}</ul>
+        {plan.textOnly.length > 0 && <small>As words only: {plan.textOnly.join(', ')}.</small>}
+        <small>H3 has no keyframe input: the start frame sets the look but is not pinned as the first frame. The take&apos;s own grey look is never copied.</small>
+      </>}
+  </div>
 }
 
 const VIDEO_QUALITY_PROFILES: Record<Exclude<VideoQuality, 'Max'>, { label: string; short: string; detail: string; cost: string }> = {
@@ -1417,25 +1530,6 @@ function videoProxyCanvas(deliveryWidth: number, deliveryHeight: number, quality
   return { width, height }
 }
 
-function canvasToPngBlob(canvas: HTMLCanvasElement, failureMessage: string) {
-  return new Promise<Blob>((resolve, reject) => canvas.toBlob(value => {
-    if (value && value.size > 0) { resolve(value); return }
-    // WebKit can occasionally return a non-null zero-byte Blob for an
-    // otherwise valid canvas. Re-encode through its data URL before surfacing
-    // an error; a zero-byte guide must never reach the immutable manifest.
-    try {
-      const encoded = canvas.toDataURL('image/png')
-      const separator = encoded.indexOf(',')
-      if (separator < 0) throw new Error(failureMessage)
-      const binary = window.atob(encoded.slice(separator + 1))
-      const bytes = new Uint8Array(binary.length)
-      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-      const fallback = new Blob([bytes], { type: 'image/png' })
-      if (fallback.size === 0) throw new Error(failureMessage)
-      resolve(fallback)
-    } catch { reject(new Error(failureMessage)) }
-  }, 'image/png'))
-}
 
 function ShotCanvas({ shot, comments, references, displayVersion, readOnly, tool, placingReference, referenceDrop, onAddComment, onMoveComment, onResolveComment, onMarkupReady, onMarkupGuideReady, onCompositionGuideReady, deliveryWidth, deliveryHeight, videoUrl, previewCandidate, peeking = false, activeJob }: { shot: ShotSummary; comments: CommentSummary[]; references: ReferenceSummary[]; displayVersion: number; readOnly: boolean; tool: 'select' | 'draw' | 'comment'; placingReference?: ReferenceSummary; referenceDrop?: ReferenceSummary; onAddComment: (x: number, y: number) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveComment: (id: string) => void; onMarkupReady: (ready: boolean) => void; onMarkupGuideReady: (guide?: { revision: number; exportAsset: () => Promise<string> }) => void; onCompositionGuideReady: (guide?: { exportAsset: () => Promise<string> }) => void; deliveryWidth: number; deliveryHeight: number; videoUrl?: string; previewCandidate?: CandidateVersionSummary; peeking?: boolean; activeJob?: JobSummary }) {
   const stageRef = useRef<HTMLDivElement>(null)
@@ -1603,11 +1697,11 @@ function ShotCanvas({ shot, comments, references, displayVersion, readOnly, tool
       : videoUrl && shot.stage === 'Video'
         ? <video className="shot-video" src={videoUrl} controls playsInline aria-label={`${shot.code} current video version ${shot.version}`} />
         : <ShotArtwork shot={shot} label={`${shot.code} current ${shot.stage} version ${shot.version}`} />}
-    {activeJob && <div className="frame-generation-state" role="status" aria-live="polite" data-testid="frame-generation-state">
-      <div className="generation-orbit"><LoaderCircle className="spin" /><Sparkles /></div>
-      <p className="eyebrow">{activeJob.backend}</p><h2>{activeJob.kind === 'Final still' ? 'Building the production frame' : activeJob.kind === 'Video' ? 'Rendering motion' : 'Generating a new draft'}</h2>
+    {activeJob && <div className={`frame-generation-state${activeJob.warning ? ' has-warning' : ''}`} role="status" aria-live="polite" data-testid="frame-generation-state">
+      <div className="generation-orbit">{activeJob.warning ? <CircleAlert /> : <><LoaderCircle className="spin" /><Sparkles /></>}</div>
+      <p className="eyebrow">{activeJob.backend}</p><h2>{activeJob.warning ? 'The render has stopped moving' : activeJob.kind === 'Final still' ? 'Building the production frame' : activeJob.kind === 'Video' ? 'Rendering motion' : 'Generating a new draft'}</h2>
       <p>{activeJob.phase}</p><div className="frame-job-progress" role="progressbar" aria-label={`${activeJob.kind} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={activeJob.progress}><i style={{ width: `${activeJob.progress}%` }} /></div>
-      <small>{activeJob.adapterId && ['openai-gpt-image', 'codex-imagegen'].includes(activeJob.adapterId) ? 'Precision image generation can take several minutes. This durable job keeps running if you leave the shot.' : 'This durable job keeps running if you leave the shot.'}</small>
+      <small>{activeJob.warning ?? (activeJob.adapterId && ['openai-gpt-image', 'codex-imagegen'].includes(activeJob.adapterId) ? 'Precision image generation can take several minutes. This durable job keeps running if you leave the shot.' : 'This durable job keeps running if you leave the shot.')}</small>
     </div>}
     {previewCandidate && <div className={`preview-banner ${peeking ? 'peeking' : ''}`}>{peeking ? `Live · v${shot.version}` : `Reviewing v${previewCandidate.version} · hold \\ for live`}</div>}
     <canvas ref={canvasRef} onPointerDown={pointer} onPointerMove={pointer} onPointerUp={pointer} onPointerCancel={pointer} />
@@ -1761,6 +1855,10 @@ export function ReviewWorkspace({ studio, shot, comments, initialCandidateId, on
     finally { setVisualAuditBusy(false) }
   }
   const target = candidates.find(candidate => candidate.id === targetId)
+  // The seeded tutorial illustrates comparison with sample artwork. Never
+  // place a fallback illustration beside an artist's real single revision.
+  const illustrative = Boolean(studio.project.isSample && !shot.currentAssetId && !target)
+  const single = !target && !illustrative
   const chooseTarget = async () => {
     if (!target || decisionBusy || generationBusy) return
     setDecisionBusy(true); setDecisionError(undefined)
@@ -1789,21 +1887,23 @@ export function ReviewWorkspace({ studio, shot, comments, initialCandidateId, on
     setWipe(Math.round(Math.min(100, Math.max(0, ((event.clientX - rect.left) / rect.width) * 100))))
   }
   return <main className="workspace review-workspace" data-testid="review-workspace">
-    <section className="review-header"><div><p className="eyebrow">Review room</p><h1>{shot.code} · {shot.title}</h1></div><div className="segmented" role="group" aria-label="Comparison mode"><button aria-pressed={mode === 'Wipe'} className={mode === 'Wipe' ? 'active' : ''} onClick={() => setMode('Wipe')}>Wipe</button><button aria-pressed={mode === 'Side by side'} className={mode === 'Side by side' ? 'active' : ''} onClick={() => setMode('Side by side')}>Side by side</button><button aria-pressed={mode === 'Overlay'} className={mode === 'Overlay' ? 'active' : ''} onClick={() => setMode('Overlay')}>Overlay</button></div><label className="compare-target"><Layers3 size={14} /><span className="sr-only">Compare against</span><select aria-label="Compare against" value={targetId ?? ''} onChange={event => setTargetId(event.target.value)} disabled={!candidates.some(candidate => !candidate.isCurrent)}><option value="">No earlier version</option>{candidates.filter(candidate => !candidate.isCurrent).map(candidate => <option key={candidate.id} value={candidate.id}>v{candidate.version} · {candidate.stage} · {candidate.approval}</option>)}</select></label></section>
-    <section className={`compare-view compare-${mode.toLowerCase().replaceAll(' ', '-')}`}>
-      <div className="compare-label left">CURRENT · v{shot.version}</div><div className="compare-label right">{target ? `${target.stage.toUpperCase()} · v${target.version}` : 'NO EARLIER CANDIDATE'}</div>
-      {mode === 'Side by side' ? <><ShotArtwork shot={shot} /><CandidateArtwork candidate={target} fallbackVariant={Math.max(1, shot.visualVariant - 1)} /></> : <div className={`compare-stack ${mode === 'Wipe' ? 'wipe-interactive' : ''}`} role={mode === 'Wipe' ? 'slider' : undefined} aria-label={mode === 'Wipe' ? 'Comparison wipe' : undefined} aria-valuemin={mode === 'Wipe' ? 0 : undefined} aria-valuemax={mode === 'Wipe' ? 100 : undefined} aria-valuenow={mode === 'Wipe' ? wipe : undefined} aria-valuetext={mode === 'Wipe' ? `${wipe}% current frame revealed` : undefined} tabIndex={mode === 'Wipe' ? 0 : -1} onPointerDown={event => { if (mode !== 'Wipe') return; wipeDragging.current = true; event.currentTarget.setPointerCapture(event.pointerId); moveWipe(event) }} onPointerMove={moveWipe} onPointerUp={() => { wipeDragging.current = false }} onPointerCancel={() => { wipeDragging.current = false }} onKeyDown={event => { if (mode !== 'Wipe') return; const keyValues: Partial<Record<string, number>> = { Home: 0, End: 100, PageDown: Math.max(0, wipe - 10), PageUp: Math.min(100, wipe + 10), ArrowLeft: Math.max(0, wipe - 2), ArrowDown: Math.max(0, wipe - 2), ArrowRight: Math.min(100, wipe + 2), ArrowUp: Math.min(100, wipe + 2) }; const next = keyValues[event.key]; if (next !== undefined) { event.preventDefault(); setWipe(next) } }}><CandidateArtwork candidate={target} fallbackVariant={Math.max(1, shot.visualVariant - 1)} muted={mode === 'Overlay'} /><div className="compare-current" style={{ clipPath: mode === 'Wipe' ? `inset(0 ${100 - wipe}% 0 0)` : undefined, opacity: mode === 'Overlay' ? .52 : 1 }}><ShotArtwork shot={shot} /></div>{mode === 'Wipe' && <div className="wipe-line" style={{ left: `${wipe}%` }}><span><ArrowRight className="flip" size={14} /><ArrowRight size={14} /></span></div>}</div>}
+    <section className="review-header"><div><p className="eyebrow">Review room</p><h1>{shot.code} · {shot.title}</h1></div>{single ? <span className="single-review-label">Current frame</span> : <div className="segmented" role="group" aria-label="Comparison mode"><button aria-pressed={mode === 'Wipe'} className={mode === 'Wipe' ? 'active' : ''} onClick={() => setMode('Wipe')}>Wipe</button><button aria-pressed={mode === 'Side by side'} className={mode === 'Side by side' ? 'active' : ''} onClick={() => setMode('Side by side')}>Side by side</button><button aria-pressed={mode === 'Overlay'} className={mode === 'Overlay' ? 'active' : ''} onClick={() => setMode('Overlay')}>Overlay</button></div>}<label className="compare-target"><Layers3 size={14} /><span className="sr-only">Compare against</span><select aria-label="Compare against" value={targetId ?? ''} onChange={event => setTargetId(event.target.value)} disabled={!candidates.some(candidate => !candidate.isCurrent)}><option value="">{illustrative ? 'Sample comparison' : 'No earlier version'}</option>{candidates.filter(candidate => !candidate.isCurrent).map(candidate => <option key={candidate.id} value={candidate.id}>v{candidate.version} · {candidate.stage} · {candidate.approval}</option>)}</select></label></section>
+    <section className={`compare-view compare-${single ? 'single' : mode.toLowerCase().replaceAll(' ', '-')}`}>
+      <div className="compare-label left">CURRENT · v{shot.version}</div><div className="compare-label right">{target ? `${target.stage.toUpperCase()} · v${target.version}` : illustrative ? 'SAMPLE COMPARISON' : 'SINGLE VERSION'}</div>
+      {single ? <div className="compare-stack"><ShotArtwork shot={shot} /></div> : mode === 'Side by side' ? <><ShotArtwork shot={shot} /><CandidateArtwork candidate={target} fallbackVariant={Math.max(1, shot.visualVariant - 1)} /></> : <div className={`compare-stack ${mode === 'Wipe' ? 'wipe-interactive' : ''}`} role={mode === 'Wipe' ? 'slider' : undefined} aria-label={mode === 'Wipe' ? 'Comparison wipe' : undefined} aria-valuemin={mode === 'Wipe' ? 0 : undefined} aria-valuemax={mode === 'Wipe' ? 100 : undefined} aria-valuenow={mode === 'Wipe' ? wipe : undefined} aria-valuetext={mode === 'Wipe' ? `${wipe}% current frame revealed` : undefined} tabIndex={mode === 'Wipe' ? 0 : -1} onPointerDown={event => { if (mode !== 'Wipe') return; wipeDragging.current = true; event.currentTarget.setPointerCapture(event.pointerId); moveWipe(event) }} onPointerMove={moveWipe} onPointerUp={() => { wipeDragging.current = false }} onPointerCancel={() => { wipeDragging.current = false }} onKeyDown={event => { if (mode !== 'Wipe') return; const keyValues: Partial<Record<string, number>> = { Home: 0, End: 100, PageDown: Math.max(0, wipe - 10), PageUp: Math.min(100, wipe + 10), ArrowLeft: Math.max(0, wipe - 2), ArrowDown: Math.max(0, wipe - 2), ArrowRight: Math.min(100, wipe + 2), ArrowUp: Math.min(100, wipe + 2) }; const next = keyValues[event.key]; if (next !== undefined) { event.preventDefault(); setWipe(next) } }}><CandidateArtwork candidate={target} fallbackVariant={Math.max(1, shot.visualVariant - 1)} muted={mode === 'Overlay'} /><div className="compare-current" style={{ clipPath: mode === 'Wipe' ? `inset(0 ${100 - wipe}% 0 0)` : undefined, opacity: mode === 'Overlay' ? .52 : 1 }}><ShotArtwork shot={shot} /></div>{mode === 'Wipe' && <div className="wipe-line" style={{ left: `${wipe}%` }}><span><ArrowRight className="flip" size={14} /><ArrowRight size={14} /></span></div>}</div>}
     </section>
     <section className="review-bottom">
       <div className="feedback-panel"><div className="panel-title"><span>Feedback</span><small>{comments.length} open on v{shot.version}</small></div>{comments.length === 0 ? <div className="empty-notes"><Check size={18} /><span>No open feedback on this version</span></div> : comments.map((comment, index) => { const reference = studio.references.find(item => item.id === comment.referenceId); return <div className={`feedback-row ${reference ? 'reference-feedback' : ''}`} key={comment.id}><span className="feedback-index">{reference ? 'R' : index + 1}</span><div>{reference && <strong>{reference.name} · v{comment.referenceVersion ?? reference.version}</strong>}<p>{comment.body}</p><small>{reference ? `${Math.round(comment.x * 100)}% across · ${Math.round(comment.y * 100)}% down` : `Frame ${shot.durationFrames}`} · Open</small></div><button onClick={() => onResolveComment(comment.id)} title={reference ? 'Resolve reference placement' : 'Resolve feedback'} aria-label={`Resolve feedback ${index + 1}`}><Check size={16} /></button></div> })}</div>
       <div className="continuity-panel" tabIndex={0} aria-label="Continuity preflight results"><div className="panel-title"><span>Continuity preflight</span><small>{continuity?.gateState ?? (continuityError ? 'Unavailable' : 'Checking')}</small></div>{continuityError && <div className="check-row state-block" role="alert"><CircleAlert className="red" size={17} /><span><strong>Preflight unavailable</strong><small>{continuityError}</small></span></div>}{continuity?.checks.map(check => <div className={`check-row state-${check.state.toLowerCase()}`} key={check.id}>{check.state === 'Pass' ? <Check size={17} /> : <CircleAlert className={check.state === 'Block' ? 'red' : check.state === 'Review' ? 'amber' : 'muted'} size={17} />}<span><strong>{check.title}</strong><small>{check.detail}</small></span></div>)}<div className={`visual-audit-card ${visualAudit ? `gate-${visualAudit.gateState.toLowerCase()}` : ''}`}><div><Scan size={17} /><span><strong>Codex visual check</strong><small>{visualAudit === undefined ? 'Loading image-bound evidence…' : visualAudit ? `${visualAudit.gateState} · ${visualAudit.summary}` : 'Not run for this exact image and shot contract'}</small></span></div>{visualAuditError && <p className="form-error" role="alert">{visualAuditError}</p>}<div className="visual-audit-actions"><button className="secondary compact" onClick={() => void runVisualAudit(Boolean(visualAudit))} disabled={!shot.currentAssetId || visualAuditBusy || generationBusy}>{visualAuditBusy ? <LoaderCircle className="spin" size={14} /> : <Scan size={14} />}{visualAuditBusy ? 'Codex is inspecting…' : visualAudit ? 'Check again' : 'Check visible frame'}</button>{visualAudit && visualAudit.findings.length > 0 && <button className="primary compact" onClick={() => setReconcileOpen(true)} disabled={visualAuditBusy || generationBusy}>Reconcile {visualAudit.findings.length}</button>}</div></div>{continuity && <p className="continuity-scope">{continuity.scopeNote}</p>}</div>
-      <div className="decision-panel"><div><span className="authority-lock"><LockKeyhole size={15} />Revision decision</span><h2>{target ? `Prefer v${target.version}?` : 'Choose a comparison draft'}</h2><p>{target ? `Choosing it makes a new working copy above v${shot.version}; neither historical revision is overwritten.` : 'Select an earlier version from the menu to compare it with the latest working revision.'}</p>{decisionError && <p className="form-error" role="alert">{decisionError}</p>}</div><div className="decision-actions revision-actions"><button className="secondary" onClick={onReturnToShot} disabled={decisionBusy || generationBusy}><ArrowLeft size={16} />Back to versions</button>{target && <button className="danger" onClick={() => void discardTarget()} disabled={decisionBusy || generationBusy || target.approval === 'Ratified'} title={target.approval === 'Ratified' ? 'Approved history cannot be deleted' : `Discard draft v${target.version}`}><Trash2 size={16} />Discard v{target.version}</button>}<button className="primary" onClick={() => void chooseTarget()} disabled={!target?.assetId || decisionBusy || generationBusy}><BadgeCheck size={18} />{decisionBusy ? 'Working…' : target ? `Choose v${target.version} — copy forward` : 'Choose this revision'}</button></div></div>
+      <div className="decision-panel"><div><span className="authority-lock"><LockKeyhole size={15} />Revision decision</span><h2>{target ? `Prefer v${target.version}?` : single ? 'One version so far' : illustrative ? 'Try the comparison tools' : 'Choose a comparison draft'}</h2><p>{target ? `Choosing it makes a new working copy above v${shot.version}; neither historical revision is overwritten.` : single ? 'Return to the shot to add feedback or make another draft. It will appear here for comparison.' : illustrative ? 'This example demonstrates the wipe, overlay and side by side controls. A second saved version lets you choose a real take.' : 'Select an earlier version from the menu to compare it with the latest working revision.'}</p>{decisionError && <p className="form-error" role="alert">{decisionError}</p>}</div><div className="decision-actions revision-actions"><button className="secondary" onClick={onReturnToShot} disabled={decisionBusy || generationBusy}><ArrowLeft size={16} />Back to versions</button>{target && <button className="danger" onClick={() => void discardTarget()} disabled={decisionBusy || generationBusy || target.approval === 'Ratified'} title={target.approval === 'Ratified' ? 'Approved history cannot be deleted' : `Discard draft v${target.version}`}><Trash2 size={16} />Discard v{target.version}</button>}<button className="primary" onClick={() => void chooseTarget()} disabled={!target?.assetId || decisionBusy || generationBusy}><BadgeCheck size={18} />{decisionBusy ? 'Working…' : target ? `Choose v${target.version} — copy forward` : 'Choose this revision'}</button></div></div>
     </section>
     {reconcileOpen && visualAudit && <VisualReconciliationDialog shot={shot} audit={visualAudit} onClose={() => setReconcileOpen(false)} onChanged={onCandidatesChanged} onReturnToShot={onReturnToShot} />}
   </main>
 }
 
-export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, onJobQueued }: { studio: StudioSnapshot; selectedId: string; onSelect: (id: string) => void; onReordered: () => void; onJobQueued: (job: JobSummary) => void }) {
+export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, onJobQueued, launch, onConsumed, musicOpen, setMusicOpen }: {
+  musicOpen: boolean; setMusicOpen: (open: boolean) => void
+  launch?: 'music' | 'voice' | 'export'; onConsumed: () => void; studio: StudioSnapshot; selectedId: string; onSelect: (id: string) => void; onReordered: () => void; onJobQueued: (job: JobSummary) => void }) {
   const totalFrames = studio.shots.reduce((n, x) => n + x.durationFrames, 0)
   const [playing, setPlaying] = useState(false)
   const [playheadFrame, setPlayheadFrame] = useState(0)
@@ -1811,7 +1911,14 @@ export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, o
   const [profiles, setProfiles] = useState<VoiceProfileSummary[]>([])
   const [clipEditor, setClipEditor] = useState<TimelineClipSummary | 'new' | null>(null)
   const [voicesOpen, setVoicesOpen] = useState(false)
-  const [musicOpen, setMusicOpen] = useState(false)
+  const [filmOpen, setFilmOpen] = useState(false)
+  useEffect(() => {
+    if (!launch) return
+    if (launch === 'voice') setVoicesOpen(true)
+    if (launch === 'music') setMusicOpen(true)
+    if (launch === 'export') setFilmOpen(true)
+    onConsumed()
+  }, [launch, onConsumed, setMusicOpen])
   const [synthesis, setSynthesis] = useState<VoiceSynthesisStatus>()
   const [mastering, setMastering] = useState<AudioMasteringStatus>()
   const [exportReadiness, setExportReadiness] = useState<ProductionExportReadiness>()
@@ -1861,16 +1968,17 @@ export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, o
     ? studio.shots.slice(0, studio.shots.findIndex(shot => shot.id === currentShot.id)).reduce((frames, shot) => frames + shot.durationFrames, 0)
     : 0
   const moveShot = async (direction: -1 | 1) => { if (!currentShot) return; const ids = studio.shots.map(shot => shot.id); const index = ids.indexOf(currentShot.id); const target = index + direction; if (target < 0 || target >= ids.length) return; [ids[index], ids[target]] = [ids[target], ids[index]]; try { await studioApi.reorderShots(ids); onReordered() } catch (reason) { setTimelineError(reason instanceof Error ? reason.message : 'Could not reorder the sequence.') } }
+  const lanes = (['Dialogue', 'Voice', 'Effects', 'Music'] as TimelineTrackKind[]).map(track => { const trackClips = clips.filter(clip => clip.track === track); return { track, clips: trackClips, stack: stackClips(trackClips, totalFrames) } })
   return <main className="workspace sequence-workspace" data-testid="sequence-workspace">
-    <section className="sequence-header"><div><p className="eyebrow">Editorial assembly</p><h1>{studio.project.sequenceCode} · {studio.project.sequenceName}</h1></div><div className="sequence-header-actions"><div className="sequence-policy"><Music2 size={15} /><span><strong>Audio stays separate</strong><small>Never baked into generated video</small></span></div><SequenceExportMenu readiness={exportReadiness} error={exportError} onRefresh={refreshExportReadiness} />{mastering?.canMix ? <a className="secondary compact export-link" href="/api/export/audio-mix" download title={mastering.detail}><Volume2 size={15} />Mix WAV</a> : <button className="secondary compact" disabled title={mastering?.detail ?? 'Checking audio mastering readiness'}><Volume2 size={15} />Mix protected</button>}<button className="secondary compact" onClick={() => setVoicesOpen(true)}><Volume2 size={15} />Voice profiles</button><button className="secondary compact" onClick={() => setMusicOpen(true)}><Music2 size={15} />Music library</button><button className="primary compact" onClick={() => setClipEditor('new')}><Plus size={16} />Add audio</button></div></section>
+    <section className="sequence-header"><div><p className="eyebrow">Editorial assembly</p><h1>{studio.project.sequenceCode} · {studio.project.sequenceName}</h1></div><div className="sequence-header-actions"><div className="sequence-policy"><Music2 size={15} /><span><strong>Audio stays separate</strong><small>Never baked into generated video</small></span></div><SequenceExportMenu readiness={exportReadiness} error={exportError} onRefresh={refreshExportReadiness} /><button className="secondary compact" onClick={() => setFilmOpen(true)} aria-label="Export film" title="Render the sequence as one finished film"><Film size={15} />Export film</button>{mastering?.canMix ? <a className="secondary compact export-link icon-when-narrow" href="/api/export/audio-mix" download title={mastering.detail}><Volume2 size={15} />Mix WAV</a> : <button className="secondary compact icon-when-narrow" disabled title={mastering?.detail ?? 'Checking audio mastering readiness'}><Volume2 size={15} />Mix protected</button>}<button className="secondary compact icon-when-narrow" onClick={() => setVoicesOpen(true)} title="Voice profiles"><Mic size={15} />Voice profiles</button><button className="secondary compact icon-when-narrow" onClick={() => setMusicOpen(true)} title="Music library"><Music2 size={15} />Music library</button><button className="primary compact" onClick={() => setClipEditor('new')} title="Add audio"><Plus size={16} />Add audio</button></div></section>
     <section className="viewer-row"><div className="sequence-viewer">{currentShot && <ShotArtwork shot={currentShot} />}<div className="viewer-timecode">{timecode}</div></div><div className="sequence-notes"><h3>{studio.project.sequenceCode} · {studio.project.sequenceName}</h3><p>{studio.shots.length} shot{studio.shots.length === 1 ? '' : 's'}, played in board order. Reorder them here or on the board.</p><dl><div><dt>Runtime</dt><dd>{formatTime(totalFrames, studio.project.framesPerSecond)}</dd></div><div><dt>Format</dt><dd>{studio.project.aspectRatio} · {studio.project.framesPerSecond}fps</dd></div><div><dt>Audio</dt><dd>{clips.length} editable clips · {mastering?.clipsWithMedia ?? 0} with media</dd></div></dl></div></section>
     <section className="timeline-shell">
       <div className="timeline-toolbar"><button onClick={() => setPlaying(!playing)} className="play" aria-label={playing ? 'Pause sequence preview' : 'Play sequence preview'} aria-pressed={playing}>{playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button><span className="timecode">{timecode}</span>{currentShot && <div className="timeline-order-actions"><button className="secondary compact" aria-label={`Move ${currentShot.code} earlier`} title="Move selected shot earlier" disabled={studio.shots[0]?.id === currentShot.id} onClick={() => void moveShot(-1)}><ArrowLeft size={14} /><span>Earlier</span></button><button className="secondary compact" aria-label={`Move ${currentShot.code} later`} title="Move selected shot later" disabled={studio.shots.at(-1)?.id === currentShot.id} onClick={() => void moveShot(1)}><span>Later</span><ArrowRight size={14} /></button></div>}<div className="timeline-status"><Scan size={15} />Local timing preview<em className="preview-tag">{clips.length} durable audio clips</em></div></div>
       <div className="overview-track" aria-label="Shot overview" onPointerDown={scrub}>{studio.shots.map(shot => <button key={shot.id} aria-label={`Select ${shot.code}, ${shot.title}`} aria-pressed={shot.id === selectedId} style={{ flex: shot.durationFrames }} onClick={() => jumpToShot(shot.id)} className={shot.id === selectedId ? 'active' : ''}><span>{shot.code}</span></button>)}</div>
-      <div className="timeline-grid">
+      <div className="timeline-grid" style={{ gridTemplateRows: laneTemplate(lanes.map(lane => lane.stack.rows)) }}>
         <TrackHeader icon={<Film size={15} />} title="Shots" subtitle="Picture" />
         <div className="clip-lane shot-lane">{studio.shots.map(shot => <button key={shot.id} aria-label={`Select ${shot.code}, ${shot.title}`} aria-pressed={shot.id === selectedId} style={{ flex: shot.durationFrames }} onClick={() => jumpToShot(shot.id)} className={`timeline-clip ${shot.id === selectedId ? 'active' : ''}`}><ShotArtwork shot={shot} muted /><span>{shot.code}</span></button>)}</div>
-        {(['Dialogue', 'Voice', 'Music'] as TimelineTrackKind[]).map(track => <TimelineTrack key={track} track={track} clips={clips.filter(clip => clip.track === track)} totalFrames={totalFrames} onEdit={setClipEditor} />)}
+        {lanes.map(lane => <TimelineTrack key={lane.track} track={lane.track} clips={lane.clips} stack={lane.stack} totalFrames={totalFrames} onEdit={setClipEditor} />)}
         <div className="playhead" style={{ '--playhead-ratio': playheadFrame / Math.max(1, totalFrames) } as React.CSSProperties}><span /></div>
       </div>
     </section>
@@ -1879,6 +1987,7 @@ export function SequenceWorkspace({ studio, selectedId, onSelect, onReordered, o
     {clipEditor && <TimelineClipDialog clip={clipEditor === 'new' ? undefined : clipEditor} profiles={profiles} synthesis={synthesis} fps={studio.project.framesPerSecond} totalFrames={totalFrames} defaultStartFrame={currentShotStartFrame} currentShotCode={currentShot?.code} onClose={() => setClipEditor(null)} onJobQueued={onJobQueued} onSaved={() => { setClipEditor(null); void refreshTimeline() }} />}
     {voicesOpen && <VoiceProfilesDialog profiles={profiles} characters={studio.references.filter(reference => reference.category === 'Character')} onClose={() => setVoicesOpen(false)} onSaved={() => void refreshTimeline()} />}
     {musicOpen && <MusicLibraryDialog jobs={studio.jobs} framesPerSecond={studio.project.framesPerSecond} onClose={() => setMusicOpen(false)} onPlaced={() => void refreshTimeline()} onJobQueued={onJobQueued} />}
+    {filmOpen && <FilmExportDialog studio={studio} onClose={() => setFilmOpen(false)} onJobQueued={onJobQueued} />}
   </main>
 }
 
@@ -1921,9 +2030,9 @@ function ClipAudio({ clip, playheadFrame, fps, playing }: { clip: TimelineClipSu
   return <audio ref={ref} src={clip.assetUrl} preload="metadata" />
 }
 
-function TimelineTrack({ track, clips, totalFrames, onEdit }: { track: TimelineTrackKind; clips: TimelineClipSummary[]; totalFrames: number; onEdit: (clip: TimelineClipSummary) => void }) {
-  const icon = track === 'Dialogue' ? <MessageCircle size={15} /> : track === 'Voice' ? <Volume2 size={15} /> : <Music2 size={15} />
-  return <><TrackHeader icon={icon} title={track === 'Voice' ? 'Voices' : track} subtitle={track === 'Music' ? 'Post only' : track === 'Voice' ? 'Consented profiles' : 'Guide / recorded'} /><div className="clip-lane">{clips.map(clip => <button key={clip.id} className={`audio-clip ${track.toLowerCase()}`} style={{ left: `${Math.min(100, clip.startFrame / Math.max(1, totalFrames) * 100)}%`, width: `${Math.max(3, Math.min(100, clip.durationFrames / Math.max(1, totalFrames) * 100))}%` }} onClick={() => onEdit(clip)} aria-label={`Edit ${track.toLowerCase()} clip ${clip.label}`}><span>{clip.label}<small>{clip.assetId ? 'Media' : 'Guide'} · {Math.round(clip.volume * 100)}%</small></span><Wave assetUrl={clip.assetUrl} seed={clip.id.length + clip.startFrame} /></button>)}</div></>
+function TimelineTrack({ track, clips, stack, totalFrames, onEdit }: { track: TimelineTrackKind; clips: TimelineClipSummary[]; stack: LaneStack; totalFrames: number; onEdit: (clip: TimelineClipSummary) => void }) {
+  const icon = track === 'Dialogue' ? <MessageCircle size={15} /> : track === 'Voice' ? <Volume2 size={15} /> : track === 'Effects' ? <AudioWaveform size={15} /> : <Music2 size={15} />
+  return <><TrackHeader icon={icon} title={track === 'Voice' ? 'Voices' : track} subtitle={track === 'Music' ? 'Post only' : track === 'Voice' ? 'Consented profiles' : track === 'Effects' ? 'Sound design' : 'Guide / recorded'} /><div className="clip-lane" style={{ '--lane-rows': stack.rows } as React.CSSProperties}>{clips.map(clip => <button key={clip.id} className={`audio-clip ${track.toLowerCase()}`} style={{ left: `${Math.min(100, clip.startFrame / Math.max(1, totalFrames) * 100)}%`, width: `${Math.max(MIN_CLIP_SHARE * 100, Math.min(100, clip.durationFrames / Math.max(1, totalFrames) * 100))}%`, '--lane-row': stack.rowOf[clip.id] ?? 0 } as React.CSSProperties} onClick={() => onEdit(clip)} aria-label={`Edit ${track.toLowerCase()} clip ${clip.label}`}><span>{clip.label}<small>{clip.assetId ? 'Media' : 'Guide'} · {Math.round(clip.volume * 100)}%</small></span><Wave assetUrl={clip.assetUrl} seed={clip.id.length + clip.startFrame} /></button>)}</div></>
 }
 
 function TimelineClipDialog({ clip, profiles, synthesis, fps, totalFrames, defaultStartFrame, currentShotCode, onClose, onJobQueued, onSaved }: { clip?: TimelineClipSummary; profiles: VoiceProfileSummary[]; synthesis?: VoiceSynthesisStatus; fps: number; totalFrames: number; defaultStartFrame: number; currentShotCode?: string; onClose: () => void; onJobQueued: (job: JobSummary) => void; onSaved: () => void }) {
@@ -1938,7 +2047,7 @@ function TimelineClipDialog({ clip, profiles, synthesis, fps, totalFrames, defau
   const remove = async () => { if (!clip) return; setBusy(true); try { await studioApi.deleteTimelineClip(clip.id); onSaved() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not delete the clip.'); setBusy(false) } }
   const dirty = Boolean(clip && (clip.text !== text || clip.label !== label || clip.voiceProfileId !== voiceProfileId || clip.startFrame !== startFrame || clip.durationFrames !== durationFrames || clip.trimStartSeconds !== trim || clip.volume !== volume))
   const synthesize = async () => { if (!clip) return; setBusy(true); setError(undefined); try { const job = await studioApi.synthesizeVoice(clip.id, clip.updatedAt); onJobQueued(job); onSaved() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not queue the saved voice clip.') } finally { setBusy(false) } }
-  return <Dialog className="edit-dialog timeline-edit-dialog" onClose={onClose} labelledBy="timeline-clip-title"><header><div><p className="eyebrow">Separate editorial track</p><h2 id="timeline-clip-title">{clip ? 'Edit audio clip' : 'Add audio clip'}</h2></div><button onClick={onClose} aria-label="Close audio editor">×</button></header><div className="edit-dialog-body">{!clip && currentShotCode && <p className="safety-copy"><Check size={15} />Starts on selected shot {currentShotCode}. Adjust only when placing audio elsewhere in the sequence.</p>}<div className="form-grid"><label>Track<select value={track} onChange={event => setTrack(event.target.value as TimelineTrackKind)}><option>Dialogue</option><option>Voice</option><option>Music</option></select></label><label>Clip label<input value={label} onChange={event => setLabel(event.target.value)} placeholder="Line, performance, or cue" /></label></div>{track === 'Voice' && <label>Reusable voice profile<select value={voiceProfileId} onChange={event => setVoiceProfileId(event.target.value)}><option value="">Choose a consented or preset profile</option>{profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name} · {profile.characterName}</option>)}</select></label>}<label>Dialogue / editorial note<textarea value={text} onChange={event => setText(event.target.value)} /></label><div className="form-grid three"><label>Start frame<input type="number" min={0} max={totalFrames} value={startFrame} onChange={event => setStartFrame(Number(event.target.value))} /></label><label>Duration frames<input type="number" min={1} max={totalFrames} value={durationFrames} onChange={event => setDurationFrames(Number(event.target.value))} /></label><label>Source trim (sec)<input type="number" min={0} step="0.1" value={trim} onChange={event => setTrim(Number(event.target.value))} /></label></div><label className="range-field"><span>Volume <output>{Math.round(volume * 100)}%</output></span><input aria-label="Clip volume" type="range" min={0} max={2} step="0.01" value={volume} onChange={event => setVolume(Number(event.target.value))} /></label><label className="media-drop">Audio file<input type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.webm" onChange={event => void upload(event.target.files?.[0])} /><small>{assetId ? 'Audio imported into the content-addressed studio library.' : 'Optional for dialogue guides. Required when the clip should play media.'}</small></label>{track === 'Voice' && <div className="voice-synthesis-action"><span><strong>{voiceRouteLabel}</strong><small>{voiceRouteDetail ?? 'Choose a voice profile to inspect its synthesis route.'}</small></span><button className="secondary" onClick={() => void synthesize()} disabled={busy || !clip || dirty || !text.trim() || !voiceRouteReady}>{dirty ? 'Save changes first' : clip ? assetId ? 'Regenerate speech' : 'Generate speech' : 'Create clip to generate'}</button></div>}{track === 'Music' && <p className="safety-copy"><Music2 size={15} />Music stays on this post-production lane and is never inserted into image or video prompts.</p>}{error && <p className="form-error" role="alert">{error}</p>}</div><footer>{clip && <button className="danger" onClick={() => void remove()} disabled={busy}>Delete clip</button>}<span /><button className="secondary" onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()} disabled={busy || !label.trim() || (track === 'Voice' && !voiceProfileId)}>{busy ? 'Saving...' : 'Save clip'}</button></footer></Dialog>
+  return <Dialog className="edit-dialog timeline-edit-dialog" onClose={onClose} labelledBy="timeline-clip-title"><header><div><p className="eyebrow">Separate editorial track</p><h2 id="timeline-clip-title">{clip ? 'Edit audio clip' : 'Add audio clip'}</h2></div><button onClick={onClose} aria-label="Close audio editor">×</button></header><div className="edit-dialog-body">{!clip && currentShotCode && <p className="safety-copy"><Check size={15} />Starts on selected shot {currentShotCode}. Adjust only when placing audio elsewhere in the sequence.</p>}<div className="form-grid"><label>Track<select value={track} onChange={event => setTrack(event.target.value as TimelineTrackKind)}><option>Dialogue</option><option>Voice</option><option>Effects</option><option>Music</option></select></label><label>Clip label<input value={label} onChange={event => setLabel(event.target.value)} placeholder="Line, performance, or cue" /></label></div>{track === 'Voice' && <label>Reusable voice profile<select value={voiceProfileId} onChange={event => setVoiceProfileId(event.target.value)}><option value="">Choose a consented or preset profile</option>{profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name} · {profile.characterName}</option>)}</select></label>}<label>Dialogue / editorial note<textarea value={text} onChange={event => setText(event.target.value)} /></label><div className="form-grid three"><label>Start frame<input type="number" min={0} max={totalFrames} value={startFrame} onChange={event => setStartFrame(Number(event.target.value))} /></label><label>Duration frames<input type="number" min={1} max={totalFrames} value={durationFrames} onChange={event => setDurationFrames(Number(event.target.value))} /></label><label>Source trim (sec)<input type="number" min={0} step="0.1" value={trim} onChange={event => setTrim(Number(event.target.value))} /></label></div><label className="range-field"><span>Volume <output>{Math.round(volume * 100)}%</output></span><input aria-label="Clip volume" type="range" min={0} max={2} step="0.01" value={volume} onChange={event => setVolume(Number(event.target.value))} /></label><label className="media-drop">Audio file<input type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.webm" onChange={event => void upload(event.target.files?.[0])} /><small>{assetId ? 'Audio imported into the content-addressed studio library.' : 'Optional for dialogue guides. Required when the clip should play media.'}</small></label>{track === 'Voice' && <div className="voice-synthesis-action"><span><strong>{voiceRouteLabel}</strong><small>{voiceRouteDetail ?? 'Choose a voice profile to inspect its synthesis route.'}</small></span><button className="secondary" onClick={() => void synthesize()} disabled={busy || !clip || dirty || !text.trim() || !voiceRouteReady}>{dirty ? 'Save changes first' : clip ? assetId ? 'Regenerate speech' : 'Generate speech' : 'Create clip to generate'}</button></div>}{track === 'Music' && <p className="safety-copy"><Music2 size={15} />Music stays on this post-production lane and is never inserted into image or video prompts.</p>}{track === 'Effects' && <p className="safety-copy"><AudioWaveform size={15} />Sound effects play in the mix and the exported film. They are never captioned or inserted into image or video prompts.</p>}{error && <p className="form-error" role="alert">{error}</p>}</div><footer>{clip && <button className="danger" onClick={() => void remove()} disabled={busy}>Delete clip</button>}<span /><button className="secondary" onClick={onClose}>Cancel</button><button className="primary" onClick={() => void save()} disabled={busy || !label.trim() || (track === 'Voice' && !voiceProfileId)}>{busy ? 'Saving...' : 'Save clip'}</button></footer></Dialog>
 }
 
 function VoiceProfilesDialog({ profiles, characters, onClose, onSaved }: { profiles: VoiceProfileSummary[]; characters: ReferenceSummary[]; onClose: () => void; onSaved: () => void }) {
@@ -1959,7 +2068,9 @@ const guidePeaks = (seed: number) => Array.from({ length: 42 }, (_, i) => 18 + (
 function Wave({ assetUrl, seed = 0 }: { assetUrl?: string; seed?: number }) {
   const [peaks, setPeaks] = useState<number[]>(() => assetUrl ? waveformCache.get(assetUrl) ?? [] : [])
   useEffect(() => {
-    if (!assetUrl || waveformCache.has(assetUrl)) return
+    // Some tablet browser builds have no Web Audio. Keep the guide without
+    // fetching a preview they cannot decode; no orchestra, no delivery cart.
+    if (!assetUrl || typeof AudioContext === 'undefined' || waveformCache.has(assetUrl)) return
     let active = true
     const controller = new AbortController()
     let context: AudioContext | undefined

@@ -97,15 +97,21 @@ public sealed class SceneBlockoutService(StudioDbContext db, AssetStore assets, 
             if (role.Length is 0 or > 80) return Failure("invalid_role", "Each planned object needs a role of 1 to 80 characters.");
 
             var shape = (item.Shape ?? "").Trim();
-            // A pose or a picture with no shape is still a stand-in the agent
-            // described, and is refused by shape rather than silently dropped.
+            // A pose, a picture, or a cast with no shape is still a stand-in the
+            // agent described, and is refused by shape rather than silently dropped.
             var placeholder = item.Shape is null && item.Size is null && item.Pose is null && item.ImageAssetId is null
+                    && item.IdentityMode is null && item.CharacterReferenceId is null && item.WardrobeReferenceId is null
                 ? null
                 : new ScenePlaceholderSummary(shape, item.Size ?? [],
                     // A person planned without a pose stands in Neutral, the same
                     // as one the artist adds by hand, so review shows what Build makes.
                     item.Pose?.Trim() ?? (shape == "Person" ? "Neutral" : null),
-                    item.ImageAssetId);
+                    item.ImageAssetId,
+                    IdentityMode: item.IdentityMode?.Trim(),
+                    CharacterReferenceId: item.CharacterReferenceId,
+                    WardrobeReferenceId: item.WardrobeReferenceId);
+            // The cast is checked by the rule a scene save uses, so a plan can
+            // propose only a cast the artist could have placed by hand.
             if (SceneService.ValidatePlaceholder(item.MatchAssetId, placeholder) is { } shapeError)
                 return Failure("invalid_placeholder", shapeError);
 
@@ -123,6 +129,7 @@ public sealed class SceneBlockoutService(StudioDbContext db, AssetStore assets, 
             if (!Confidences.Contains(confidence))
                 return Failure("invalid_confidence", "Confidence must be one of " + string.Join(", ", Confidences) + ".");
 
+            var cast = SceneService.CastColumns(placeholder);
             prepared.Add(new SceneBlockoutItemRecord
             {
                 Id = Guid.NewGuid(), ProjectId = projectScope.ProjectId, PlanId = Guid.Empty, SortOrder = order++,
@@ -133,12 +140,23 @@ public sealed class SceneBlockoutService(StudioDbContext db, AssetStore assets, 
                 PlaceholderSizeZ = placeholder?.Size[2] ?? 0,
                 PlaceholderPose = placeholder?.Pose,
                 PlaceholderImageAssetId = placeholder?.ImageAssetId,
+                PlaceholderIdentityMode = cast.IdentityMode,
+                PlaceholderCharacterReferenceId = cast.CharacterReferenceId,
+                PlaceholderWardrobeReferenceId = cast.WardrobeReferenceId,
                 PositionX = position[0], PositionY = position[1], PositionZ = position[2],
                 RotationX = rotation[0], RotationY = rotation[1], RotationZ = rotation[2],
                 ScaleX = scale[0], ScaleY = scale[1], ScaleZ = scale[2],
                 MotionIntent = motion, Confidence = confidence, Note = note,
             });
         }
+
+        // A cast names authorities this project holds, the check a scene save
+        // makes. References are project-scoped, so another project's character
+        // is as unknown here as an invented id.
+        if (CastReferenceIds(prepared) is { Length: > 0 } castIds
+            && await MissingReferencesAsync(castIds, cancellationToken) is { Length: > 0 } missing)
+            return Failure("cast_not_found",
+                $"A planned person names an authority this project does not hold: {string.Join(", ", missing)}. Read the project's characters again.");
 
         var now = timeProvider.GetUtcNow();
         var plan = new SceneBlockoutPlanRecord
@@ -253,6 +271,12 @@ public sealed class SceneBlockoutService(StudioDbContext db, AssetStore assets, 
         if (cardImages.Length != cardImageIds.Length)
             return RepositoryResult<SceneSummary>.Invalid("A picture this plan shows on a card is no longer in this project. Read the reference again before building.");
 
+        // And for a cast: a person built without the character it was planned
+        // as would be a different person, so the plan waits instead.
+        if (CastReferenceIds(items) is { Length: > 0 } castIds
+            && await MissingReferencesAsync(castIds, cancellationToken) is { Length: > 0 })
+            return RepositoryResult<SceneSummary>.Invalid("A character or appearance this plan casts is no longer in this project. Read the reference again before building.");
+
         var name = (request?.SceneName ?? "").Trim();
         if (name.Length == 0) name = plan.Title;
         if (name.Length > 120) return RepositoryResult<SceneSummary>.Invalid("A scene name must be 1 to 120 characters.");
@@ -282,6 +306,10 @@ public sealed class SceneBlockoutService(StudioDbContext db, AssetStore assets, 
                 PlaceholderSizeZ = item.PlaceholderSizeZ,
                 PlaceholderPose = item.PlaceholderShape == "Person" ? item.PlaceholderPose ?? "Neutral" : null,
                 PlaceholderImageAssetId = item.PlaceholderShape == "Card" ? item.PlaceholderImageAssetId : null,
+                // The cast was stored the way a scene stores it, so it copies across as is.
+                PlaceholderIdentityMode = item.PlaceholderShape == "Person" ? item.PlaceholderIdentityMode : null,
+                PlaceholderCharacterReferenceId = item.PlaceholderShape == "Person" ? item.PlaceholderCharacterReferenceId : null,
+                PlaceholderWardrobeReferenceId = item.PlaceholderShape == "Person" ? item.PlaceholderWardrobeReferenceId : null,
                 // Each object keeps the role it was planned for and the plan it
                 // came from, so what the agent assumed stays inspectable later.
                 Name = item.Role, Role = item.Role, SourcePlanId = plan.Id,
@@ -302,7 +330,8 @@ public sealed class SceneBlockoutService(StudioDbContext db, AssetStore assets, 
         db.AuditEvents.Add(new AuditEventRecord
         {
             Id = Guid.NewGuid(), Type = "SceneBlockoutApplied", TargetType = "Scene", TargetId = scene.Id.ToString(),
-            PayloadJson = JsonSerializer.Serialize(new { planId = plan.Id, plan.ReferenceAssetId, objects = items.Count }, JsonOptions),
+            PayloadJson = JsonSerializer.Serialize(new { planId = plan.Id, plan.ReferenceAssetId, objects = items.Count,
+                cast = items.Count(x => x.PlaceholderIdentityMode is not null || x.PlaceholderWardrobeReferenceId is not null) }, JsonOptions),
             CreatedAt = now,
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -351,12 +380,27 @@ public sealed class SceneBlockoutService(StudioDbContext db, AssetStore assets, 
     private ScenePlaceholderSummary DescribePlaceholder(SceneBlockoutItemRecord item, string shape, AssetRecord[] cardImages)
     {
         double[] size = [item.PlaceholderSizeX, item.PlaceholderSizeY, item.PlaceholderSizeZ];
-        if (shape == "Person") return new ScenePlaceholderSummary(shape, size, item.PlaceholderPose ?? "Neutral");
+        if (shape == "Person")
+            return new ScenePlaceholderSummary(shape, size, item.PlaceholderPose ?? "Neutral",
+                IdentityMode: item.PlaceholderIdentityMode,
+                CharacterReferenceId: item.PlaceholderCharacterReferenceId,
+                WardrobeReferenceId: item.PlaceholderWardrobeReferenceId);
         if (shape != "Card" || item.PlaceholderImageAssetId is not { } imageId) return new ScenePlaceholderSummary(shape, size);
         var image = cardImages.FirstOrDefault(x => x.Id == imageId);
         var present = image is not null && assets.StoredFileExists(image.StoragePath);
         return new ScenePlaceholderSummary(shape, size, null, imageId,
             present ? $"/api/assets/{imageId}/content" : null, image?.ContentHash);
+    }
+
+    private static string[] CastReferenceIds(IEnumerable<SceneBlockoutItemRecord> items) => items
+        .SelectMany(item => new[] { item.PlaceholderCharacterReferenceId, item.PlaceholderWardrobeReferenceId })
+        .Where(id => id is not null).Select(id => id!)
+        .Distinct(StringComparer.Ordinal).ToArray();
+
+    private async Task<string[]> MissingReferencesAsync(string[] ids, CancellationToken cancellationToken)
+    {
+        var known = await db.References.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToArrayAsync(cancellationToken);
+        return ids.Except(known, StringComparer.Ordinal).ToArray();
     }
 
     private static string[]? Clean(string[]? entries)

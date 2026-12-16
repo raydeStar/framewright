@@ -17,6 +17,7 @@ public sealed class AudioGenerationJobService(
     VoiceSynthesisService voices,
     QwenVoiceService qwen,
     MusicGenerationService music,
+    LocalScoreService localScore,
     IProjectScope projectScope,
     RuntimeReadinessService readiness,
     TimeProvider timeProvider)
@@ -59,6 +60,15 @@ public sealed class AudioGenerationJobService(
         RenderMusicRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.Local is not null)
+        {
+            request = request with { Local = localScore.Freeze(request.Local) };
+            if (await localScore.ValidateAsync(request.RevisionId, request.Local, cancellationToken) is { } error)
+                return RepositoryResult<JobSummary>.Invalid(error);
+            var localPacket = JsonSerializer.Serialize(request, Json);
+            return await EnqueueAsync(MusicWorkType, "MUSIC", "Local instrument render", "CPU", LocalScoreService.Adapter,
+                localPacket, $"project:{projectScope.ProjectId:N}:local-score:{Hash(localPacket)}", cancellationToken);
+        }
         var status = await music.StatusAsync(cancellationToken);
         if (!status.CanRender)
         {
@@ -193,7 +203,7 @@ public sealed class AudioGenerationJobService(
         var recoverable = new List<Guid>();
         foreach (var job in candidates.Where(job =>
                      job.State == JobState.Queued.ToString() ||
-                     job.LeaseExpiresAt is null || job.LeaseExpiresAt <= now))
+                     GenerationJobLeaseService.IsAbandoned(job, now)))
         {
             // An external provider may already have accepted this request. Neither
             // OpenAI speech nor arbitrary ComfyUI graphs promise a resumable query,
@@ -333,6 +343,8 @@ public sealed class AudioGenerationJobService(
         CancellationToken cancellationToken)
     {
         job.Progress = 25;
+        if (job.AdapterId == LocalScoreService.Adapter || packet.Local is not null)
+            return await localScore.RenderAsync(job, packet, cancellationToken);
         job.Phase = "Preparing composition";
         await db.SaveChangesAsync(cancellationToken);
         var result = await music.RenderAsync(

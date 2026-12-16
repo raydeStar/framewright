@@ -19,6 +19,9 @@ a failing test rather than a failed render two minutes into a queue.
 | `reference-draft.json` | Approved authority images + brief → newly synthesized frame; Qwen-Image-Edit 2511 multi-reference route. |
 | `fast-draft.json` | Stick-figure sketch → rendered frame. Qwen-Image-Edit 2511 + 4-step Lightning LoRA. |
 | `current-frame-edit.json` | Existing image + pinned notes → controlled revision. Qwen-Image-Edit 2511 at its installed 20-step quality baseline. |
+| `cutout.json` | Library picture → the same picture with a transparent background, as a new revision. ComfyUI's own background removal nodes (`LoadBackgroundRemovalModel`, `RemoveBackground`, `InvertMask`, `JoinImageWithAlpha`) with `birefnet.safetensors` (MIT) in `models/background_removal`. Off until **Cut out backgrounds with ComfyUI** is turned on in Production setup. |
+| `h3-video-reference.json` | Experimental, off by default; a reviewed take promotes to Max on the same workflow. The shot's animated blockout take (`<Video 1>`, re-encoded to 24 fps by Framewright when needed) → an H3 video that follows its camera move and blocking, in the look of the start draft (`<Picture 1>`) with up to three cast pictures after it. H3's `MiniMaxH3ReferenceToVideo` node; its reference slots are keyed `ref_images.ref_image_0`… and `ref_videos.ref_video_0`. Silent: H3's own sound is not kept. |
+| `new-angle.json` | One picture → the same subject seen from another place around it, as a draft on the shot the artist picks. The current-frame edit baseline (Qwen-Image-Edit 2511) with `LoraLoaderModelOnly` and `qwen-image-edit-2511-multiple-angles-lora.safetensors` (Apache-2.0) in `models/loras`; the prompt is the LoRA's own `<sks> {azimuth} {elevation} {distance}` sentence. |
 
 These are **API-format** exports (the shape ComfyUI's `POST /prompt` accepts —
 a flat object of `id → { class_type, inputs }`), not the UI graph format. In
@@ -87,10 +90,17 @@ are checked.
 5. `dotnet test` — `WorkflowLibraryTests` will fail loudly if the JSON is
    malformed, a declared placeholder is missing, a node referenced in `inputs`
    does not exist, or `requiredModels` disagrees with the file.
-6. `GET /api/workflows` additionally checks the live ComfyUI: whether each
-   `requiredNodeTypes` entry is installed and each `requiredModels` value is
-   actually present in that loader's options. That part needs ComfyUI running
-   and is **read-only** — it calls `/object_info` and nothing else.
+6. `GET /api/workflows` reports the same file checks for every entry.
+7. **Test connection** in Production setup then checks the live ComfyUI. For
+   each configured workflow file it reads the node types and the loader model
+   files the file selects, and asks ComfyUI's `/object_info/{node}` (read-only)
+   whether the node exists and lists that file among the loader's choices,
+   which is the same list ComfyUI validates a prompt against. A missing file is
+   reported with its `models/` folder. The H3 video preflight runs the same
+   check for the packet it is about to send and blocks it when something is
+   missing. If ComfyUI still refuses a prompt, the job error names the missing
+   file or node instead of quoting ComfyUI's JSON. Install the files the
+   [main README](../README.md#set-up-comfyui-for-generation) lists first.
 
 ---
 

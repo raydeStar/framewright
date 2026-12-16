@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { BadgeCheck, Blocks, Bot, Check, CircleAlert, Download, LoaderCircle, LockKeyhole, PlugZap, RefreshCw, Sparkles, Unplug, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { DELIVERY_PRESETS } from '../projectFormats'
-import type { BackupStatus, ComfyUiConnectionTest, CredentialStatus, GenerationSetup, IntegrationSummary, PairingStatusSummary, ProjectSummary, RuntimeReadinessSummary } from '../types'
+import type { BackupStatus, ComfyUiConnectionTest, ComfyUiWorkflowReadiness, CredentialStatus, GenerationSetup, IntegrationSummary, PairingStatusSummary, ProjectSummary, RuntimeReadinessSummary } from '../types'
 import Dialog from './Dialog'
 
 /**
@@ -100,6 +100,9 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
   const [endpoint, setEndpoint] = useState('')
   const [imagesEnabled, setImagesEnabled] = useState(false)
   const [videoEnabled, setVideoEnabled] = useState(false)
+  const [cutoutEnabled, setCutoutEnabled] = useState(false)
+  const [newAngleEnabled, setNewAngleEnabled] = useState(false)
+  const [blockoutMotionEnabled, setBlockoutMotionEnabled] = useState(false)
   const [codexOneClick, setCodexOneClick] = useState(false)
   const [loadError, setLoadError] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -110,17 +113,17 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
 
   const adopt = (next: GenerationSetup) => {
     setSetup(next)
-    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled)
+    setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled); setNewAngleEnabled(next.comfyUi.newAngleEnabled); setBlockoutMotionEnabled(next.comfyUi.blockoutMotionEnabled)
     setCodexOneClick(next.codex.oneClickImages)
   }
   useEffect(() => { studioApi.generationSetup().then(adopt).catch(reason => setLoadError(reason instanceof Error ? reason.message : 'Could not read the generation settings.')) }, [])
 
-  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || codexOneClick !== setup!.codex.oneClickImages)
+  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || newAngleEnabled !== setup!.comfyUi.newAngleEnabled || blockoutMotionEnabled !== setup!.comfyUi.blockoutMotionEnabled || codexOneClick !== setup!.codex.oneClickImages)
   const editable = Boolean(setup?.canManageHere)
   const save = async () => {
     setSaving(true); setSaveError(undefined); setSaved(false)
     try {
-      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, codexOneClickImages: codexOneClick }))
+      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, comfyUiNewAngleEnabled: newAngleEnabled, comfyUiBlockoutMotionEnabled: blockoutMotionEnabled, codexOneClickImages: codexOneClick }))
       setSaved(true); onChanged()
     } catch (reason) { setSaveError(reason instanceof Error ? reason.message : 'Could not save the generation settings.') }
     finally { setSaving(false) }
@@ -145,11 +148,18 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
           </span>
         </label>
         {test && <p className={`setting-test ${test.reachable ? 'is-ok' : 'is-failed'}`} role="status">{test.reachable ? <Check size={14} /> : <Unplug size={14} />}{test.detail}</p>}
+        {test?.workflows && test.workflows.length > 0 && <WorkflowInstallCheck workflows={test.workflows} />}
         {lockedNote(setup?.comfyUi.locked, 'endpoint')}
         <Toggle label="Make draft images with ComfyUI" detail="Adds jobs to ComfyUI's queue when you press Generate. Never interrupts work Framewright didn't start." checked={imagesEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'imagesEnabled')} onChange={value => { setImagesEnabled(value); setSaved(false) }} />
         {lockedNote(setup?.comfyUi.locked, 'imagesEnabled')}
         <Toggle label="Make video with ComfyUI" detail="Turns an approved frame into a short video take. Needs the video workflow and models in ComfyUI." checked={videoEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'videoEnabled')} onChange={value => { setVideoEnabled(value); setSaved(false) }} />
         {lockedNote(setup?.comfyUi.locked, 'videoEnabled')}
+        <Toggle label="Cut out backgrounds with ComfyUI" detail="Adds Cut out to library pictures: a new revision with a transparent background, made when you press it. Needs birefnet.safetensors (MIT, 444 MB) in ComfyUI/models/background_removal." checked={cutoutEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'cutoutEnabled')} onChange={value => { setCutoutEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'cutoutEnabled')}
+        <Toggle label="See pictures from a new angle with ComfyUI" detail="Adds New angle to pictures: the same subject seen from another place around it, as a draft on the shot you pick, made when you press Generate. Needs qwen-image-edit-2511-multiple-angles-lora.safetensors (Apache-2.0, 295 MB) in ComfyUI/models/loras, beside the Qwen image edit models." checked={newAngleEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'newAngleEnabled')} onChange={value => { setNewAngleEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'newAngleEnabled')}
+        <Toggle label="Follow blockout motion with ComfyUI H3 (experimental)" detail="Adds a choice to Generate video: H3 takes the camera move, timing and blocking from the shot's animated blockout take, and its look from the start frame. Uses the H3 video models already in ComfyUI. An experiment: judge its takes before relying on it." checked={blockoutMotionEnabled} disabled={!editable || isLocked(setup?.comfyUi.locked, 'blockoutMotionEnabled')} onChange={value => { setBlockoutMotionEnabled(value); setSaved(false) }} />
+        {lockedNote(setup?.comfyUi.locked, 'blockoutMotionEnabled')}
       </div>
     </IntegrationCard>}
     {codex && <IntegrationCard integration={codex}>
@@ -162,6 +172,27 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
     {setup && editable && <div className="settings-save-row"><span className={dirty ? 'dirty' : ''}>{dirty ? 'Unsaved generation changes' : saved ? 'Generation settings saved' : 'Nothing is sent until you press Generate'}</span><button className="primary compact" disabled={saving || !dirty} onClick={() => void save()}>{saving ? 'Saving…' : 'Save generation settings'}</button></div>}
     {saveError && <p className="form-error" role="alert"><CircleAlert size={15} />{saveError}</p>}
   </div>
+}
+
+/**
+ * What ComfyUI said it has, per workflow Framewright will send. A missing
+ * model file is named with the folder it belongs in, so it can be fixed
+ * before a render fails on it.
+ */
+function WorkflowInstallCheck({ workflows }: { workflows: ComfyUiWorkflowReadiness[] }) {
+  return <ul className="workflow-install-check" aria-label="What ComfyUI has for each workflow" data-testid="workflow-install-check">
+    {workflows.map(item => <li key={item.route} className={`state-${item.state.toLowerCase()}`}>
+      <span aria-hidden="true">{item.state === 'Ready' ? <Check size={14} /> : <CircleAlert size={14} />}</span>
+      <div>
+        <strong>{item.route}<em>{item.state === 'Ready' ? 'Ready' : item.state === 'Missing' ? 'Missing files' : item.state === 'Mismatch' ? 'Workflow needs updating' : 'Not confirmed'}</em></strong>
+        <small>{item.workflow}</small>
+        {item.state !== 'Ready' && <p>{item.detail}</p>}
+        {item.missingModels.map(model => <code key={`${model.node}-${model.file}`} title={`Used by ${model.node}`}>models/{model.folder}/{model.file}</code>)}
+        {item.missingNodes.map(node => <code key={node}>node: {node}</code>)}
+        {(item.missingInputs ?? []).map(input => <code key={input}>input: {input}</code>)}
+      </div>
+    </li>)}
+  </ul>
 }
 
 // The switch is named by its label alone; the explanation is its description,

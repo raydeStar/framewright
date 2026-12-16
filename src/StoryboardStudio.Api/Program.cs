@@ -65,7 +65,11 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<StudioRepository>();
 builder.Services.AddSingleton<ICompilerSkeletonProfiles, CompilerSkeletonProfiles>();
 builder.Services.AddScoped<AssetStore>();
+builder.Services.AddScoped<SfxReviewService>();
+builder.Services.AddSingleton<AssetEventHub>();
 builder.Services.AddSingleton<IVideoMediaProbe, FfprobeVideoMediaProbe>();
+builder.Services.AddSingleton<IVideoDeliveryConverter, FfmpegVideoDeliveryConverter>();
+builder.Services.AddSingleton<IVideoFrameRateConverter, FfmpegVideoFrameRateConverter>();
 builder.Services.AddScoped<AuthorityLibraryService>();
 builder.Services.AddScoped<ContinuityService>();
 builder.Services.AddScoped<WebMcpStoryboardService>();
@@ -74,6 +78,8 @@ builder.Services.AddScoped<SceneDirectionService>();
 builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
 builder.Services.AddScoped<SceneShotService>();
+builder.Services.AddScoped<SceneBlockingService>();
+builder.Services.AddScoped<SceneBlockoutRenderService>();
 builder.Services.AddScoped<SceneRenderService>();
 builder.Services.AddSingleton<ISceneVideoEncoder, FfmpegSceneVideoEncoder>();
 // Blender is optional and found lazily, the first time the compiler is asked
@@ -88,6 +94,8 @@ builder.Services.AddScoped<TimelineService>();
 builder.Services.AddScoped<QwenVoiceService>();
 builder.Services.AddScoped<VoiceSynthesisService>();
 builder.Services.AddScoped<AudioMasteringService>();
+builder.Services.AddSingleton<IFilmEncoder, FfmpegFilmEncoder>();
+builder.Services.AddScoped<FilmExportService>();
 builder.Services.AddScoped<ProductionExportService>();
 builder.Services.AddScoped<PortableProjectImportService>();
 builder.Services.AddSingleton<IProviderCredentialStore, ProviderCredentialStore>();
@@ -105,13 +113,25 @@ builder.Services.AddScoped<GenerationOrchestrator>();
 builder.Services.AddScoped<GenerationPreflightService>();
 builder.Services.AddScoped<MusicGenerationService>();
 builder.Services.AddScoped<MusicCompositionService>();
+builder.Services.AddScoped<LocalScoreService>();
 builder.Services.AddScoped<AudioGenerationJobService>();
 builder.Services.AddScoped<AssetImageGenerationService>();
+builder.Services.AddScoped<ImageCutoutService>();
+builder.Services.AddScoped<NewAngleService>();
+builder.Services.AddScoped<BlockoutMotionService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
+builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
+// Step-by-step progress for Framewright's own ComfyUI prompts, read from the
+// websocket under the job's client id. Without it jobs show queue position only.
+if (builder.Configuration.GetValue("Integrations:ComfyUi:LiveProgress", true))
+    builder.Services.AddSingleton<IComfyUiProgressSource, WebSocketComfyUiProgressSource>();
 builder.Services.AddSingleton<IGenerationAdapter, LocalProofGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiVideoGenerationAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiCutoutAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiNewAngleAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, ComfyUiBlockoutMotionAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
@@ -287,13 +307,14 @@ app.MapPut("/api/setup/generation", (GenerationSetupChange change, HttpContext c
     var problem = settings.Save(change);
     return problem is null ? Results.Ok(settings.Describe(true)) : Results.BadRequest(new { error = problem });
 });
-app.MapPost("/api/setup/comfyui/test", async (ComfyUiConnectionTestRequest request, HttpContext context, GenerationSettingsStore settings, IHttpClientFactory clients, CancellationToken cancellationToken) =>
+app.MapPost("/api/setup/comfyui/test", async (ComfyUiConnectionTestRequest request, HttpContext context, GenerationSettingsStore settings, IHttpClientFactory clients, ComfyUiInstallCheck installCheck, CancellationToken cancellationToken) =>
 {
     var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
     if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
     var problem = settings.ValidateEndpoint(request.Endpoint);
     if (problem is not null) return Results.Ok(new ComfyUiConnectionTest(false, problem));
     // Read-only: the queue listing is the same probe discovery already makes.
+    string detail;
     try
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -304,11 +325,30 @@ app.MapPost("/api/setup/comfyui/test", async (ComfyUiConnectionTestRequest reque
         using var json = await System.Text.Json.JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(timeout.Token), cancellationToken: timeout.Token);
         var running = json.RootElement.TryGetProperty("queue_running", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.Array ? r.GetArrayLength() : 0;
         var pending = json.RootElement.TryGetProperty("queue_pending", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Array ? p.GetArrayLength() : 0;
-        return Results.Ok(new ComfyUiConnectionTest(true, running + pending == 0 ? "Connected. ComfyUI's queue is idle." : $"Connected. ComfyUI is busy with {running} running and {pending} waiting."));
+        detail = running + pending == 0 ? "Connected. ComfyUI's queue is idle." : $"Connected. ComfyUI is busy with {running} running and {pending} waiting.";
     }
     catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
     {
         return Results.Ok(new ComfyUiConnectionTest(false, "Nothing answered at this address. Start ComfyUI, then test again."));
+    }
+    // Then ask, still read-only, whether it has every node and model file the
+    // configured workflows select, so a missing file shows up here rather than
+    // as a failed render.
+    using var inventory = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    inventory.CancelAfter(TimeSpan.FromSeconds(20));
+    try
+    {
+        var workflows = await installCheck.CheckConfiguredAsync(new Uri(request.Endpoint.Trim().TrimEnd('/') + "/"), inventory.Token);
+        var missing = workflows.Count(item => item.State == "Missing");
+        var mismatched = workflows.Count(item => item.State == "Mismatch");
+        if (missing > 0) detail += $" {missing} of {workflows.Count} workflows need files or nodes that ComfyUI doesn't have yet.";
+        if (mismatched > 0) detail += $" {mismatched} of {workflows.Count} workflow{(mismatched == 1 ? " leaves" : "s leave")} out inputs that ComfyUI's nodes require, so ComfyUI would refuse {(mismatched == 1 ? "it" : "them")}.";
+        if (missing == 0 && mismatched == 0 && workflows.Count > 0 && workflows.All(item => item.State == "Ready")) detail += " It has everything the configured workflows use.";
+        return Results.Ok(new ComfyUiConnectionTest(true, detail, workflows));
+    }
+    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+    {
+        return Results.Ok(new ComfyUiConnectionTest(true, detail + " The model check took too long and was skipped."));
     }
 });
 app.MapGet("/api/generation/adapters", (GenerationOrchestrator orchestrator) => Results.Ok(orchestrator.ListAdapters()));
@@ -336,11 +376,18 @@ app.MapGet("/api/jobs/{jobId:guid}", async Task<IResult> (
 app.MapPost("/api/jobs/{jobId:guid}/retry", async Task<IResult> (
     Guid jobId, GenerationOrchestrator orchestrator, AssetImageGenerationService assetGeneration,
     AudioGenerationJobService audioGeneration, SceneRenderService sceneRenders,
-    ModelGenerationService models,
+    ModelGenerationService models, FilmExportService films,
     StudioRepository repository, StudioDbContext db, GenerationJobSignal queue,
     CancellationToken cancellationToken) =>
 {
     var workType = await db.Jobs.Where(x => x.Id == jobId).Select(x => x.WorkType).SingleOrDefaultAsync(cancellationToken);
+    if (string.Equals(workType, FilmExportService.WorkType, StringComparison.Ordinal))
+    {
+        var again = await films.RetryAsync(jobId, cancellationToken);
+        if (again.Kind != RepositoryResultKind.Ok || again.Value is null) return ToHttpResult(again);
+        await queue.QueueAsync(again.Value.Id, cancellationToken);
+        return Results.Accepted($"/api/jobs/{again.Value.Id}", again.Value);
+    }
     // A model job is retried as itself: the same frozen packet, the steps
     // already on disk adopted. The generic path below wants a manifest a
     // model job never had, and answered the dock's Retry button with 409.
@@ -419,6 +466,39 @@ app.MapGet("/api/shots/{shotId:guid}/draft-workflow", async Task<IResult> (
         entry?.Capabilities ?? [],
         entry?.MaxReferenceImages ?? 0));
 });
+app.MapGet("/api/music/local/status", async (LocalScoreService score, CancellationToken cancellationToken)
+    => Results.Ok(await score.StatusAsync(cancellationToken)));
+app.MapPost("/api/music/local/plan", async Task<IResult> (
+    LocalPlanRequest request, LocalScoreService score, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return ToHttpResult(await score.SaveAsync(request, cancellationToken));
+});
+app.MapPost("/api/music/revisions/{revisionId:guid}/local-render", async Task<IResult> (
+    Guid revisionId, LocalScoreOptions options, AudioGenerationJobService audioGeneration,
+    GenerationJobSignal queue, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var result = await audioGeneration.EnqueueMusicAsync(new RenderMusicRequest(revisionId, options), cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
+app.MapPost("/api/music/local/references/{assetId:guid}/measure", async Task<IResult> (
+    Guid assetId, ReferenceWindow window, LocalScoreService score, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return await score.InspectAsync(assetId, window, null, cancellationToken);
+});
+app.MapPost("/api/music/local/references/{assetId:guid}/sketch", async Task<IResult> (
+    Guid assetId, SketchRequest input, LocalScoreService score, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return await score.InspectAsync(assetId, null, input, cancellationToken);
+});
+app.MapGet("/api/music/local/{renderId:guid}/files/{file}", async (
+    Guid renderId, string file, LocalScoreService score, CancellationToken cancellationToken)
+    => await score.ArtifactAsync(renderId, file, cancellationToken));
 app.MapGet("/api/music/status", async (MusicGenerationService music, CancellationToken cancellationToken)
     => Results.Ok(await music.StatusAsync(cancellationToken)));
 app.MapGet("/api/music/compositions", async (MusicCompositionService compositions, CancellationToken cancellationToken)
@@ -476,12 +556,50 @@ app.MapPost("/api/assets/generate-image", async Task<IResult> (
     await queue.QueueAsync(result.Value.Id, cancellationToken);
     return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
 });
+// Cut out: what it can do for this picture (asking ComfyUI's own lists, read
+// only), and the explicit click that queues it. The picture stays in its stack.
+app.MapGet("/api/assets/{assetId:guid}/cutout-readiness", async Task<IResult> (Guid assetId, ImageCutoutService cutouts, CancellationToken cancellationToken)
+    => ToHttpResult(await cutouts.ReadinessAsync(assetId, cancellationToken)));
+app.MapPost("/api/assets/{assetId:guid}/cutout", async Task<IResult> (
+    Guid assetId, ImageCutoutService cutouts, GenerationJobSignal queue, HttpContext context, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var result = await cutouts.EnqueueAsync(assetId, cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
 app.MapPut("/api/assets/{assetId:guid}", async Task<IResult> (Guid assetId, UpdateAssetRequest request, AssetStore assets, CancellationToken cancellationToken)
     => ToHttpResult(await assets.UpdateAsync(assetId, request, cancellationToken)));
 // Approve, send back with a reason, or return to Pending. A person's decision
 // about one revision; nothing automatic calls this.
 app.MapPost("/api/assets/{assetId:guid}/review", async Task<IResult> (Guid assetId, SetAssetReviewDecisionRequest request, AssetStore assets, CancellationToken cancellationToken)
     => ToHttpResult(await assets.SetReviewDecisionAsync(assetId, request, cancellationToken)));
+
+// Sound review: the sounds a MOSS list asks for, their takes, and a person's
+// decision about each. Choosing folders and exporting touch the file system,
+// so those two only answer this workstation's own page.
+app.MapGet("/api/sfx-review", async (SfxReviewService sounds, CancellationToken cancellationToken)
+    => Results.Ok(await sounds.BoardAsync(cancellationToken)));
+app.MapPut("/api/sfx-review/sources", async Task<IResult> (SetSfxReviewSourcesRequest request, HttpContext context, SfxReviewService sounds, CancellationToken cancellationToken) =>
+{
+    if (!IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration) || context.Request.Headers["X-Storyboard-Studio"] != "1")
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return ToHttpResult(await sounds.SetSourcesAsync(request, cancellationToken));
+});
+app.MapPost("/api/sfx-review/sounds/{name}/decision", async Task<IResult> (string name, SetSfxReviewDecisionRequest request, SfxReviewService sounds, CancellationToken cancellationToken)
+    => ToHttpResult(await sounds.DecideAsync(name, request, cancellationToken)));
+app.MapGet("/api/sfx-review/takes/{sha256}/audio", async Task<IResult> (string sha256, SfxReviewService sounds, CancellationToken cancellationToken) =>
+{
+    var path = await sounds.TakeFileAsync(sha256, cancellationToken);
+    return path is null ? Results.NotFound() : Results.File(path, "audio/wav", enableRangeProcessing: true);
+});
+app.MapPost("/api/sfx-review/export", async Task<IResult> (HttpContext context, SfxReviewService sounds, CancellationToken cancellationToken) =>
+{
+    if (!IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration) || context.Request.Headers["X-Storyboard-Studio"] != "1")
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return ToHttpResult(await sounds.ExportAsync(cancellationToken));
+});
 app.MapPost("/api/assets/{assetId:guid}/archive", async Task<IResult> (Guid assetId, AssetStore assets, CancellationToken cancellationToken)
     => ToHttpResult(await assets.SetArchivedAsync(assetId, true, cancellationToken)));
 app.MapPost("/api/assets/{assetId:guid}/restore", async Task<IResult> (Guid assetId, AssetStore assets, CancellationToken cancellationToken)
@@ -588,6 +706,16 @@ app.MapGet("/api/export/audio-mix", async Task<IResult> (AudioMasteringService m
         ? Results.File(result.Value.Content, "audio/wav", result.Value.FileName, enableRangeProcessing: false)
         : ToHttpResult(result);
 });
+// The finished film: each shot's best picture, the editorial mix, fades and
+// soft captions, rendered as a durable job into the asset library.
+app.MapGet("/api/export/film/status", async (FilmExportService films, CancellationToken cancellationToken) => Results.Ok(await films.StatusAsync(cancellationToken)));
+app.MapPost("/api/export/film", async Task<IResult> (FilmExportRequest request, FilmExportService films, GenerationJobSignal queue, CancellationToken cancellationToken) =>
+{
+    var result = await films.EnqueueAsync(request, cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
 app.MapGet("/api/maintenance/status", async (BackupService backup, CancellationToken cancellationToken) => Results.Ok(await backup.StatusAsync(cancellationToken)));
 app.MapGet("/api/maintenance/backup", async (BackupService backup, CancellationToken cancellationToken) => { var package = await backup.CreateAsync(cancellationToken); return Results.File(package.Content, "application/zip", package.FileName); });
 app.MapGet("/api/maintenance/diagnostics", async Task<IResult> (
@@ -619,6 +747,43 @@ app.MapPut("/api/scenes/{sceneId:guid}", async Task<IResult> (Guid sceneId, Save
 app.MapGet("/api/scenes/{sceneId:guid}/shot-stills", async (
     Guid sceneId, SceneShotService sceneShots, CancellationToken cancellationToken)
     => Results.Ok(await sceneShots.ListAsync(sceneId, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/scene-stills", async (
+    Guid shotId, SceneShotService sceneShots, CancellationToken cancellationToken)
+    => Results.Ok(await sceneShots.ListForShotAsync(shotId, cancellationToken)));
+// What a render from one scene still would be told about its objects. Read
+// only: it is derived from the still's frozen snapshot and starts no work.
+app.MapGet("/api/scene-stills/{bindingId:guid}/blocking", async Task<IResult> (
+    Guid bindingId, SceneBlockingService blocking, CancellationToken cancellationToken)
+    => ToHttpResult(await blocking.DeriveAsync(bindingId, cancellationToken)));
+// What each engine would receive from this still, and the drafts from the
+// scene's other stills it can be rendered to match. Read only.
+app.MapGet("/api/scene-stills/{bindingId:guid}/render-plan", async Task<IResult> (
+    Guid bindingId, Guid? startCandidateId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PlanAsync(bindingId, cancellationToken, startCandidateId)));
+// Each end draft rendered to match a start draft, with the motion between
+// their stills in words. Read only: a video is prepared separately.
+app.MapGet("/api/shots/{shotId:guid}/blockout-pairs", async Task<IResult> (
+    Guid shotId, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PairsAsync(shotId, cancellationToken)));
+// Freezes a render from blockout for one engine. Nothing is sent to a
+// provider until the manifest is dispatched.
+app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Task<IResult> (
+    Guid bindingId, RenderFromBlockoutRequest request, SceneBlockoutRenderService blockout, CancellationToken cancellationToken)
+    => ToHttpResult(await blockout.PrepareAsync(bindingId, request, cancellationToken)));
+// Follow blockout motion: what it would send (read only), and its frozen
+// video packet. Preparing may add a 24 fps copy of the take to the library;
+// neither sends anything to a provider.
+app.MapGet("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
+    Guid shotId, Guid? startCandidateId, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PlanAsync(shotId, startCandidateId, cancellationToken)));
+app.MapPost("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
+    Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken)));
+// New angle prepares a frozen packet on the target shot and sends nothing;
+// Generate dispatches it through the ordinary preflight and queue.
+app.MapPost("/api/shots/{shotId:guid}/new-angle", async Task<IResult> (
+    Guid shotId, NewAngleRequest request, NewAngleService newAngles, CancellationToken cancellationToken)
+    => ToHttpResult(await newAngles.PrepareAsync(shotId, request, cancellationToken)));
 app.MapPost("/api/scenes/{sceneId:guid}/shot-stills", async Task<IResult> (
     Guid sceneId, HttpContext context, SceneShotService sceneShots, CancellationToken cancellationToken) =>
 {
@@ -763,12 +928,33 @@ app.MapPost("/api/models/surfacing", async Task<IResult> (
         await queue.QueueAsync(queued.Value.Id, cancellationToken);
     return ToHttpResult(queued);
 });
+// Painting a large prop again in sections, from the picture linked to it. The
+// route's own readiness, then the per-model answer -- linked picture, one
+// material, long enough -- with its cost, both asked before anything is queued.
+app.MapGet("/api/models/sections/readiness", async (ModelGenerationService models, CancellationToken cancellationToken)
+    => Results.Ok(await models.SectionsPreflightAsync(cancellationToken)));
+app.MapGet("/api/assets/{assetId:guid}/section-paint", async Task<IResult> (
+    Guid assetId, ModelGenerationService models, CancellationToken cancellationToken)
+    => ToHttpResult(await models.SectionPaintPlanAsync(assetId, cancellationToken)));
+app.MapPost("/api/models/sections", async Task<IResult> (
+    CreateModelSectionPaintRequest request, ModelGenerationService models, GenerationJobSignal queue,
+    CancellationToken cancellationToken) =>
+{
+    var queued = await models.EnqueueSectionPaintAsync(request, cancellationToken);
+    if (queued.Kind == RepositoryResultKind.Ok && queued.Value is not null)
+        await queue.QueueAsync(queued.Value.Id, cancellationToken);
+    return ToHttpResult(queued);
+});
 
 // Reached from the derivative as well as from the job, so a decision can be
 // made the next day rather than only in the session that started the work.
 app.MapGet("/api/assets/{assetId:guid}/preparation-evidence", async Task<IResult> (
     Guid assetId, ModelGenerationService models, CancellationToken cancellationToken)
     => ToHttpResult(await models.PreparationEvidenceForAssetAsync(assetId, cancellationToken)));
+app.MapGet("/api/jobs/{jobId:guid}/frame-overlay/{surface}", async Task<IResult> (
+    Guid jobId, string surface, ModelGenerationService models, CancellationToken cancellationToken) =>
+    await models.FrameOverlayAsync(jobId, surface, cancellationToken) is { } file
+        ? Results.File(file, "image/png") : Results.NotFound());
 app.MapGet("/api/jobs/{jobId:guid}/preparation-views/{step:int}/{file}", async Task<IResult> (
     Guid jobId, int step, string file, ModelGenerationService models, CancellationToken cancellationToken) =>
 {
@@ -955,7 +1141,15 @@ app.MapPost("/api/assets/images", async Task<IResult> (
     {
         return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
-    if (!context.Request.HasFormContentType) return Results.BadRequest(new { error = "A multipart image upload is required." });
+    if (string.Equals(context.Request.ContentType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+    {
+        var names = context.Request.Query["fileName"];
+        if (names.Count != 1 || string.IsNullOrWhiteSpace(names[0]))
+            return Results.BadRequest(new { error = "An image file name is required." });
+        return ToHttpResult(await assets.ImportUploadedImageAsync(context.Request.Body, names[0]!,
+            context.Request.ContentLength, cancellationToken));
+    }
+    if (!context.Request.HasFormContentType) return Results.BadRequest(new { error = "Send a multipart image or image bytes with a file name." });
     var form = await context.Request.ReadFormAsync(cancellationToken);
     var file = form.Files.GetFile("file");
     if (file is null) return Results.BadRequest(new { error = "The multipart field 'file' is required." });
@@ -970,8 +1164,68 @@ app.MapPost("/api/assets/models", async Task<IResult> (
     var form = await context.Request.ReadFormAsync(cancellationToken);
     var file = form.Files.GetFile("file");
     if (file is null) return Results.BadRequest(new { error = "The multipart field 'file' is required." });
-    return ToHttpResult(await assets.ImportModelAsync(file, cancellationToken));
+    // Optional: the image the model was made from, as an existing image's id
+    // (referenceAssetId) or uploaded alongside it (referenceImage). Checked
+    // before the model is stored, so a bad id never leaves an orphan model.
+    Guid? referenceId = null;
+    var referenceText = form["referenceAssetId"].ToString().Trim();
+    var referenceImage = form.Files.GetFile("referenceImage");
+    if (referenceText.Length > 0 && referenceImage is not null)
+        return Results.BadRequest(new { error = "Send referenceAssetId or referenceImage, not both." });
+    if (referenceText.Length > 0)
+    {
+        if (!Guid.TryParse(referenceText, out var parsed)) return Results.BadRequest(new { error = "referenceAssetId is not an asset id." });
+        if (await assets.ReferenceProblemAsync(parsed, null, cancellationToken) is { } problem) return Results.BadRequest(new { error = problem });
+        referenceId = parsed;
+    }
+    else if (referenceImage is not null)
+    {
+        var image = await assets.ImportImageAsync(referenceImage, cancellationToken);
+        if (image.Kind != RepositoryResultKind.Ok) return ToHttpResult(image);
+        referenceId = image.Value!.Id;
+    }
+    var model = await assets.ImportModelAsync(file, cancellationToken);
+    if (model.Kind != RepositoryResultKind.Ok || referenceId is null) return ToHttpResult(model);
+    return ToHttpResult(await assets.SetReferenceAsync(model.Value!.Id, referenceId, cancellationToken));
 }).DisableAntiforgery();
+
+// Link an asset to the image it was made from, or clear the link (null).
+app.MapPut("/api/assets/{assetId:guid}/reference", async Task<IResult> (Guid assetId, SetAssetReferenceRequest request, AssetStore assets, CancellationToken cancellationToken)
+    => ToHttpResult(await assets.SetReferenceAsync(assetId, request.ReferenceAssetId, cancellationToken)));
+
+// Library changes as they are saved, for open pages to pick up without a
+// reload: server-sent events named "asset", one JSON object each.
+app.MapGet("/api/assets/events", async (HttpContext context, AssetEventHub hub) =>
+{
+    var aborted = context.RequestAborted;
+    context.Response.Headers.ContentType = "text/event-stream";
+    context.Response.Headers.CacheControl = "no-cache";
+    using var subscription = hub.Subscribe();
+    try
+    {
+        await context.Response.WriteAsync("retry: 3000\n\n", aborted);
+        await context.Response.Body.FlushAsync(aborted);
+        while (!aborted.IsCancellationRequested)
+        {
+            using var tick = CancellationTokenSource.CreateLinkedTokenSource(aborted);
+            tick.CancelAfter(TimeSpan.FromSeconds(20));
+            bool ready;
+            try { ready = await subscription.Reader.WaitToReadAsync(tick.Token); }
+            catch (OperationCanceledException) when (!aborted.IsCancellationRequested)
+            {
+                // Quiet for a while: a comment keeps proxies and the browser from giving up.
+                await context.Response.WriteAsync(": keep-alive\n\n", aborted);
+                await context.Response.Body.FlushAsync(aborted);
+                continue;
+            }
+            if (!ready) break;
+            while (subscription.Reader.TryRead(out var change))
+                await context.Response.WriteAsync($"event: asset\ndata: {JsonSerializer.Serialize(change, AssetEventHub.Json)}\n\n", aborted);
+            await context.Response.Body.FlushAsync(aborted);
+        }
+    }
+    catch (OperationCanceledException) { }
+});
 
 app.MapGet("/api/assets/{assetId:guid}/model-profile", async Task<IResult> (
     Guid assetId, AssetStore assets, CancellationToken cancellationToken)
@@ -1126,6 +1380,11 @@ app.MapGet("/api/shots/{shotId:guid}/candidates", async (Guid shotId, StudioRepo
 app.MapPut("/api/shots/{shotId:guid}/video-endpoints", async Task<IResult> (
     Guid shotId, UpdateVideoEndpointsRequest request, StudioRepository repository, CancellationToken cancellationToken) =>
     ToHttpResult(await repository.UpdateVideoEndpointsAsync(shotId, request, cancellationToken)));
+// Endpoints for a deliberate camera move across one image (push in, truck,
+// crane). The browser crops and uploads the windows; nothing is generated.
+app.MapPost("/api/shots/{shotId:guid}/video-endpoints/camera-move", async Task<IResult> (
+    Guid shotId, CameraMoveEndpointsRequest request, StudioRepository repository, CancellationToken cancellationToken) =>
+    ToHttpResult(await repository.CreateCameraMoveEndpointsAsync(shotId, request, cancellationToken)));
 
 // Bin a draft that went nowhere. The live candidate and anything ratified are
 // append-only evidence and are refused; this only removes discarded attempts.
@@ -1283,14 +1542,16 @@ app.MapPost("/api/shots/{shotId:guid}/video-manifests/prepare", async Task<IResu
     ToHttpResult(await repository.PrepareVideoManifestAsync(shotId, request, cancellationToken)));
 
 app.MapPost("/api/shots/{shotId:guid}/video-jobs/{jobId:guid}/promote", async Task<IResult> (
-    Guid shotId, Guid jobId, PromoteVideoTakeRequest request, StudioRepository repository,
+    Guid shotId, Guid jobId, PromoteVideoTakeRequest request, StudioRepository repository, BlockoutMotionService motion,
     GenerationOrchestrator orchestrator, GenerationJobSignal queue, CancellationToken cancellationToken) =>
 {
-    var prepared = await repository.PrepareVideoPromotionManifestAsync(shotId, jobId, request.ExpectedShotVersion, cancellationToken);
+    var prepared = await repository.PrepareVideoPromotionManifestAsync(shotId, jobId, request.ExpectedShotVersion, cancellationToken, motion.CastReferenceIdsAsync);
     if (prepared.Kind != RepositoryResultKind.Ok || prepared.Value is null) return ToHttpResult(prepared);
-    var dispatched = await orchestrator.DispatchAsync(prepared.Value.Id,
+    var dispatched = await orchestrator.DispatchPromotionAsync(prepared.Value.Id,
         new DispatchManifestRequest(prepared.Value.ManifestHash, request.AdapterId), cancellationToken);
     if (dispatched.Kind != RepositoryResultKind.Ok || dispatched.Value is null) return ToHttpResult(dispatched);
+    // Queueing an id that is already queued or running is harmless: the worker
+    // runs only Queued jobs and holds a lease while it does.
     await queue.QueueAsync(dispatched.Value.Id, cancellationToken);
     return Results.Accepted($"/api/jobs/{dispatched.Value.Id}", dispatched.Value);
 });

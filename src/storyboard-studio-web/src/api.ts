@@ -1,5 +1,8 @@
-import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, AssetCollectionSummary, AssetPlacementSummary, AssetUsageSummary, AssetSummary, AudioMasteringStatus, BackupStatus, CandidateVersionSummary, CodexAssistResponse, CommentSummary, CredentialStatus, DraftWorkflowSummary, FrameMarkupSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, GenerationPurpose, GenerationRoute, ImprovedGenerationDirection, IntegrationSummary, JobSummary, LibraryAuthoritySummary, LibraryAuthorityVersionSummary, MusicCompositionDocument, MusicCompositionSummary, MusicGenerationStatus, MusicSection, PairingStatusSummary, PortableProjectImportSummary, PosePresetSummary, ProductionExportReadiness, ProjectDeletionSummary, ProjectInterviewProposal, ProjectListItem, ProjectSummary, ReferenceSummary, ReferenceVersionSummary, RuntimeReadinessSummary, ShotContinuityReport, ShotIntentSuggestion, ShotRevisionProposalSummary, ShotSummary, ShotVisualAuditSummary, SketchContent, SketchDocumentSummary, SketchJoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VisualReconciliationAction, VisualReconciliationPlan, VoiceAuditionSummary, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, WebMcpEnvelope } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, ShotRevisionInstructions } from './types'
+import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, ImageCutoutReadiness, AssetCollectionSummary, AssetPlacementSummary, AssetUsageSummary, AssetSummary, AudioMasteringStatus, BackupStatus, CandidateVersionSummary, CodexAssistResponse, CommentSummary, CredentialStatus, DraftWorkflowSummary, FrameMarkupSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, GenerationPurpose, GenerationRoute, ImprovedGenerationDirection, IntegrationSummary, JobSummary, LibraryAuthoritySummary, LibraryAuthorityVersionSummary, MusicCompositionDocument, MusicCompositionSummary, MusicGenerationStatus, MusicSection, PairingStatusSummary, PortableProjectImportSummary, PosePresetSummary, ProductionExportReadiness, ProjectDeletionSummary, ProjectInterviewProposal, ProjectListItem, ProjectSummary, ReferenceSummary, ReferenceVersionSummary, RuntimeReadinessSummary, ShotContinuityReport, ShotIntentSuggestion, ShotRevisionProposalSummary, ShotSummary, ShotVisualAuditSummary, SketchContent, SketchDocumentSummary, SketchJoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VisualReconciliationAction, VisualReconciliationPlan, VoiceAuditionSummary, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, WebMcpEnvelope } from './types'
+import type { CameraMove } from './cameraMove'
+import type { NewAngleTilt, NewAngleZoom } from './newAngle'
+import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -144,6 +147,16 @@ export const studioApi = {
   synthesizeVoice: (clipId: string, expectedUpdatedAt: string) => request<JobSummary>(`/api/timeline/clips/${clipId}/synthesize`, { method: 'POST', body: JSON.stringify({ expectedUpdatedAt }) }),
   musicStatus: () => request<MusicGenerationStatus>('/api/music/status'),
   musicCompositions: () => request<MusicCompositionSummary[]>('/api/music/compositions'),
+  measureMusicReference: (id: string, frames: number) =>
+    request<{ lufs: number; truePeakDb: number }>('/api/music/local/references/' + id + '/measure', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ frames }) }),
+  sketchRecording: (id:string,tempo:number | undefined,meter:string) =>
+    request<Pick<MusicCompositionDocument,'tempo'|'meter'|'key'|'sections'>>('/api/music/local/references/'+id+'/sketch',
+      { method:'POST',headers:{'X-Storyboard-Studio':'1'},body:JSON.stringify({tempo,meter}) }),
+  localMusicStatus: () => request<{ ready: boolean; detail: string; banks?: string[]; bankId?: string }>('/api/music/local/status'),
+  planLocalMusic: (body: { composition: MusicCompositionDocument; score?: unknown; compositionId?: string; expectedRevisionId?: string }) =>
+    request<MusicCompositionSummary>('/api/music/local/plan', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
+  renderLocalMusic: (id: string, body: { ensemble?:string; guitarTone?:string; bankId?:string; seed: number; room: number; feeling: number; glue: boolean; gains: Record<string, number> }) =>
+    request<JobSummary>('/api/music/revisions/' + id + '/local-render', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
   musicComposition: (id: string) => request<MusicCompositionSummary>(`/api/music/compositions/${id}`),
   createMusicComposition: (body: { title: string; description: string; style: string; lyrics?: string; tempo: number; meter: string; key: string; sections?: MusicSection[]; performancePrompt?: string; abcNotation?: string }) => request<MusicCompositionSummary>('/api/music/compositions', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
   reviseMusicComposition: (id: string, body: { expectedRevisionId: string; editSummary: string; composition: MusicCompositionDocument; abcNotation: string }) => request<MusicCompositionSummary>(`/api/music/compositions/${id}/revisions`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
@@ -163,8 +176,9 @@ export const studioApi = {
     return response.json() as Promise<AssetSummary>
   },
   modelGenerationReadiness: () => request<ModelGenerationReadiness>('/api/models/generation/readiness'),
-  generateModel: (sourceAssetId: string, name: string, size: string, glassColour?: string, detail?: string, headEnd?: string) =>
-    request<JobSummary>('/api/models/generation', { method: 'POST', body: JSON.stringify({ sourceAssetId, name, size, glassColour, detail, headEnd }) }),
+  generateModel: (sourceAssetId: string, name: string, size: string, glassColour?: string, detail?: string, headEnd?: string, paintSections?: boolean, engine?: string, seed?: number, up?: string,
+    geometry?: { topology: string; sizeM?: number; sizeIs?: string; gameExport?: string; mounts?: { lowerFoot: number[]; upperFoot: number[]; postTop: number[]; riseM: number } }) =>
+    request<JobSummary>('/api/models/generation', { method: 'POST', body: JSON.stringify({ sourceAssetId, name, size, glassColour, detail, headEnd, paintSections, engine, seed, up, ...geometry }) }),
   modelProfile: (assetId: string) => request<ModelProfileSummary>(`/api/assets/${assetId}/model-profile`),
   modelPreparationReadiness: () => request<ModelGenerationReadiness>('/api/models/preparation/readiness'),
   /** What the compiler says this model should cost at runtime, from its name and measured size. */
@@ -176,6 +190,10 @@ export const studioApi = {
   modelRigReadiness: () => request<ModelGenerationReadiness>('/api/models/rig/readiness'),
   rigModel: (sourceAssetId: string, name: string) =>
     request<JobSummary>('/api/models/rig', { method: 'POST', body: JSON.stringify({ sourceAssetId, name }) }),
+  /** Whether this revision can be painted again in sections, why not, and what it costs. */
+  modelSectionPaint: (assetId: string) => request<ModelSectionPaintPlan>(`/api/assets/${assetId}/section-paint`),
+  paintModelInSections: (sourceAssetId: string, name: string) =>
+    request<JobSummary>('/api/models/sections', { method: 'POST', body: JSON.stringify({ sourceAssetId, name }) }),
   cullModel: (sourceAssetId: string, name: string, ignoreTransparency: boolean) =>
     request<JobSummary>('/api/models/cull', { method: 'POST', body: JSON.stringify({ sourceAssetId, name, ignoreTransparency }) }),
   preparationEvidence: (jobId: string) => request<ModelPreparationEvidence>(`/api/jobs/${jobId}/preparation-evidence`),
@@ -190,6 +208,21 @@ export const studioApi = {
   saveScene: (sceneId: string, body: { expectedVersion: number; name: string; camera: SceneCameraSummary; environment: SceneEnvironmentSummary; instances: { id: string; assetId: string | null; name: string; position: number[]; rotation: number[]; scale: number[]; placeholder?: ScenePlaceholderSummary | null; clip?: SceneClipBindingSummary | null; motion?: SceneRigidMotionSummary | null }[] }) =>
     request<SceneSummary>(`/api/scenes/${sceneId}`, { method: 'PUT', body: JSON.stringify(body) }),
   sceneShotStills: (sceneId: string) => request<SceneShotBindingSummary[]>(`/api/scenes/${sceneId}/shot-stills`),
+  shotSceneStills: (shotId: string) => request<SceneShotBindingSummary[]>(`/api/shots/${shotId}/scene-stills`),
+  sceneStillBlocking: (bindingId: string) => request<SceneBlockingContractSummary>(`/api/scene-stills/${bindingId}/blocking`),
+  sceneStillRenderPlan: (bindingId: string, startCandidateId?: string) =>
+    request<SceneBlockoutRenderPlanSummary>(`/api/scene-stills/${bindingId}/render-plan${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
+  // Each end draft rendered to match a start draft, with what moved in words. Read only.
+  blockoutPairs: (shotId: string) => request<SceneBlockoutPairSummary[]>(`/api/shots/${shotId}/blockout-pairs`),
+  // What Follow blockout motion would send; reading it saves nothing.
+  blockoutMotionPlan: (shotId: string, startCandidateId?: string) =>
+    request<BlockoutMotionPlanSummary>(`/api/shots/${shotId}/blockout-motion${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
+  // Freezes a video packet that follows the blockout take; nothing is sent until dispatch.
+  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string }) =>
+    request<GenerationManifestSummary>(`/api/shots/${shotId}/blockout-motion`, { method: 'POST', body: JSON.stringify(body) }),
+  // Freezes a manifest only; dispatchManifest is what starts the engine.
+  renderFromBlockout: (bindingId: string, body: { expectedShotVersion: number; adapterId: string; startCandidateId?: string }) =>
+    request<GenerationManifestSummary>(`/api/scene-stills/${bindingId}/render-from-blockout`, { method: 'POST', body: JSON.stringify(body) }),
   renderSceneStill: async (sceneId: string, body: { shotId: string; expectedSceneVersion: number; expectedShotVersion: number; camera: SceneCameraSummary; startTime: number; endTime: number; stillTime: number; file: Blob }) => {
     const bytes = await body.file.arrayBuffer()
     if (bytes.byteLength === 0) throw new Error('The scene renderer produced an empty image. Try rendering the frame again.')
@@ -260,14 +293,14 @@ export const studioApi = {
   promoteVideoTake: (shotId: string, jobId: string, expectedShotVersion: number, adapterId = 'comfyui-h3-video') => request<JobSummary>(`/api/shots/${shotId}/video-jobs/${jobId}/promote`, { method: 'POST', body: JSON.stringify({ expectedShotVersion, adapterId }) }),
   manifests: (shotId: string) => request<GenerationManifestSummary[]>(`/api/shots/${shotId}/manifests`),
   uploadImage: async (file: Blob, fileName: string) => {
-    // Materialize browser-generated canvas blobs before FormData. WebKit can
-    // otherwise serialize a valid lazy Blob as an empty multipart file after
-    // prior pointer/canvas activity on the same origin.
+    // WebKit can drop a nonempty image when it serializes a Blob in FormData.
+    // Send the materialized bytes directly for picked files and canvas exports.
     const bytes = await file.arrayBuffer()
     if (bytes.byteLength === 0) throw new Error('The browser produced an empty image. Try exporting the guide again.')
-    const body = new FormData()
-    body.append('file', new Blob([bytes], { type: file.type || 'image/png' }), fileName)
-    const response = await fetch('/api/assets/images', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body })
+    const query = new URLSearchParams({ fileName })
+    const response = await fetch('/api/assets/images?' + query, {
+      method: 'POST', headers: { 'X-Storyboard-Studio': '1', 'Content-Type': 'application/octet-stream' }, body: bytes,
+    })
     if (!response.ok) {
       const text = await response.text()
       let problem: { error?: string; title?: string } | undefined
@@ -279,8 +312,16 @@ export const studioApi = {
   assets: (includeArchived = false) => request<AssetSummary[]>(`/api/assets${includeArchived ? '?includeArchived=true' : ''}`),
   generateAssetImage: (body: { name: string; creativeBrief: string; route: GenerationRoute; adapterId: string; compositionAssetId?: string; referenceAssetIds: string[]; revisionFamilyId?: string; parentAssetId?: string; useCurrentFrame?: boolean; authorityTarget?: { referenceId: string; expectedVersion: number; description: string; lockedConstraint: string } }) => request<JobSummary>('/api/assets/generate-image', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
   assetRevisions: (assetId: string) => request<AssetSummary[]>(`/api/assets/${assetId}/revisions`),
+  cutoutReadiness: (assetId: string) => request<ImageCutoutReadiness>(`/api/assets/${assetId}/cutout-readiness`),
+  /** The explicit click: queues one cut out of this picture through ComfyUI. */
+  cutOut: (assetId: string) => request<JobSummary>(`/api/assets/${assetId}/cutout`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' } }),
+  // Prepares a frozen new-angle packet on the target shot; nothing is sent until dispatch.
+  newAngle: (shotId: string, body: { expectedShotVersion: number; sourceAssetId: string; rotate: number; tilt: NewAngleTilt; zoom: NewAngleZoom }) =>
+    request<GenerationManifestSummary>(`/api/shots/${shotId}/new-angle`, { method: 'POST', body: JSON.stringify(body) }),
   addAssetRevision: (parentAssetId: string, assetId: string, prompt = 'Imported revision', engine = 'Imported') => request<AssetSummary>(`/api/assets/${parentAssetId}/revisions`, { method: 'POST', body: JSON.stringify({ assetId, prompt, engine }) }),
   makeAssetRevisionCurrent: (assetId: string) => request<AssetSummary>(`/api/assets/${assetId}/make-current`, { method: 'POST' }),
+  /** Link an asset to the image it was made from, or clear the link with null. */
+  setAssetReference: (assetId: string, referenceAssetId: string | null) => request<AssetSummary>(`/api/assets/${assetId}/reference`, { method: 'PUT', body: JSON.stringify({ referenceAssetId }) }),
   updateAsset: (assetId: string, body: { displayName: string; collectionId?: string; tags: string[]; notes: string }) => request<AssetSummary>(`/api/assets/${assetId}`, { method: 'PUT', body: JSON.stringify(body) }),
   archiveAsset: (assetId: string) => request<AssetSummary>(`/api/assets/${assetId}/archive`, { method: 'POST' }),
   restoreAsset: (assetId: string) => request<AssetSummary>(`/api/assets/${assetId}/restore`, { method: 'POST' }),
@@ -290,6 +331,11 @@ export const studioApi = {
   deleteAssetCollection: (id: string) => request<void>(`/api/asset-collections/${id}`, { method: 'DELETE' }),
   assetUsage: () => request<AssetUsageSummary[]>('/api/assets/usage'),
   assetPosters: () => request<string[]>('/api/assets/posters'),
+  sfxReview: () => request<SfxReviewBoard>('/api/sfx-review'),
+  setSfxReviewSources: (body: { listPath: string; takeRoots: string[]; exportPath: string }) => request<SfxReviewBoard>('/api/sfx-review/sources', { method: 'PUT', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
+  /** Accept one take of a sound, reject it with an optional note, or return it to Pending. */
+  decideSfx: (name: string, decision: AssetReviewDecision, note?: string, takeSha256?: string) => request<SfxSoundSummary>(`/api/sfx-review/sounds/${encodeURIComponent(name)}/decision`, { method: 'POST', body: JSON.stringify({ decision, note, takeSha256 }) }),
+  exportSfx: () => request<SfxExportResult>('/api/sfx-review/export', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' } }),
   assetPlacements: (filters?: { assetId?: string; shotId?: string }) => { const params = new URLSearchParams(); if (filters?.assetId) params.set('assetId', filters.assetId); if (filters?.shotId) params.set('shotId', filters.shotId); return request<AssetPlacementSummary[]>(`/api/asset-placements${params.size ? `?${params}` : ''}`) },
   placeAsset: (assetId: string, shotId: string, role: string) => request<AssetPlacementSummary>(`/api/assets/${assetId}/placements`, { method: 'POST', body: JSON.stringify({ shotId, role }) }),
   removeAssetPlacement: (id: string) => request<void>(`/api/asset-placements/${id}`, { method: 'DELETE' }),
@@ -328,4 +374,7 @@ export const studioApi = {
   generationPreflight: (manifestId: string, adapterId: string) => request<GenerationPreflightSummary>(`/api/manifests/${manifestId}/preflight?adapterId=${encodeURIComponent(adapterId)}`),
   candidates: (shotId: string) => request<CandidateVersionSummary[]>(`/api/shots/${shotId}/candidates`),
   updateVideoEndpoints: (shotId: string, body: { expectedUpdatedAt: string; firstFrameCandidateId?: string; lastFrameCandidateId?: string }) => request<ShotSummary>(`/api/shots/${shotId}/video-endpoints`, { method: 'PUT', body: JSON.stringify(body) }),
+  filmExportStatus: () => request<FilmExportStatus>('/api/export/film/status'),
+  renderFilm: (body: FilmExportRequest) => request<JobSummary>('/api/export/film', { method: 'POST', body: JSON.stringify(body) }),
+  createCameraMoveEndpoints: (shotId: string, body: { expectedUpdatedAt: string; sourceCandidateId: string; move: CameraMove; amount: number; startAssetId?: string; endAssetId?: string }) => request<ShotSummary>(`/api/shots/${shotId}/video-endpoints/camera-move`, { method: 'POST', body: JSON.stringify(body) }),
 }

@@ -6,7 +6,47 @@
 - Framewright is now licensed under the MIT License, with matching .NET and
   npm package metadata.
 
+### Review
+- **Quick review.** The asset library's **Quick review** button opens one
+  asset at a time, Pending first. **A** approves and **X** sends back, each
+  moving straight on to the next; the arrows move through the list and **Z**
+  undoes the last decision. Feedback is optional, in a box under Send back.
+  **Copy list** puts the sent-back assets on the clipboard, one line each.
+- **Sound review.** A new **Sounds** page reads a MOSS sound list and every
+  `sfx-manifest.json` under the chosen folders. Each sound plays as it
+  arrives, with its waveform, prompt, length and takes. **A** accepts the take
+  that is playing, **X** rejects the sound, **N** writes a note that saves
+  with either, and **↑/↓** or **1–9** switch takes. Sounds on the list that
+  MOSS has not made yet show as not generated. A rejected sound with a newer
+  take reads as Pending again, answering the rejection. **Export accepted**
+  copies each accepted take as `SFX_<Name>.wav` (or `MUS_<Name>.wav`) into a
+  chosen folder, never inside an Unreal project, with `approved-sfx.json`
+  beside them. Decisions use the asset review values and are read at
+  `GET /api/sfx-review`.
+
 ### 3D models
+- **Props from Pixal3D.** Model generation can make a prop with Pixal3D
+  (`engine: "pixal3d"`), the route the owner chose for props. The steps are:
+  - Pixal3D's own game mesh and dense mesh, levelled at the real size;
+  - an 8192 sheet for a hero, painted in sections;
+  - the reference picture itself laid onto the faces it shows, so the model
+    carries the picture's own scratches and colour, not the painter's guess;
+  - occlusion and the dense mesh's shape baked into the maps;
+  - 8192 JPEG for the browser.
+
+  It is offered only where the compiler can run every stage of the route, and the
+  panel defaults to it there. `seed` picks another design and `up` says how the
+  piece stands.
+- **Revisions compare in place.** Flipping between revisions of one model keeps
+  the inspection camera where it was left, so the same spot can be compared
+  up close. A revision whose size differs by more than a quarter is framed
+  afresh, and another asset always is. Paint, wireframe and channel are kept
+  too.
+- **One channel at a time.** The model view can show base colour, normal map,
+  roughness or metalness alone and unlit, beside the usual lit view, so a
+  fault seen when lit can be traced to the map it lives in. Data maps show
+  the value the file holds. Each channel is a stand-in that shares the file's
+  textures; the file's own materials are never edited, and Lit puts them back.
 - **Blender is found for you.** When no Blender is configured, Framewright uses
   the `BLENDER` or `RAC_BLENDER` environment variable, then `PATH`, then the
   usual install places for the system: Program Files (newest version first),
@@ -28,6 +68,15 @@
   whose remesh decides budgets (9af58b3 and later), generation sends
   `--triangle-budget auto` and the model's name (a hero also `--role hero`), so
   the painter paints the final mesh. Older compilers still get 20,000 / 80,000.
+- **Large props painted in sections.** A hero is asked whether it is a figure,
+  an animal or a prop. A prop gets no head pass, which left a hard line across
+  the top of a mast, and with a compiler that offers `paint-sections` a large
+  one is painted again in sections of about half a metre, on by default, with
+  the cost said before anything is queued. **Paint in sections** does the same
+  for a model already in the library, from its linked picture, as a revision
+  beside it; it refuses in one sentence when there is no picture, more than one
+  material, or less than 1.2 m to gain from. See
+  [Painting a large prop in sections](docs/REFERENCE_ASSET_COMPILER.md#painting-a-large-prop-in-sections).
 
 ### Scene setup
 - **Stand-ins by hand.** The scene inspector has a stand-in kit: a person, a

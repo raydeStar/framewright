@@ -35,6 +35,17 @@ public sealed class SceneShotService(
         return rows.OrderByDescending(x => x.CreatedAt).Take(50).Select(Map).ToArray();
     }
 
+    /// <summary>The scene stills rendered for one shot, newest first.</summary>
+    public async Task<IReadOnlyList<SceneShotBindingSummary>> ListForShotAsync(
+        Guid shotId,
+        CancellationToken cancellationToken)
+    {
+        var rows = await db.SceneShotBindings.AsNoTracking()
+            .Where(x => x.ShotId == shotId)
+            .ToArrayAsync(cancellationToken);
+        return rows.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.ShotVersion).Take(50).Select(Map).ToArray();
+    }
+
     public async Task<RepositoryResult<SceneShotBindingSummary>> RenderStillAsync(
         Guid sceneId,
         Guid shotId,

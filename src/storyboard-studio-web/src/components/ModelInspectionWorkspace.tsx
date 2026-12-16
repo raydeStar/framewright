@@ -1,11 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Archive, ArrowLeft, Bone, Box, Check, Download, Layers3, LoaderCircle, LockKeyhole, Ruler, TriangleAlert, Upload } from 'lucide-react'
 import { studioApi } from '../api'
 import { geometryBudget } from '../modelBudget'
 import { DirectorModeButton, type AssetDirectorControls } from './AssetDirectorMode'
 import AssetNotesPanel from './AssetNotesPanel'
 import ReviewDecisionPanel from './ReviewDecisionPanel'
+import ReferenceLink from './ReferenceLink'
+import ReferenceOverlay from './ReferenceOverlay'
+import RevisionTime from './RevisionTime'
 import { useAssetDirectorView } from './useAssetDirectorView'
+import type { KeptCamera } from '../inspectionCamera'
+import { openingLook, type SurfaceLook } from '../surfaceChannels'
 import type { AssetSummary, ModelProfileSummary, ModelTriangleBudget, RigPoseSummary } from '../types'
 
 // three.js only loads when an artist actually opens a model, so the ordinary
@@ -20,9 +25,19 @@ const ModelPreparation = lazy(() => import('./ModelPreparation'))
  * geometry itself, the numbers measured from the stored bytes, and the library
  * organisation that can be edited without touching any of those facts.
  */
-export default function ModelInspectionWorkspace({ asset, onBack, onError, onChanged, ...director }: AssetDirectorControls & {
+export default function ModelInspectionWorkspace({ asset, onBack, backLabel = 'Asset library', onError, onChanged, library, onOpenAsset, stepper, revisionSignal, ...director }: AssetDirectorControls & {
   asset: AssetSummary
   onBack: () => void
+  /** The whole library, for the reference image and its picker. */
+  library?: AssetSummary[]
+  /** Opens another asset in its own view, such as the reference image. */
+  onOpenAsset?: (assetId: string) => void
+  /** Previous and next through the list this model was opened from. */
+  stepper?: ReactNode
+  /** Bumped when the server says this model's stack changed, so the revision list catches up. */
+  revisionSignal?: number
+  /** Where the back button goes, in words: the library, or quick review when opened from there. */
+  backLabel?: string
   onError: (message: string) => void
   onChanged?: (message: string) => void
 }) {
@@ -44,10 +59,26 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
   // send it when a note written from a view is opened again.
   const orbit = useRef<{ yaw: number; pitch: number } | undefined>(undefined)
   const [goTo, setGoTo] = useState<{ yaw: number; pitch: number }>()
+  // The inspection camera as the last revision left it. The viewer is rebuilt
+  // for every revision, so it is held here: flipping between v1 and v2 to
+  // compare a surface up close must not lose the zoom and angle each time.
+  const keptCamera = useRef<KeptCamera | undefined>(undefined)
+  // And how the surface was being looked at -- paint, wireframe, channel --
+  // so v1 against v2 on the Normal channel stays on the Normal channel.
+  const keptLook = useRef<SurfaceLook>(openingLook())
   const [exporting, setExporting] = useState(false)
+  // The reference image, when it is laid over this page. The page underneath
+  // stays as it is, so closing it is back on the same revision and camera.
+  const [viewingReference, setViewingReference] = useState<string>()
+  const referenceShown = viewingReference ? library?.find(item => item.id === viewingReference) : undefined
 
   const active = revisions.find(item => item.id === activeId) ?? asset
   const current = revisions.find(item => item.isCurrentRevision) ?? revisions[0]
+  // The stack the model on screen belongs to, which is not always the one
+  // selected: the old model stays up for a moment after the choice changes.
+  // A family only exists once there is a second revision, so a lone model is
+  // a stack of its own.
+  const shownStack = profile && (revisions.find(item => item.id === profile.assetId)?.revisionFamilyId ?? profile.assetId)
   useAssetDirectorView(active, director)
 
   // The library hands down a fresh asset object on every refresh. Keying the
@@ -64,6 +95,8 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
   }, [])
 
   useEffect(() => { setActiveId(asset.id); void loadRevisions() }, [asset.id, loadRevisions])
+  // A revision that arrives while the model is open joins the stack on screen.
+  useEffect(() => { if (revisionSignal) void loadRevisions() }, [revisionSignal, loadRevisions])
   // The form follows the artist's choice of revision, not every refresh of the
   // revision list. Reacting to the list itself would wipe whatever they were
   // part-way through typing the moment a reload landed.
@@ -96,8 +129,10 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
     let live = true
     // A pose belongs to the revision it was calculated from, so switching
     // revisions drops it rather than showing one model's bones against
-    // another's mesh.
-    setProfile(undefined); setFailure(undefined); setPose(undefined); setExportClips([])
+    // another's mesh. A view asked for from a note is dropped for the same
+    // reason: replayed onto the next revision it would turn the camera the
+    // reviewer has since moved, which is the camera that is kept.
+    setProfile(undefined); setFailure(undefined); setPose(undefined); setExportClips([]); setGoTo(undefined)
     studioApi.modelProfile(activeId)
       .then(loaded => { if (live) {
         setProfile(loaded)
@@ -201,8 +236,9 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
 
   return <main className={`workspace model-workspace${director.directorMode ? ' director-mode' : ''}`} data-testid="model-workspace">
     <header className="model-header">
-      <button className="secondary compact" onClick={onBack}><ArrowLeft size={16} />Asset library</button>
+      <button className="secondary compact" onClick={onBack}><ArrowLeft size={16} />{backLabel}</button>
       <div><p className="eyebrow">Model inspection</p><h1>{active.displayName}</h1></div>
+      {stepper}
       <span className="model-format"><Box size={15} />{profile?.container ?? 'GLB'}</span>
       <DirectorModeButton active={director.directorMode} onClick={() => director.onDirectorMode(!director.directorMode)} />
     </header>
@@ -222,6 +258,9 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
                 onError={message => { setFailure(message); onError(message) }}
                 onOrbit={(yaw, pitch) => { orbit.current = { yaw, pitch } }}
                 goTo={goTo}
+                stack={shownStack}
+                kept={keptCamera}
+                look={keptLook}
               />
             </Suspense>
           : !failure && <div className="asset-loading"><LoaderCircle className="spin" /><span>Measuring the model…</span></div>}
@@ -240,6 +279,8 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
               >
                 <strong>v{revision.revisionNumber ?? 1}</strong>
                 <small>{revision.isCurrentRevision ? 'Current' : 'Earlier'} · {revision.revisionEngine || revision.source}{revision.isArchived ? ' · archived' : ''}</small>
+                {/* Last, so the button still reads "v2 Current · ..." first; drawn top right. */}
+                <RevisionTime at={revision.createdAt} />
               </button>
             </li>)}
           </ul>
@@ -252,6 +293,11 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
           <p className="model-note">A new revision never overwrites an earlier one. Every revision keeps its own file, measurements, and materials.</p>
         </section>
 
+        {library && onOpenAsset && <ReferenceLink asset={active} library={library} onOpen={setViewingReference}
+          onChanged={async updated => {
+            await loadRevisions()
+            onChanged?.(updated.referenceAssetId ? `${updated.displayName} is linked to its reference image.` : `${updated.displayName} has no reference image now.`)
+          }} />}
         <ReviewDecisionPanel asset={active} onDecided={async (_, message) => { await loadRevisions(); onChanged?.(message) }} />
         <AssetNotesPanel assetId={active.id}
           capture={() => orbit.current ? { viewYaw: orbit.current.yaw, viewPitch: orbit.current.pitch } : undefined}
@@ -422,5 +468,8 @@ export default function ModelInspectionWorkspace({ asset, onBack, onError, onCha
         </section>}
       </aside>
     </div>
+    {referenceShown && onOpenAsset && <ReferenceOverlay image={referenceShown} modelName={active.displayName}
+      onClose={() => setViewingReference(undefined)}
+      onOpenPage={() => { setViewingReference(undefined); onOpenAsset(referenceShown.id) }} />}
   </main>
 }

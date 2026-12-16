@@ -51,7 +51,11 @@ public enum GenerationPurpose
 {
     Draft,
     Final,
-    Video
+    Video,
+    // A library picture with its background removed; never a shot render.
+    Cutout,
+    // A picture seen from another place around its subject, as a draft on a shot.
+    NewAngle
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -119,12 +123,29 @@ public sealed record SceneEnvironmentSummary(double KeyIntensity, double KeyYaw,
 /// as it did before people and cards existed and frozen snapshots of those
 /// scenes are unchanged. A card's picture URL and content hash are the
 /// service's description of the image; a save sends only its asset id.
+/// <para>
+/// A person may also be cast, with the Sketch blocker's vocabulary: an
+/// <see cref="IdentityMode"/> of "Exact character" (which names
+/// <see cref="CharacterReferenceId"/>) or "Anonymous", and an optional
+/// appearance or role authority in <see cref="WardrobeReferenceId"/>. An uncast
+/// person ("Unique person" with no appearance authority) leaves all three
+/// out. A card's <see cref="CardRole"/> is "Replace" when it stands in for a
+/// subject the finished frame should render; the default, a background plate
+/// to keep, is left out.
+/// </para>
 /// </summary>
 public sealed record ScenePlaceholderSummary(string Shape, double[] Size,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Pose = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ImageAssetId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageUrl = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageContentHash = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageContentHash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
+    // A Person's custom pose: an XYZ turn in radians for every joint. Null for a
+    // preset, which Pose names; with turns, Pose is the preset it started from.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, double[]>? Joints = null);
 
 /// <summary>
 /// One placed object. It is either pinned to an exact model revision or drawn
@@ -171,6 +192,132 @@ public sealed record SceneShotBindingSummary(
     SceneCameraSummary Camera, double StartTime, double EndTime, double StillTime,
     int DeliveryWidth, int DeliveryHeight, int FramesPerSecond, string ColorSpace,
     string SnapshotHash, Guid StillAssetId, string StillAssetUrl, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// One object as a scene still shows it, derived by the service from the
+/// still's frozen snapshot. Position and size are fractions of the frame (0,0
+/// top left) and describe the part the frame shows. <see cref="Cropped"/> names
+/// the frame edges the object crosses, and "camera" when part of it is behind
+/// the lens. Kind is the stand-in shape, or "Model" for a library model.
+/// </summary>
+public sealed record SceneBlockingObjectSummary(
+    Guid InstanceId, string Name, string Kind,
+    double CentreAcross, double CentreDown, double Width, double Height,
+    string[] Cropped,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Pose = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Facing = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FullBody = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityMode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CharacterReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WardrobeReferenceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CardRole = null,
+    bool MovesDuringShot = false,
+    // For a custom pose: the limbs that differ from Pose, the nearest preset.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PoseChanges = null,
+    // For an object turning on a pivot: the still's time, in seconds, at which
+    // its placement was worked out. Null when the placement is the saved one.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PlacedAt = null);
+
+/// <summary>An object of the saved scene that the still does not show, and why.</summary>
+public sealed record SceneBlockingOmissionSummary(Guid InstanceId, string Name, string Reason);
+
+/// <summary>
+/// What a render from this scene still would tell the generator about its
+/// objects: the frame-placed objects, the ones left out, the floor stand-ins,
+/// and the contract text. Derived from the binding's frozen snapshot only, so
+/// later scene edits never reach an older still; deriving it starts no work.
+/// </summary>
+public sealed record SceneBlockingContractSummary(
+    Guid BindingId, Guid SceneId, string SceneName, int SceneVersion, string ShotCode, string SnapshotHash,
+    SceneBlockingObjectSummary[] Objects, SceneBlockingOmissionSummary[] Omitted, string[] Grounds, string Contract);
+
+/// <summary>
+/// Render a finished draft from one scene still with the chosen engine.
+/// ExpectedShotVersion is the shot version the artist saw; a later draft made
+/// from the same still does not make the still stale. StartCandidateId makes
+/// it an end to match: a finished draft of this shot, rendered from another
+/// still of the same scene, is attached first as the continuity anchor.
+/// </summary>
+public sealed record RenderFromBlockoutRequest(int ExpectedShotVersion, string AdapterId, Guid? StartCandidateId = null);
+
+/// <summary>
+/// B06: see a picture from another place around its subject, as a draft on
+/// the target shot. Rotate is degrees around the subject from its front,
+/// toward its right, snapped to 45; tilt and zoom are the heights and
+/// distances the multiple-angles LoRA learned. Preparing sends nothing.
+/// </summary>
+public sealed record NewAngleRequest(int ExpectedShotVersion, Guid SourceAssetId, int Rotate, NewAngleTilt Tilt, NewAngleZoom Zoom);
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NewAngleTilt { Low, Level, High, Top }
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NewAngleZoom { Wide, Medium, Close }
+
+/// <summary>
+/// B09 (experimental, off by default): a video that takes its camera move and
+/// blocking from the shot's animated blockout take, through H3's reference
+/// node. The take is &lt;Video 1&gt;, the start frame &lt;Picture 1&gt;, and
+/// the cast follows. Preparing sends nothing. Since B10 its takes promote to
+/// Max like any video take.
+/// </summary>
+public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null);
+
+/// <summary>The shot's newest animated blockout take: its rate and length as rendered.</summary>
+public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt);
+
+/// <summary>One picture H3 would receive, by the tag the prompt calls it.</summary>
+public sealed record BlockoutMotionPictureSummary(string Tag, string Name, string Role, string? ReferenceId = null, Guid? AssetId = null);
+
+/// <summary>
+/// What Follow blockout motion would send, read without saving or sending
+/// anything: the take, whether it is re-encoded to 24 fps first, how many of
+/// its frames H3 reads, the pictures in tag order, and the references that
+/// travel as text only. Refusal says why it cannot be prepared yet.
+/// </summary>
+public sealed record BlockoutMotionPlanSummary(
+    bool Enabled, BlockoutMotionTakeSummary? Take, bool Reencode, int ReferenceFrames, int FramesRead,
+    BlockoutMotionPictureSummary[] Pictures, string[] TextOnly, string? Refusal);
+
+/// <summary>
+/// A finished draft of this shot rendered from another still of the same
+/// scene, which an end render from this still can match.
+/// </summary>
+public sealed record SceneBlockoutStartDraftSummary(Guid CandidateId, int Version, Guid BindingId, double StillTime, Guid AssetId, string AssetUrl);
+
+/// <summary>
+/// A start draft and the end draft rendered to match it, with a motion brief
+/// worked out from the two stills' frozen scenes and cameras: which stand-ins
+/// moved, from where to where in frame, and how the camera changed. Reading
+/// it saves nothing; the brief is plain words the artist may edit.
+/// </summary>
+public sealed record SceneBlockoutPairSummary(
+    Guid StartCandidateId, int StartVersion, Guid StartBindingId, double StartStillTime,
+    Guid EndCandidateId, int EndVersion, Guid EndBindingId, double EndStillTime,
+    string MotionBrief);
+
+/// <summary>
+/// One engine a render from blockout can use, and what it would receive: how
+/// many reference images, and which authorities travel as images or as text
+/// only. Reading it prepares nothing.
+/// </summary>
+public sealed record SceneBlockoutEngineSummary(
+    string AdapterId, string Name, bool CanDispatch, string Detail,
+    int MaxReferenceImages, GenerationPreflightReference[] References);
+
+/// <summary>
+/// What Render from blockout would use for one scene still, engine by
+/// engine. CurrentSceneVersion is the scene's saved version now: newer than
+/// SceneVersion means the still is older than the scene, and null means the
+/// scene is gone. The still itself never changes.
+/// </summary>
+public sealed record SceneBlockoutRenderPlanSummary(
+    Guid BindingId, Guid ShotId, Guid SceneId, int SceneVersion, int? CurrentSceneVersion,
+    SceneBlockoutEngineSummary[] Engines,
+    // Finished drafts from this scene's other stills that this still can be
+    // rendered to match, newest first; and the one the engines' lists assume.
+    SceneBlockoutStartDraftSummary[]? StartDrafts = null,
+    Guid? StartCandidateId = null);
 
 /// <summary>
 /// Starts a deterministic animated take from one accepted scene still. The
@@ -236,7 +383,8 @@ public sealed record ProposeSceneBlockoutItemRequest(
     string Role, Guid? MatchAssetId, string? Shape, double[]? Size,
     double[]? Position, double[]? Rotation, double[]? Scale,
     string? MotionIntent, string? Confidence, string? Note,
-    string? Pose = null, Guid? ImageAssetId = null);
+    string? Pose = null, Guid? ImageAssetId = null,
+    string? IdentityMode = null, string? CharacterReferenceId = null, string? WardrobeReferenceId = null);
 
 public sealed record ProposeSceneBlockoutRequest(
     Guid ReferenceAssetId, string ObservedReferenceHash, string Title, string Summary,
@@ -316,11 +464,50 @@ public sealed record RigPoseSummary(
 /// <param name="HeadEnd">
 /// Where the head is in the picture, for a hero: "top" for a standing figure,
 /// "left" or "right" for an animal seen from the side. The head pass cuts the
-/// model and crops the picture at that end. Unnamed means top.
+/// model and crops the picture at that end. "none" says the hero is a prop with
+/// no head: it gets no head pass, which on a prop paints its top again as if it
+/// were a face and leaves a hard line across it. Unnamed means top.
+/// </param>
+/// <param name="PaintSections">
+/// For a hero prop: whether a large one is painted again in sections of about
+/// half a metre, so it is as sharp up close as a small prop. Unnamed means yes
+/// where the compiler can; false switches it off. Never asked of set dressing,
+/// nor of a hero with a head, which keeps its head pass instead.
+/// </param>
+/// <param name="Engine">
+/// What makes the shape: "hunyuan3d" (unnamed: the route every model was made
+/// by until now) or "pixal3d", which keeps rivets, straps and plank seams as
+/// real geometry and is the route the owner chose for props. Pixal3D is for a
+/// prop ("none" for the head end): it has no head pass. Its model is painted
+/// onto an 8192 sheet for a hero, and its dense mesh baked into the normal map.
+/// </param>
+/// <param name="Seed">
+/// Pixal3D only: which of its designs to make. A seed picks the design, not
+/// exact triangles, since Pixal3D is not deterministic. Unnamed is the
+/// compiler's default.
+/// </param>
+/// <param name="Up">
+/// Pixal3D only: how the piece stands. "shortest" (unnamed) for a long, low
+/// piece such as a boat or a bench; "longest" for a tall one, a lantern or a
+/// column; "middle" for a panel standing on its edge.
 /// </param>
 public sealed record CreateModelGenerationRequest(
     Guid SourceAssetId, string Name, string? Size = null, double? SizeAdjust = null,
-    string? GlassColour = null, string? Detail = null, string? HeadEnd = null);
+    string? GlassColour = null, string? Detail = null, string? HeadEnd = null,
+    bool? PaintSections = null, string? Engine = null, int? Seed = null, string? Up = null,
+    string? Topology = null, double? SizeM = null, string? SizeIs = null, string? GameExport = null,
+    FrameMounts? Mounts = null);
+
+public sealed record FrameMounts(double[] LowerFoot, double[] UpperFoot, double[] PostTop, double RiseM)
+{
+    public bool Valid()
+    {
+        var points = new[] { LowerFoot, UpperFoot, PostTop };
+        return double.IsFinite(RiseM) && RiseM is >= 0 and <= 50
+            && points.All(point => point is { Length: 2 } && point.All(v => double.IsFinite(v) && v is >= 0 and <= 1))
+            && points.Select(point => (point[0], point[1])).Distinct().Count() == 3;
+    }
+}
 
 /// <summary>
 /// Whether model generation can run on this workstation, and whether it is
@@ -353,6 +540,29 @@ public sealed record CreateModelCompressionRequest(
 /// </param>
 /// <summary>Rigs one prepared humanoid model to the UE5 Manny browser skeleton, as a candidate revision.</summary>
 public sealed record CreateModelRigRequest(Guid SourceAssetId, string? Name);
+
+/// <summary>
+/// Paint a large prop again in sections of about half a metre, from the picture
+/// linked to it, and deliver the result as a revision beside it. The picture is
+/// the model's own <c>ReferenceAssetId</c>; nothing else is asked.
+/// </summary>
+public sealed record CreateModelSectionPaintRequest(Guid SourceAssetId, string? Name);
+
+/// <summary>
+/// Whether one model revision can be painted again in sections, and what it
+/// would cost, answered before anything is queued.
+/// </summary>
+/// <param name="CanQueue">True when nothing stands in the way.</param>
+/// <param name="Refusal">Why it cannot be queued, in one plain sentence; null when it can.</param>
+/// <param name="Cost">What it costs in painter runs and GPU, said before it is queued.</param>
+/// <param name="LongestMetres">The model's longest side, measured from its stored bytes.</param>
+/// <param name="MaterialCount">How many materials this revision carries. Sections need exactly one.</param>
+/// <param name="ReferenceAssetId">The picture linked to the model, which each section is cropped from.</param>
+/// <param name="ReferenceName">That picture's name in the library.</param>
+public sealed record ModelSectionPaintPlan(
+    Guid AssetId, bool CanQueue, string? Refusal, string Cost,
+    double LongestMetres, int MaterialCount, Guid? ReferenceAssetId, string? ReferenceName,
+    double MinimumLengthMetres, double SectionMetres, int MaximumSections);
 
 public sealed record CreateModelCullRequest(
     Guid SourceAssetId, string? Name,
@@ -495,13 +705,36 @@ public sealed record ModelPreparationView(
 /// a textured model then routes through it; false for an older compiler, whose
 /// reduction slides painted detail with the UVs.
 /// </param>
+/// <param name="PaintSections">
+/// Present when the compiler can paint a large model again in sections: the
+/// lengths this studio asks for and what it costs, in a sentence. Null for a
+/// compiler without the stage.
+/// </param>
 public sealed record ModelGenerationReadiness(
     bool Installed, bool Commissioned, bool CanRun,
     string? CompilerVersion, string? Checkout, string? Blender,
     string[] Missing, string Detail, ModelSizeChoice[]? Sizes = null,
     IReadOnlyDictionary<string, string>? Suffixes = null, ModelColourChoice[]? Colours = null,
     ModelDetailChoice[]? Details = null, BlenderInstallSummary? BlenderInstall = null,
-    bool RemeshDecidesBudget = false, bool PreparationKeepsPaint = false);
+    bool RemeshDecidesBudget = false, bool PreparationKeepsPaint = false,
+    ModelSectionsOffer? PaintSections = null, ModelEngineChoice[]? Engines = null,
+    bool PixalGeometryChecks = false, bool PixalSolidExport = false, bool PixalMounts = false);
+
+/// <summary>
+/// A way of making the shape that this compiler can run: "hunyuan3d" or
+/// "pixal3d", said in an artist's terms, with what it costs.
+/// </summary>
+public sealed record ModelEngineChoice(string Engine, string Description, string Cost);
+
+/// <summary>
+/// What painting in sections means on this compiler, in the numbers this
+/// studio sends it: a model shorter than <c>MinimumLengthMetres</c> passes
+/// through untouched, a longer one is cut into sections of about
+/// <c>SectionMetres</c>, at most <c>MaximumSections</c> of them, each one
+/// painter run.
+/// </summary>
+public sealed record ModelSectionsOffer(
+    double MinimumLengthMetres, double SectionMetres, int MaximumSections, string Cost);
 
 /// <summary>
 /// How close the camera will get to a generated model, offered in those terms
@@ -618,7 +851,10 @@ public enum TimelineTrackKind
 {
     Dialogue,
     Voice,
-    Music
+    Music,
+    // Sound design: mixed into the editorial audio and the film like any other
+    // placed clip, never captioned and never sent to image or video generation.
+    Effects
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -1252,7 +1488,8 @@ public sealed record JobSummary(
     Guid? RetryOfJobId = null,
     DateTimeOffset? LastHeartbeatAt = null,
     string WorkType = "Shot",
-    DateTimeOffset? AcknowledgedAt = null);
+    DateTimeOffset? AcknowledgedAt = null,
+    string? Warning = null);
 
 public sealed record GenerationAdapterSummary(
     string Id,
@@ -1337,7 +1574,13 @@ public sealed record SketchStroke(
     string Id,
     IReadOnlyList<SketchPoint> Points,
     string Color,
-    double Width);
+    double Width,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SketchBrush? Brush = null);
+
+// Optional fields keep existing sketch and frame-markup JSON byte-compatible.
+// A missing brush means opaque legacy ink on the base layer.
+public sealed record SketchBrush(string LayerId, int Opacity, bool Erase, double CanvasWidth);
+public sealed record SketchInkLayer(string Id, string Name, int Opacity, bool Visible, bool Locked);
 
 public sealed record SketchLabel(
     string Id,
@@ -1382,7 +1625,8 @@ public sealed record SketchObject(
 public sealed record SketchContent(
     IReadOnlyList<SketchStroke> Strokes,
     IReadOnlyList<SketchLabel> Labels,
-    IReadOnlyList<SketchObject>? Objects = null);
+    IReadOnlyList<SketchObject>? Objects = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SketchInkLayer>? Layers = null);
 
 public sealed record SaveSketchRequest(
     int ExpectedRevision,
@@ -1469,6 +1713,38 @@ public sealed record PrepareVideoManifestRequest(
     VideoQuality Quality = VideoQuality.Low,
     string? TakeId = null);
 
+/// <summary>Options for rendering the sequence as one finished film.</summary>
+public sealed record FilmExportRequest(bool Fades = true, bool Captions = true, bool NormalizeLoudness = true);
+
+/// <param name="Source">Production (the shot's Max take), Take (its latest video
+/// take), Still (its current image held), or Missing (black).</param>
+public sealed record FilmShotSource(Guid ShotId, string Code, string Title, int DurationFrames, string Source, string Detail, Guid? AssetId);
+
+public sealed record FilmExportStatus(
+    bool CanRender,
+    string Detail,
+    int TotalFrames,
+    int FramesPerSecond,
+    int DeliveryWidth,
+    int DeliveryHeight,
+    IReadOnlyList<FilmShotSource> Shots,
+    int AudioClips,
+    int Captions,
+    int ApprovedShots);
+
+/// <summary>
+/// Video endpoints made by moving the camera across one approved image rather
+/// than generating a new moment. The browser crops the windows and uploads
+/// them; a missing asset means that endpoint is the source image itself.
+/// </summary>
+public sealed record CameraMoveEndpointsRequest(
+    DateTimeOffset ExpectedUpdatedAt,
+    Guid SourceCandidateId,
+    string Move,
+    int Amount,
+    Guid? StartAssetId = null,
+    Guid? EndAssetId = null);
+
 public sealed record PromoteVideoTakeRequest(
     int ExpectedShotVersion,
     string AdapterId = "comfyui-h3-video");
@@ -1541,7 +1817,12 @@ public sealed record AssetSummary(
     DateTimeOffset? ReviewDecidedAt = null,
     // The revision whose send-back this one answers, and what it asked for.
     Guid? ReviewAnswersAssetId = null,
-    string ReviewAnswersNote = "");
+    string ReviewAnswersNote = "",
+    // The image this asset was made from (a model's concept art), if one is linked.
+    Guid? ReferenceAssetId = null);
+
+/// <summary>Link an asset to the image it was made from, or clear the link with null.</summary>
+public sealed record SetAssetReferenceRequest(Guid? ReferenceAssetId);
 
 public sealed record AssetCollectionSummary(
     Guid Id,

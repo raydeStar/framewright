@@ -119,6 +119,7 @@ public sealed class GenerationAdapterContractTests : IDisposable
         {
             Assert.StartsWith(Path.Combine(Path.GetTempPath(), "Framewright", "codex-imagegen"), workingDirectory, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("--ephemeral", arguments);
+            Assert.Contains("--json", arguments);
             Assert.Contains("workspace-write", arguments);
             Assert.Contains("--image", arguments);
             Assert.Contains(arguments, value => value.Contains("01-current-frame.png", StringComparison.OrdinalIgnoreCase));
@@ -156,6 +157,47 @@ public sealed class GenerationAdapterContractTests : IDisposable
         Assert.Contains("IMAGE 2: Lantern Trial Look (Style) v3", runtime.StandardInput, StringComparison.Ordinal);
         Assert.Contains("Apply this exemplar's rendering language globally", runtime.StandardInput, StringComparison.Ordinal);
         Assert.Contains("IMAGE 3: Mara Vey (Character) v5", runtime.StandardInput, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CodexImageGenRecoversTheFinalImageFromOnlyItsOwnThread()
+    {
+        var threadId = Guid.NewGuid();
+        var images = Path.Combine(root, "generated_images");
+        var thread = Directory.CreateDirectory(Path.Combine(images, threadId.ToString("D")));
+        var otherThread = Directory.CreateDirectory(Path.Combine(images, Guid.NewGuid().ToString("D")));
+        var final = Path.Combine(thread.FullName, "final.png");
+        var draft = Path.Combine(thread.FullName, "draft.png");
+        var unrelated = Path.Combine(otherThread.FullName, "next.png");
+        await File.WriteAllBytesAsync(final, PixelPng);
+        await File.WriteAllBytesAsync(draft, [.. PixelPng, 1]);
+        await File.WriteAllBytesAsync(unrelated, [.. PixelPng, 2]);
+        var timestamp = DateTime.UtcNow;
+        File.SetLastWriteTimeUtc(draft, timestamp.AddMinutes(-2));
+        File.SetLastWriteTimeUtc(final, timestamp.AddMinutes(-1));
+        File.SetLastWriteTimeUtc(unrelated, timestamp);
+        var cliOutput = JsonSerializer.Serialize(new { type = "thread.started", thread_id = threadId })
+            + "\n{\"type\":\"turn.started\"}\n";
+        var runtime = new FakeCodexRuntime((_, _) => Task.FromResult(new CodexProcessResult(true, 0, cliOutput, "")));
+        var adapter = new CodexImageGenerationAdapter(runtime, Configuration(new Dictionary<string, string?>
+        {
+            ["Integrations:Codex:NonInteractiveImageEnabled"] = "true"
+        }));
+
+        var previousHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+        try
+        {
+            Environment.SetEnvironmentVariable("CODEX_HOME", root);
+            var context = Context(final) with { Route = GenerationRoute.PrecisionDraft, Composition = null, CompositionPath = null };
+            var result = await adapter.ExecuteAsync(context, CancellationToken.None);
+            await using var output = result.Content;
+            Assert.Equal(PixelPng, await ReadAllAsync(output));
+            Assert.True(File.Exists(final));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CODEX_HOME", previousHome);
+        }
     }
 
     [Fact]
@@ -509,6 +551,138 @@ public sealed class GenerationAdapterContractTests : IDisposable
     }
 
     [Fact]
+    public async Task ComfyUIRenderFromBlockoutTellsTheModelImageOneIsAStandInGuide()
+    {
+        var compositionPath = Path.Combine(root, "blockout.png");
+        var paths = new Dictionary<string, string> { ["style"] = Path.Combine(root, "style.png"), ["pilot"] = Path.Combine(root, "pilot.png"), ["jacket"] = Path.Combine(root, "jacket.png"), ["navigator"] = Path.Combine(root, "navigator.png") };
+        await File.WriteAllBytesAsync(compositionPath, PixelPng);
+        foreach (var path in paths.Values) await File.WriteAllBytesAsync(path, PixelPng);
+        var workflowPath = Path.Combine(root, "blockout-workflow.json");
+        await File.WriteAllTextAsync(workflowPath, """
+            {
+              "1":{"class_type":"LoadImage","inputs":{"image":"{{INPUT_IMAGE}}"}},
+              "2":{"class_type":"LoadImage","inputs":{"image":"{{REFERENCE_IMAGE_1}}"}},
+              "3":{"class_type":"LoadImage","inputs":{"image":"{{REFERENCE_IMAGE_2}}"}},
+              "4":{"class_type":"TextEncodeQwenImageEditPlus","inputs":{"prompt":"{{PROMPT}}","image1":["1",0],"image2":["2",0],"image3":["3",0]}},
+              "5":{"class_type":"KSampler","inputs":{"seed":"{{SEED}}"}}
+            }
+            """);
+        var uploadCount = 0;
+        string? submittedWorkflow = null;
+        var handler = new FakeHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/queue") return Json("{\"queue_running\":[],\"queue_pending\":[]}");
+            if (path == "/upload/image") return Json($$"""{"name":"uploaded-{{++uploadCount}}.png","subfolder":"","type":"input"}""");
+            if (path == "/prompt") { submittedWorkflow = await request.Content!.ReadAsStringAsync(); return Json("{\"prompt_id\":\"blockout-contract\"}"); }
+            if (path.StartsWith("/history/", StringComparison.Ordinal)) return Json("{\"blockout-contract\":{\"outputs\":{\"9\":{\"images\":[{\"filename\":\"candidate.png\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}");
+            if (path == "/view") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(PixelPng) { Headers = { ContentType = new("image/png") } } };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        var adapter = new ComfyUiGenerationAdapter(new FakeFactory(handler), Configuration(new Dictionary<string, string?>
+        {
+            ["Integrations:ComfyUi:SubmissionEnabled"] = "true",
+            ["Integrations:ComfyUi:Endpoint"] = "http://127.0.0.1:8188",
+            ["Integrations:ComfyUi:ExternalWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:ExternalTextWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:PollIntervalMilliseconds"] = "1"
+        }));
+        static AssetRecord Asset(string name) => new() { Id = Guid.NewGuid(), ProjectId = StudioDefaults.ProjectId, Kind = "Image", OriginalFileName = name, MimeType = "image/png", Bytes = PixelPng.Length, Width = 1, Height = 1, ContentHash = new string('c', 64), StoragePath = name, CreatedAt = DateTimeOffset.UtcNow };
+        // The cast comes first in source order; the planner still binds the
+        // approved look first, then characters, then clothing.
+        var context = Context(compositionPath) with
+        {
+            Prompt = "Render the shot from its blockout.",
+            IsSceneBlockout = true,
+            ReferenceImages =
+            [
+                (new("pilot", "Pilot", "Character", 1, SourceOrder: 0), Asset("pilot.png"), paths["pilot"]),
+                (new("jacket", "Flight jacket", "Wardrobe", 1, SourceOrder: 1), Asset("jacket.png"), paths["jacket"]),
+                (new("navigator", "Navigator", "Character", 1, SourceOrder: 2), Asset("navigator.png"), paths["navigator"]),
+                (new("look", "Painterly look", "Style", 1, SourceOrder: 3), Asset("style.png"), paths["style"]),
+            ]
+        };
+
+        await using var output = (await adapter.ExecuteAsync(context, CancellationToken.None)).Content;
+
+        Assert.Equal(3, uploadCount); // the blockout plus the workflow's two reference sockets
+        Assert.NotNull(submittedWorkflow);
+        Assert.Contains("IMAGE 1 is a 3D blocking guide and the sole camera and layout base", submittedWorkflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the existing people in that frame", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("IMAGE 2: Painterly look (Style) v1", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("IMAGE 3: Pilot (Character) v1", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Navigator (Character) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Flight jacket (Wardrobe) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ComfyUIEndToMatchBindsTheStartFrameToTheFirstReferenceSocket()
+    {
+        var compositionPath = Path.Combine(root, "blockout.png");
+        var paths = new Dictionary<string, string> { ["start"] = Path.Combine(root, "start.png"), ["style"] = Path.Combine(root, "style.png"), ["pilot"] = Path.Combine(root, "pilot.png"), ["jacket"] = Path.Combine(root, "jacket.png"), ["navigator"] = Path.Combine(root, "navigator.png") };
+        await File.WriteAllBytesAsync(compositionPath, PixelPng);
+        foreach (var path in paths.Values) await File.WriteAllBytesAsync(path, PixelPng);
+        var workflowPath = Path.Combine(root, "blockout-workflow.json");
+        await File.WriteAllTextAsync(workflowPath, """
+            {
+              "1":{"class_type":"LoadImage","inputs":{"image":"{{INPUT_IMAGE}}"}},
+              "2":{"class_type":"LoadImage","inputs":{"image":"{{REFERENCE_IMAGE_1}}"}},
+              "3":{"class_type":"LoadImage","inputs":{"image":"{{REFERENCE_IMAGE_2}}"}},
+              "4":{"class_type":"TextEncodeQwenImageEditPlus","inputs":{"prompt":"{{PROMPT}}","image1":["1",0],"image2":["2",0],"image3":["3",0]}},
+              "5":{"class_type":"KSampler","inputs":{"seed":"{{SEED}}"}}
+            }
+            """);
+        var uploadCount = 0;
+        string? submittedWorkflow = null;
+        var handler = new FakeHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/queue") return Json("{\"queue_running\":[],\"queue_pending\":[]}");
+            if (path == "/upload/image") return Json($$"""{"name":"uploaded-{{++uploadCount}}.png","subfolder":"","type":"input"}""");
+            if (path == "/prompt") { submittedWorkflow = await request.Content!.ReadAsStringAsync(); return Json("{\"prompt_id\":\"end-to-match\"}"); }
+            if (path.StartsWith("/history/", StringComparison.Ordinal)) return Json("{\"end-to-match\":{\"outputs\":{\"9\":{\"images\":[{\"filename\":\"candidate.png\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}");
+            if (path == "/view") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(PixelPng) { Headers = { ContentType = new("image/png") } } };
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        var adapter = new ComfyUiGenerationAdapter(new FakeFactory(handler), Configuration(new Dictionary<string, string?>
+        {
+            ["Integrations:ComfyUi:SubmissionEnabled"] = "true",
+            ["Integrations:ComfyUi:Endpoint"] = "http://127.0.0.1:8188",
+            ["Integrations:ComfyUi:ExternalWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:ExternalTextWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:PollIntervalMilliseconds"] = "1"
+        }));
+        static AssetRecord Asset(string name) => new() { Id = Guid.NewGuid(), ProjectId = StudioDefaults.ProjectId, Kind = "Image", OriginalFileName = name, MimeType = "image/png", Bytes = PixelPng.Length, Width = 1, Height = 1, ContentHash = new string('c', 64), StoragePath = name, CreatedAt = DateTimeOffset.UtcNow };
+        // Dispatch puts the start draft ahead of every authority; the planner
+        // keeps it first, ahead of the approved look.
+        var context = Context(compositionPath) with
+        {
+            Prompt = "Render the end of the shot from its blockout, to match its start.",
+            IsSceneBlockout = true,
+            ReferenceImages =
+            [
+                (SceneBlockoutContinuity.Binding(Guid.NewGuid(), 4), Asset("start.png"), paths["start"]),
+                (new("pilot", "Pilot", "Character", 1, SourceOrder: 0), Asset("pilot.png"), paths["pilot"]),
+                (new("jacket", "Flight jacket", "Wardrobe", 1, SourceOrder: 1), Asset("jacket.png"), paths["jacket"]),
+                (new("navigator", "Navigator", "Character", 1, SourceOrder: 2), Asset("navigator.png"), paths["navigator"]),
+                (new("look", "Painterly look", "Style", 1, SourceOrder: 3), Asset("style.png"), paths["style"]),
+            ]
+        };
+
+        await using var output = (await adapter.ExecuteAsync(context, CancellationToken.None)).Content;
+
+        Assert.Equal(3, uploadCount); // the blockout plus the workflow's two reference sockets
+        Assert.NotNull(submittedWorkflow);
+        Assert.Contains("IMAGE 1 is a 3D blocking guide and the sole camera and layout base", submittedWorkflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit the existing people in that frame", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("IMAGE 2: Start frame (Continuity) v4. CONTINUITY ANCHOR: the finished start frame of this same shot.", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("IMAGE 3: Painterly look (Style) v1", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Pilot (Character) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Navigator (Character) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+        Assert.Contains("- Flight jacket (Wardrobe) v1: Text canon travels; all 2 visual reference slots are already assigned.", submittedWorkflow, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ComfyUICurrentFrameRedraftDoesNotReintroduceUnpinnedPortraitsAsExtraSubjects()
     {
         var compositionPath = Path.Combine(root, "current-frame.png");
@@ -756,6 +930,81 @@ public sealed class GenerationAdapterContractTests : IDisposable
         Assert.DoesNotContain("/prompt", calls);
         Assert.DoesNotContain("/upload/image", calls);
         Assert.Contains($"/history/{promptId}", calls);
+    }
+
+    [Fact]
+    public async Task ComfyUIAdapterFailsAPromptComfyUINoLongerHasInsteadOfWaitingOutTheTimeout()
+    {
+        // After ComfyUI or the workstation restarts, a persisted prompt id is in
+        // neither the queue nor the history. Holding the job lane for the full
+        // 45-minute image timeout would stall every job behind it.
+        var workflowPath = Path.Combine(root, "lost-workflow.json");
+        await File.WriteAllTextAsync(workflowPath, """{"text":"{{PROMPT}}","seed":"{{SEED}}"}""");
+        var promptId = Guid.NewGuid().ToString();
+        var calls = new List<string>();
+        var handler = new FakeHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            lock (calls) calls.Add(path);
+            if (path == "/queue") return Task.FromResult(Json("{\"queue_running\":[[0,\"someone-else\"]],\"queue_pending\":[]}"));
+            if (path == $"/history/{promptId}") return Task.FromResult(Json("{}"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        var adapter = new ComfyUiGenerationAdapter(new FakeFactory(handler), Configuration(new Dictionary<string, string?>
+        {
+            ["Integrations:ComfyUi:SubmissionEnabled"] = "true",
+            ["Integrations:ComfyUi:Endpoint"] = "http://127.0.0.1:8188",
+            ["Integrations:ComfyUi:ExternalWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:ExternalTextWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:PollIntervalMilliseconds"] = "1",
+            ["Integrations:ComfyUi:LostPromptGraceSeconds"] = "0"
+        }));
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var failure = await Assert.ThrowsAsync<GenerationDispatchException>(() => adapter.ExecuteAsync(Context(string.Empty) with
+        {
+            Composition = null,
+            CompositionPath = null,
+            ExistingProviderRequestId = promptId
+        }, cancellation.Token));
+
+        Assert.Contains("no longer has this image job", failure.Message);
+        Assert.Contains("Nothing was resubmitted", failure.Message);
+        Assert.DoesNotContain("/prompt", calls);
+    }
+
+    [Fact]
+    public async Task ComfyUIAdapterKeepsWaitingForAPromptThatIsStillQueued()
+    {
+        // The lost-prompt check must not fire for a prompt that is simply behind
+        // someone else's work: listed in the queue means healthy, however long.
+        var workflowPath = Path.Combine(root, "queued-workflow.json");
+        await File.WriteAllTextAsync(workflowPath, """{"text":"{{PROMPT}}","seed":"{{SEED}}"}""");
+        var promptId = Guid.NewGuid().ToString();
+        var handler = new FakeHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/queue") return Task.FromResult(Json(JsonSerializer.Serialize(new { queue_running = new object[] { new object[] { 0, "someone-else" } }, queue_pending = new object[] { new object[] { 1, promptId } } })));
+            if (path == $"/history/{promptId}") return Task.FromResult(Json("{}"));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        var adapter = new ComfyUiGenerationAdapter(new FakeFactory(handler), Configuration(new Dictionary<string, string?>
+        {
+            ["Integrations:ComfyUi:SubmissionEnabled"] = "true",
+            ["Integrations:ComfyUi:Endpoint"] = "http://127.0.0.1:8188",
+            ["Integrations:ComfyUi:ExternalWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:ExternalTextWorkflowPath"] = workflowPath,
+            ["Integrations:ComfyUi:PollIntervalMilliseconds"] = "1",
+            ["Integrations:ComfyUi:LostPromptGraceSeconds"] = "0"
+        }));
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(1_100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.ExecuteAsync(Context(string.Empty) with
+        {
+            Composition = null,
+            CompositionPath = null,
+            ExistingProviderRequestId = promptId
+        }, cancellation.Token));
     }
 
     [Fact]

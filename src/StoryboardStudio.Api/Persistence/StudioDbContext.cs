@@ -3,7 +3,7 @@ using StoryboardStudio.Api.Services;
 
 namespace StoryboardStudio.Api.Persistence;
 
-public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, IProjectScope scope) : DbContext(options)
+public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, IProjectScope scope, AssetEventHub? events = null) : DbContext(options)
 {
     /// <summary>
     /// The project every scoped read is filtered to.
@@ -47,6 +47,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<SceneBlockoutPlanRecord> SceneBlockoutPlans => Set<SceneBlockoutPlanRecord>();
     public DbSet<SceneBlockoutItemRecord> SceneBlockoutItems => Set<SceneBlockoutItemRecord>();
     public DbSet<SceneShotBindingRecord> SceneShotBindings => Set<SceneShotBindingRecord>();
+    public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -58,6 +59,11 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<CommentRecord>().HasIndex(x => new { x.ShotId, x.Version });
         modelBuilder.Entity<AssetReviewNoteRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<AssetReviewNoteRecord>().HasIndex(x => new { x.AssetId, x.CreatedAt });
+        // One decision per sound name in a project; MOSS names are unique
+        // without regard to case, so the index is too.
+        modelBuilder.Entity<SfxReviewRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<SfxReviewRecord>().Property(x => x.SoundName).UseCollation("NOCASE");
+        modelBuilder.Entity<SfxReviewRecord>().HasIndex(x => new { x.ProjectId, x.SoundName }).IsUnique();
         modelBuilder.Entity<ShotVisualAuditRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<ShotVisualAuditRecord>().HasIndex(x => new { x.ShotId, x.ShotVersion, x.AssetId, x.ContractHash });
         modelBuilder.Entity<JobRecord>().HasKey(x => x.Id);
@@ -166,6 +172,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<ShotRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<CommentRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<AssetReviewNoteRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<SfxReviewRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ShotVisualAuditRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<JobRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ShotVersionRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
@@ -204,13 +211,39 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         StampNewRows();
-        return base.SaveChanges(acceptAllChangesOnSuccess);
+        var changes = AssetChanges();
+        var saved = base.SaveChanges(acceptAllChangesOnSuccess);
+        if (changes.Count > 0) events?.Publish(changes);
+        return saved;
     }
 
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         StampNewRows();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        var changes = AssetChanges();
+        var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (changes.Count > 0) events?.Publish(changes);
+        return saved;
+    }
+
+    /// <summary>
+    /// The library rows this save adds or changes, told to open pages once the
+    /// save has succeeded. Read here rather than at each call site, so every
+    /// way an asset arrives (upload, revision, generation, an agent) is covered.
+    /// </summary>
+    private List<AssetChangeEvent> AssetChanges()
+    {
+        if (events is null || events.SubscriberCount == 0) return [];
+        return [.. ChangeTracker.Entries<AssetRecord>()
+            .Where(entry => entry.State is EntityState.Added or EntityState.Modified)
+            .Select(entry => new AssetChangeEvent(
+                entry.State == EntityState.Added
+                    ? entry.Entity.ParentAssetId is not null || entry.Entity.RevisionNumber > 1 ? "revision-added" : "asset-added"
+                    // An uploaded model becomes a revision when it is attached
+                    // to a stack: the same row, newly given a parent.
+                    : entry.Property(x => x.ParentAssetId) is { IsModified: true, OriginalValue: null, CurrentValue: not null }
+                        ? "revision-added" : "asset-updated",
+                entry.Entity.Id, entry.Entity.ProjectId, entry.Entity.Kind, entry.Entity.RevisionFamilyId, entry.Entity.RevisionNumber))];
     }
 
     private void StampNewRows()
@@ -302,6 +335,23 @@ public sealed class CommentRecord
     public int? ReferenceVersion { get; set; }
 }
 
+/// <summary>
+/// A person's decision about one sound from a MOSS list: accepted (naming the
+/// take), rejected with an optional note, or pending. The takes themselves are
+/// files MOSS wrote; only the decision lives here.
+/// </summary>
+public sealed class SfxReviewRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public required string SoundName { get; set; }
+    public required string Decision { get; set; }
+    public string Note { get; set; } = "";
+    public DateTimeOffset? DecidedAt { get; set; }
+    public string? AcceptedTakeSha256 { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
 public sealed class AssetReviewNoteRecord
 {
     public Guid Id { get; set; }
@@ -390,6 +440,12 @@ public sealed class JobRecord
     /// the tab it was seen in.
     /// </summary>
     public DateTimeOffset? AcknowledgedAt { get; set; }
+    /// <summary>
+    /// Something about a job that is still running and needs the artist's
+    /// attention, such as a ComfyUI render that has stopped making progress.
+    /// Cleared when progress resumes or the job ends; never an error by itself.
+    /// </summary>
+    public string? Warning { get; set; }
     public string? Error { get; set; }
     public Guid? ManifestId { get; set; }
     public string? AdapterId { get; set; }
@@ -603,6 +659,8 @@ public sealed class AssetRecord
     /// </summary>
     public Guid? ReviewAnswersAssetId { get; set; }
     public string ReviewAnswersNote { get; set; } = "";
+    /// <summary>The image this asset was made from, such as a model's concept art. Shown beside it and linked back.</summary>
+    public Guid? ReferenceAssetId { get; set; }
 }
 
 public sealed class AssetCollectionRecord
@@ -778,6 +836,20 @@ public sealed class SceneInstanceRecord
     public string? PlaceholderPose { get; set; }
     /// <summary>The library image a Card stand-in shows. Null for every other shape.</summary>
     public Guid? PlaceholderImageAssetId { get; set; }
+    /// <summary>A cast Person's identity mode, "Exact character" or "Anonymous". Null for an uncast person and every other shape.</summary>
+    public string? PlaceholderIdentityMode { get; set; }
+    /// <summary>The character authority an exact-character Person carries. Null otherwise.</summary>
+    public string? PlaceholderCharacterReferenceId { get; set; }
+    /// <summary>The appearance or role authority a Person wears. Null when the shot's direction decides.</summary>
+    public string? PlaceholderWardrobeReferenceId { get; set; }
+    /// <summary>"Replace" when a Card stands in for a subject. Null for the default background plate and every other shape.</summary>
+    public string? PlaceholderCardRole { get; set; }
+    /// <summary>
+    /// A Person's custom pose as JSON: an XYZ turn in radians for every joint, in
+    /// <see cref="Services.PersonPose.Joints"/> order. Null for a preset pose,
+    /// which <see cref="PlaceholderPose"/> names on its own.
+    /// </summary>
+    public string? PlaceholderJointsJson { get; set; }
     /// <summary>What this object is for, when a blockout plan put it here.</summary>
     public string? Role { get; set; }
     /// <summary>The construction plan this object came from, so its reasoning stays inspectable.</summary>
@@ -935,6 +1007,12 @@ public sealed class SceneBlockoutItemRecord
     public string? PlaceholderPose { get; set; }
     /// <summary>The project image a planned Card shows; empty for every other shape.</summary>
     public Guid? PlaceholderImageAssetId { get; set; }
+    /// <summary>A planned Person's identity mode, stored as a scene's cast is: null for an uncast person and every other shape.</summary>
+    public string? PlaceholderIdentityMode { get; set; }
+    /// <summary>The character authority a planned exact-character Person carries. Null otherwise.</summary>
+    public string? PlaceholderCharacterReferenceId { get; set; }
+    /// <summary>The appearance or role authority a planned Person wears. Null when the shot's direction decides.</summary>
+    public string? PlaceholderWardrobeReferenceId { get; set; }
     public double PositionX { get; set; }
     public double PositionY { get; set; }
     public double PositionZ { get; set; }

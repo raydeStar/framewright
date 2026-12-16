@@ -10,6 +10,7 @@ test-results/
 .voice-runtime/
 .qwen-voice-runtime/
 .yue2-runtime/
+.moss-sfx-runtime/
 src/StoryboardStudio.Api/wwwroot/
 src/storyboard-studio-web/playwright-report/
 src/storyboard-studio-web/test-results/
@@ -43,6 +44,14 @@ appsettings.Local.json
 
 # Production and generated media never belong in this repository
 media/
+# Reviewed offline assembly code only; generated media stays excluded.
+!tools/media/
+tools/media/*
+!tools/media/*.py
+!tools/media/README.md
+!tools/media/tests/
+tools/media/tests/*
+!tools/media/tests/*.py
 renders/
 outputs/
 output/
@@ -59,6 +68,9 @@ workflows/*
 !workflows/current-frame-edit.json
 !workflows/h3-video-i2v.json
 !workflows/h3-video-t2v.json
+!workflows/cutout.json
+!workflows/new-angle.json
+!workflows/h3-video-reference.json
 models/
 checkpoints/
 loras/

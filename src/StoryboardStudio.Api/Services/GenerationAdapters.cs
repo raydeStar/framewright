@@ -14,6 +14,10 @@ namespace StoryboardStudio.Api.Services;
 /// queue, so the artist sees "waiting behind 2 jobs" instead of a stalled bar.</summary>
 public delegate Task GenerationProgressReporter(int percent, string phase, string? providerRequestId, CancellationToken cancellationToken);
 
+/// <summary>Raises or clears a warning on a job that is still running, such as
+/// a render that has stopped making progress. A warning never fails the job.</summary>
+public delegate Task GenerationAttentionReporter(string? warning, CancellationToken cancellationToken);
+
 public sealed record GenerationExecutionContext(
     Guid JobId,
     Guid ManifestId,
@@ -37,10 +41,20 @@ public sealed record GenerationExecutionContext(
     string? ExistingProviderRequestId = null,
     bool IsCurrentFrameEdit = false,
     int? VideoFramesPerSecond = null,
-    int? VideoFrameCount = null)
+    int? VideoFrameCount = null,
+    GenerationAttentionReporter? Attention = null,
+    string? DeliveryColorSpace = null,
+    bool IsSceneBlockout = false,
+    // The multiple-angles LoRA's sentence for a frozen new-angle packet.
+    string? NewAnglePrompt = null,
+    // The blockout take and tagged prompt of a frozen follow-motion packet.
+    BlockoutMotionInput? BlockoutMotion = null)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, null, cancellationToken) ?? Task.CompletedTask;
+
+    public Task ReportAttentionAsync(string? warning, CancellationToken cancellationToken)
+        => Attention?.Invoke(warning, cancellationToken) ?? Task.CompletedTask;
 
     public Task ReportSubmittedAsync(int percent, string phase, string providerRequestId, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, providerRequestId, cancellationToken) ?? Task.CompletedTask;
@@ -82,6 +96,87 @@ internal sealed record ReferenceDispatchDecision(
 /// execution. A provider may have fewer visual sockets than the frozen packet,
 /// but it may never make that decision by reparsing prompt prose.
 /// </summary>
+/// <summary>
+/// How every engine is told that the composition is a 3D blockout: a guide
+/// for camera and placement whose stand-ins are replaced, never artwork to
+/// keep. One wording for all engines, so they cannot drift apart.
+/// </summary>
+internal static class SceneBlockoutWording
+{
+    internal const string ImageOne = "- IMAGE 1: 3D BLOCKING GUIDE. Keep its camera, framing, horizon, and where each stand-in stands, how it is posed and turned, and how large it is. Its mannequins, blocks, and cards are placeholders: replace each with the subject the blocking contract names, except a card kept as the background plate. Never keep their plain colours, surfaces, or shapes; the approved Style authority sets the look.";
+
+    internal const string ComfyUiBaseRule = "- IMAGE 1 is a 3D blocking guide and the sole camera and layout base. Replace each mannequin, block, and card with the subject the blocking contract names, at its position, scale, pose, and facing; keep a card marked as the background plate. Never keep the stand-ins' plain colours, surfaces, or shapes.";
+
+    internal const string CodexIntroduction = "The first attached image is a 3D blocking guide: keep its camera and layout, and replace every stand-in with the subject the packet names. Apply the labeled authorities exactly where the packet directs.";
+
+    internal const string Composition = "THE COMPOSITION IMAGE IS A 3D BLOCKING RENDER OF THIS SHOT, NOT ARTWORK TO PRESERVE. Its plain mannequins, blocks, and cards mark only where each subject stands, how it is posed and turned, and how large it sits in frame, through the exact shot camera. Replace every stand-in with a fully realized character or subject in the project's approved visual language, as the blocking contract assigns, while preserving camera, lens, horizon, framing, position, pose, facing, and scale. Keep only a card the contract marks as the background plate. No mannequin, plain block, flat card, grid, or untextured placeholder surface may remain. Authority images and locked constraints control identity and world truth.";
+
+    /// <summary>How each engine labels the start draft an end render matches.</summary>
+    internal const string ContinuityRole = "CONTINUITY ANCHOR: the finished start frame of this same shot. Match its people's faces, hair, and build, their clothing, the place, the light, the colour, and the rendering exactly. Change only what the blocking guide moved: where each subject now stands, how it is posed and turned, and the camera. Never paste it, blend it, or return it unchanged.";
+
+    /// <summary>Frozen into an end render's brief, so every engine is told the same.</summary>
+    internal const string EndToMatch = "END FRAME CONTINUITY CONTRACT:\n"
+        + "- This frame is a later moment of the same shot as the attached start frame, its continuity anchor.\n"
+        + "- Keep everything the start frame establishes: each person's identity and clothing, the place, the light, the colour, and the rendering.\n"
+        + "- The 3D blocking guide alone decides where each subject now stands, how it is posed and turned, and the camera. Follow it wherever it differs from the start frame.\n"
+        + "- One clean frame: never a split screen, a pair, a montage, an overlay, or the start frame returned unchanged.";
+}
+
+/// <summary>
+/// The start draft an end render from blockout matches. It is frozen in the
+/// manifest's sceneBlockout object, checked against its content hash at
+/// dispatch like every other input, and bound ahead of every authority as the
+/// first visual reference, under its own Continuity category.
+/// </summary>
+internal static class SceneBlockoutContinuity
+{
+    internal const string Category = "Continuity";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    internal static AuthorityBinding Binding(Guid candidateId, int version) =>
+        new($"continuity-{candidateId:N}", "Start frame", Category, version, SourceOrder: -1);
+
+    internal static bool Is(AuthorityBinding binding) => binding.Category.Equals(Category, StringComparison.OrdinalIgnoreCase);
+
+    internal sealed record Anchor(Guid CandidateId, int CandidateVersion, Guid StartBindingId, FrozenGenerationImageInput Image)
+    {
+        public AuthorityBinding Binding => SceneBlockoutContinuity.Binding(CandidateId, CandidateVersion);
+    }
+
+    /// <summary>The scene still a render from blockout was frozen from, or null for any other packet.</summary>
+    internal static Guid? SourceBinding(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("bindingId", out var binding)
+                && binding.TryGetGuid(out var id)
+                ? id
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The start draft a manifest was frozen to match, or null for any other packet.</summary>
+    internal static Anchor? Read(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            return document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("continuityAnchor", out var anchor)
+                && anchor.ValueKind == JsonValueKind.Object
+                ? anchor.Deserialize<Anchor>(Json)
+                : null;
+        }
+        catch (JsonException) { return null; }
+    }
+}
+
 internal static class GenerationReferenceDispatchPlanner
 {
     internal static IReadOnlyList<(AuthorityBinding Binding, AssetRecord Asset, string Path, ReferenceDispatchDecision Decision)> PlanImages(
@@ -106,7 +201,8 @@ internal static class GenerationReferenceDispatchPlanner
     {
         visualCapacity = Math.Max(0, visualCapacity);
         var ordered = references
-            .OrderBy(item => IsStyle(item.Binding) ? 0 : item.Binding.IsPinned ? 1 : 2)
+            // An end render's start frame comes first, so it always has a socket.
+            .OrderBy(item => SceneBlockoutContinuity.Is(item.Binding) ? -1 : IsStyle(item.Binding) ? 0 : item.Binding.IsPinned ? 1 : 2)
             .ThenBy(item => CategoryPriority(item.Binding.Category))
             .ThenBy(item => item.Binding.SourceOrder)
             .ThenBy(item => item.Binding.Id, StringComparer.Ordinal)
@@ -167,6 +263,22 @@ internal static class GenerationReferenceDispatchPlanner
             || legacyCreativeBrief.Contains("\n\nFRAME EDIT GUIDE:", StringComparison.Ordinal);
     }
 
+    /// <summary>The engine a render from blockout was frozen for, or null for any other packet.</summary>
+    internal static string? SceneBlockoutAdapter(string manifestJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(manifestJson);
+            if (document.RootElement.TryGetProperty("sceneBlockout", out var blockout)
+                && blockout.ValueKind == JsonValueKind.Object
+                && blockout.TryGetProperty("adapterId", out var adapter)
+                && adapter.ValueKind == JsonValueKind.String)
+                return adapter.GetString();
+        }
+        catch (JsonException) { }
+        return null;
+    }
+
     internal static bool IsMarkupEditManifest(string manifestJson, string legacyCreativeBrief)
     {
         try
@@ -218,13 +330,16 @@ public interface IRecoverableGenerationAdapter
 ///   * POST /interrupt
 ///   * read, cancel, or download outputs for a prompt id it did not submit
 /// Ownership is enforced by only ever reading /history/{our prompt_id} and only
-/// downloading files listed under that entry.
+/// downloading files listed under that entry. Live step progress comes from
+/// ComfyUI's websocket under the job's own client id (see ComfyUiProgress.cs),
+/// which only receives.
 /// </summary>
 internal static class ComfyUi
 {
     internal const long MaxControlJsonBytes = 5L * 1024 * 1024;
     internal const long MaxWorkflowBytes = 5L * 1024 * 1024;
-    internal readonly record struct QueueState(bool Running, int Ahead, int Pending, bool Known);
+    /// <param name="Listed">The prompt appears in ComfyUI's running or pending queue.</param>
+    internal readonly record struct QueueState(bool Running, int Ahead, int Pending, bool Known, bool Listed = false);
 
     internal static Task<string> ReadControlJsonAsync(
         HttpContent content,
@@ -246,9 +361,9 @@ internal static class ComfyUi
         var running = Ids(root, "queue_running");
         var pending = Ids(root, "queue_pending");
         if (promptId is null) return new(false, 0, pending.Count, true);
-        if (running.Contains(promptId)) return new(true, 0, pending.Count, true);
+        if (running.Contains(promptId)) return new(true, 0, pending.Count, true, true);
         var index = pending.IndexOf(promptId);
-        return new(false, index < 0 ? 0 : running.Count + index, pending.Count, true);
+        return new(false, index < 0 ? 0 : running.Count + index, pending.Count, true, index >= 0);
     }
 
     private static List<string> Ids(JsonElement root, string property)
@@ -378,6 +493,17 @@ internal static class ComfyUiPolling
     /// at a fixed attempt count would abandon a job that is still perfectly
     /// healthy. Timing out here never cancels the ComfyUI-side job — we simply
     /// stop watching, because we do not cancel work we cannot safely reclaim.
+    ///
+    /// A prompt ComfyUI lists in neither its queue nor its history is not
+    /// waiting behind anyone: ComfyUI (or the machine) restarted after we
+    /// submitted it. Once that has held for the grace period the job fails
+    /// with that explanation instead of holding the job lane for the whole
+    /// timeout. Nothing is resubmitted; Retry stays the artist's decision.
+    ///
+    /// While the prompt runs, a progress watch (when one is available) turns
+    /// ComfyUI's own step reports into the phase, and a render that reports
+    /// nothing for StallWarningSeconds raises a warning on the job. The
+    /// warning only informs: the job keeps waiting and ComfyUI is not touched.
     /// </summary>
     internal static async Task<(string FileName, string Subfolder, string Type)> AwaitOutputAsync(
         HttpClient client,
@@ -389,18 +515,26 @@ internal static class ComfyUiPolling
         ComfyOutputLocator locate,
         string kind,
         string? requestId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IComfyUiProgressWatch? watch = null)
     {
         var interval = TimeSpan.FromMilliseconds(Math.Clamp(configuration.GetValue("Integrations:ComfyUi:PollIntervalMilliseconds", 2_000), 250, 10_000));
         var timeout = TimeSpan.FromMinutes(Math.Clamp(defaultTimeoutMinutes, 1, 720));
         var deadline = DateTimeOffset.UtcNow + timeout;
+        var lostGrace = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("Integrations:ComfyUi:LostPromptGraceSeconds", 30), 0, 600));
+        var stallAfter = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("Integrations:ComfyUi:StallWarningSeconds", 600), 1, 14_400));
         var lastPhase = string.Empty;
+        var lastPercent = 0;
+        string? lastWarning = null;
         var everRan = false;
+        DateTimeOffset? missingSince = null;
+        var missingPolls = 0;
 
         while (DateTimeOffset.UtcNow < deadline)
         {
             await Task.Delay(interval, cancellationToken);
 
+            var inHistory = true;
             using (var history = await client.GetAsync(new Uri(endpoint, $"/history/{Uri.EscapeDataString(promptId)}"), cancellationToken))
             {
                 if (history.IsSuccessStatusCode)
@@ -408,6 +542,7 @@ internal static class ComfyUiPolling
                     using var json = JsonDocument.Parse(await ComfyUi.ReadControlJsonAsync(
                         history.Content, "The ComfyUI history response exceeded the 5 MB safety limit.", true,
                         requestId ?? promptId, cancellationToken));
+                    inHistory = json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty(promptId, out _);
                     if (locate(json.RootElement, promptId, out var file)) return file;
                     if (json.RootElement.TryGetProperty(promptId, out var failedEntry)
                         && failedEntry.TryGetProperty("status", out var failedStatus)
@@ -441,11 +576,34 @@ internal static class ComfyUiPolling
 
             var state = await ComfyUi.ReadQueueAsync(client, endpoint, promptId, cancellationToken);
             if (state.Running) everRan = true;
-            var phase = ComfyUi.DescribeWait(state);
-            if (phase != lastPhase)
+            if (state.Known && !state.Listed && !inHistory)
+            {
+                missingSince ??= DateTimeOffset.UtcNow;
+                missingPolls++;
+                if (missingPolls >= 2 && DateTimeOffset.UtcNow - missingSince >= lostGrace)
+                    throw new GenerationDispatchException(
+                        $"ComfyUI no longer has this {kind} job: it is in neither its queue nor its history, so ComfyUI or the computer most likely restarted before it finished. Nothing was resubmitted; choose Retry to render it again.",
+                        true, requestId ?? promptId);
+            }
+            else { missingSince = null; missingPolls = 0; }
+            var live = state.Running && watch is not null
+                ? ComfyUiProgressText.Describe(watch.Snapshot(), DateTimeOffset.UtcNow, stallAfter, kind)
+                : null;
+            var phase = live?.Phase ?? ComfyUi.DescribeWait(state);
+            // A later node can map to a lower band than the sampler; the bar
+            // never moves backwards.
+            var percent = Math.Max(lastPercent, live?.Percent ?? (state.Running ? 62 : 44));
+            if (phase != lastPhase || percent != lastPercent)
             {
                 lastPhase = phase;
-                await context.ReportAsync(state.Running ? 62 : 44, phase, cancellationToken);
+                lastPercent = percent;
+                await context.ReportAsync(percent, phase, cancellationToken);
+            }
+            var warning = live?.Warning;
+            if (!string.Equals(warning, lastWarning, StringComparison.Ordinal))
+            {
+                lastWarning = warning;
+                await context.ReportAttentionAsync(warning, cancellationToken);
             }
         }
 
@@ -520,7 +678,9 @@ public sealed class OpenAiImageGenerationAdapter(IHttpClientFactory clients, ICo
         using var form = new MultipartFormDataContent();
         var imageMap = new List<string>();
         if (context.CompositionPath is not null && context.Composition is not null)
-            imageMap.Add("- IMAGE 1: CURRENT VISUAL BASE. Preserve composition, cast, camera, and unmentioned content; approved Style authority overrides conflicting rendering style.");
+            imageMap.Add(context.IsSceneBlockout
+                ? SceneBlockoutWording.ImageOne
+                : "- IMAGE 1: CURRENT VISUAL BASE. Preserve composition, cast, camera, and unmentioned content; approved Style authority overrides conflicting rendering style.");
         foreach (var reference in visualReferences)
         {
             var number = imageMap.Count + 1;
@@ -626,6 +786,7 @@ public sealed class OpenAiImageGenerationAdapter(IHttpClientFactory clients, ICo
 
     private static string OpenAiReferenceRole(string category) => category.ToLowerInvariant() switch
     {
+        "continuity" => SceneBlockoutWording.ContinuityRole,
         "style" => "Apply this exemplar's rendering language globally; do not depict its subject or copy its composition.",
         "character" or "identity" => "Use for the exact person's identity, facial structure, hair, proportions, skin tone, and approved marks only.",
         "face" => "Use only for facial identity and approved facial marks; do not inherit pose, wardrobe, crop, or background.",
@@ -647,7 +808,7 @@ public sealed class OpenAiImageGenerationAdapter(IHttpClientFactory clients, ICo
     private static string Bound(string value) => value.Length <= 800 ? value : value[..800] + "…";
 }
 
-public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null) : IGenerationAdapter, IRecoverableGenerationAdapter
+public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter
 {
     public const string AdapterId = "comfyui-fast-draft";
     // The artist's Production setup switch, unless the launcher pinned it.
@@ -690,7 +851,9 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
         if (context.ExistingProviderRequestId is { Length: > 0 } existingPromptId)
         {
             await context.ReportAsync(40, "Reconnected to the existing ComfyUI image job", cancellationToken);
-            return await DownloadExistingImageAsync(client, endpoint, existingPromptId, context, cancellationToken);
+            await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
+            resumed?.Track(existingPromptId);
+            return await DownloadExistingImageAsync(client, endpoint, existingPromptId, context, resumed, cancellationToken);
         }
 
         string? uploadedName = null;
@@ -741,31 +904,34 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
 
         // Join whatever queue already exists and wait our turn. Any work already
         // queued or running belongs to someone else and is left completely alone.
-        var clientId = Guid.NewGuid().ToString("N");
+        // Listen before submitting so the first steps are not missed.
+        var clientId = ComfyUiWorkflowNodes.ClientIdFor(context.JobId);
+        await using var watch = progress?.Watch(endpoint, clientId, ComfyUiWorkflowNodes.Map(workflow));
         using var submit = await client.PostAsJsonAsync(new Uri(endpoint, "/prompt"), new { prompt = workflow, client_id = clientId }, cancellationToken);
         var requestId = submit.Headers.TryGetValues("x-request-id", out var requestIds) ? requestIds.FirstOrDefault() : null;
         var submitBody = await ComfyUi.ReadControlJsonAsync(
             submit.Content, "The ComfyUI submission response exceeded the 5 MB safety limit.", true, requestId, cancellationToken);
-        if (!submit.IsSuccessStatusCode) throw new GenerationDispatchException($"ComfyUI rejected the workflow with {(int)submit.StatusCode}: {ComfyUi.Bound(submitBody)}", true, requestId);
+        if (!submit.IsSuccessStatusCode) throw new GenerationDispatchException(ComfyUiRejection.Describe((int)submit.StatusCode, submitBody, "image"), true, requestId);
         string promptId;
         try { using var json = JsonDocument.Parse(submitBody); promptId = json.RootElement.GetProperty("prompt_id").GetString() ?? throw new JsonException(); }
         catch (Exception ex) { throw new GenerationDispatchException("ComfyUI did not return a prompt id.", true, requestId, ex); }
 
         // Persist the provider id before polling. If Framewright restarts now, it
         // reconnects to this exact owned prompt instead of paying for a duplicate.
+        watch?.Track(promptId);
         await context.ReportSubmittedAsync(38, "Submitted to ComfyUI", promptId, cancellationToken);
 
-        return await DownloadExistingImageAsync(client, endpoint, promptId, context, cancellationToken);
+        return await DownloadExistingImageAsync(client, endpoint, promptId, context, watch, cancellationToken);
     }
 
     private async Task<GenerationAdapterOutput> DownloadExistingImageAsync(
-        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, CancellationToken cancellationToken)
+        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, IComfyUiProgressWatch? watch, CancellationToken cancellationToken)
     {
 
         var file = await ComfyUiPolling.AwaitOutputAsync(
             client, endpoint, promptId, context, configuration,
             configuration.GetValue("Integrations:ComfyUi:ImageTimeoutMinutes", 45),
-            TryFindImage, "image", promptId, cancellationToken);
+            TryFindImage, "image", promptId, cancellationToken, watch);
 
         var view = new Uri(endpoint, $"/view?filename={Uri.EscapeDataString(file.FileName)}&subfolder={Uri.EscapeDataString(file.Subfolder)}&type={Uri.EscapeDataString(file.Type)}");
         using var image = await client.GetAsync(view, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -827,6 +993,8 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
             && (reference.Binding.Placements?.Count ?? 0) > 1);
         var baseFrameRule = context.CompositionPath is null
             ? "- Compose a new frame from the brief; attached authorities supply evidence only."
+            : context.IsSceneBlockout
+                ? SceneBlockoutWording.ComfyUiBaseRule
             : hasRepeatedAnchors
                 ? "- IMAGE 1 is the sole composition and camera base. Preserve every explicit subject slot in that layout. Repeated spatial anchors deliberately require separate members of the same approved role; apply the authority consistently to each anchored member."
                 : "- IMAGE 1 is the sole composition and camera base. Edit the existing people in that frame; an attached identity portrait does not by itself request an extra person.";
@@ -852,6 +1020,7 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
 
     private static string ReferenceRole(string category) => category.ToLowerInvariant() switch
     {
+        "continuity" => SceneBlockoutWording.ContinuityRole,
         "character" or "identity" => "Use this exact approved identity, facial structure, hair, proportions, skin tone, and distinctive marks for the assigned character. Preserve small marks on the specified anatomical side; do not borrow clothing from this image unless separately approved.",
         "face" => "Use only the approved facial identity and facial marks. Do not inherit pose, wardrobe, crop, or background.",
         "wardrobe" or "outfit" => "Use this exact approved clothing silhouette, materials, colors, accessories, and anatomical-side placement for the assigned character. Do not replace or reinterpret the character's separately approved face.",
@@ -888,7 +1057,7 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
         }
     }
 
-    private static bool TryFindImage(JsonElement history, string promptId, out (string FileName, string Subfolder, string Type) file)
+    internal static bool TryFindImage(JsonElement history, string promptId, out (string FileName, string Subfolder, string Type) file)
     {
         file = default;
         if (!history.TryGetProperty(promptId, out var entry) || !entry.TryGetProperty("outputs", out var outputs)) return false;
@@ -909,7 +1078,7 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
     private static string Bound(string value) => value.Length <= 800 ? value : value[..800] + "…";
 }
 
-public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null) : IGenerationAdapter, IRecoverableGenerationAdapter
+public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter
 {
     public const string AdapterId = "comfyui-h3-video";
     private bool Enabled => settings?.ComfyUiVideoEnabled ?? configuration.GetValue("Integrations:ComfyUi:VideoSubmissionEnabled", false);
@@ -936,7 +1105,9 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
         if (context.ExistingProviderRequestId is { Length: > 0 } existingPromptId)
         {
             await context.ReportAsync(40, "Reconnected to the existing ComfyUI video job", cancellationToken);
-            return await DownloadExistingVideoAsync(client, endpoint, existingPromptId, context, cancellationToken);
+            await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
+            resumed?.Track(existingPromptId);
+            return await DownloadVideoAsync(client, endpoint, existingPromptId, context, configuration, resumed, cancellationToken);
         }
         if (new FileInfo(WorkflowPath!).Length > ComfyUi.MaxWorkflowBytes) throw new GenerationDispatchException("The configured H3 workflow exceeds the 5 MB safety limit.");
         var raw = await File.ReadAllTextAsync(WorkflowPath!, cancellationToken);
@@ -987,26 +1158,29 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
                 if (graph["7"]?["inputs"] is JsonObject inputs) inputs.Remove("last_frame");
             }
         }
-        var clientId = Guid.NewGuid().ToString("N");
+        var clientId = ComfyUiWorkflowNodes.ClientIdFor(context.JobId);
+        await using var watch = progress?.Watch(endpoint, clientId, ComfyUiWorkflowNodes.Map(workflow));
         using var submit = await client.PostAsJsonAsync(new Uri(endpoint, "/prompt"), new { prompt = workflow, client_id = clientId }, cancellationToken);
         var requestId = submit.Headers.TryGetValues("x-request-id", out var requestIds) ? requestIds.FirstOrDefault() : null;
         var body = await ComfyUi.ReadControlJsonAsync(
             submit.Content, "The ComfyUI video submission response exceeded the 5 MB safety limit.", true, requestId, cancellationToken);
-        if (!submit.IsSuccessStatusCode) throw new GenerationDispatchException($"ComfyUI rejected the H3 workflow with {(int)submit.StatusCode}: {ComfyUi.Bound(body)}", true, requestId);
+        if (!submit.IsSuccessStatusCode) throw new GenerationDispatchException(ComfyUiRejection.Describe((int)submit.StatusCode, body, "H3 video"), true, requestId);
         string promptId; try { using var json = JsonDocument.Parse(body); promptId = json.RootElement.GetProperty("prompt_id").GetString() ?? throw new JsonException(); } catch (Exception ex) { throw new GenerationDispatchException("ComfyUI did not return a video prompt id.", true, requestId, ex); }
 
+        watch?.Track(promptId);
         await context.ReportSubmittedAsync(38, "Submitted to ComfyUI", promptId, cancellationToken);
-        return await DownloadExistingVideoAsync(client, endpoint, promptId, context, cancellationToken);
+        return await DownloadVideoAsync(client, endpoint, promptId, context, configuration, watch, cancellationToken);
     }
 
-    private async Task<GenerationAdapterOutput> DownloadExistingVideoAsync(
-        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, CancellationToken cancellationToken)
+    /// <summary>Waits for an H3 prompt's video and downloads it; shared by every H3 route.</summary>
+    internal static async Task<GenerationAdapterOutput> DownloadVideoAsync(
+        HttpClient client, Uri endpoint, string promptId, GenerationExecutionContext context, IConfiguration configuration, IComfyUiProgressWatch? watch, CancellationToken cancellationToken)
     {
 
         var file = await ComfyUiPolling.AwaitOutputAsync(
             client, endpoint, promptId, context, configuration,
             configuration.GetValue("Integrations:ComfyUi:VideoTimeoutMinutes", 120),
-            TryFindVideo, "video", promptId, cancellationToken);
+            TryFindVideo, "video", promptId, cancellationToken, watch);
 
         var view = new Uri(endpoint, $"/view?filename={Uri.EscapeDataString(file.FileName)}&subfolder={Uri.EscapeDataString(file.Subfolder)}&type={Uri.EscapeDataString(file.Type)}"); using var response = await client.GetAsync(view, HttpCompletionOption.ResponseHeadersRead, cancellationToken); if (!response.IsSuccessStatusCode) throw new GenerationDispatchException("ComfyUI completed but its video could not be downloaded.", true, promptId); var buffered = await BoundedContentBuffer.CopyToTemporaryFileAsync(response.Content, AssetStore.MaxMediaBytes, "The ComfyUI video exceeded the local 500 MB safety limit.", promptId, cancellationToken); var extension = Path.GetExtension(file.FileName); var mime = extension.Equals(".webm", StringComparison.OrdinalIgnoreCase) ? "video/webm" : "video/mp4"; return new(buffered, file.FileName, mime, true, promptId, AssetKind.Video);
     }
@@ -1016,7 +1190,7 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
         file = default; if (!history.TryGetProperty(promptId, out var entry) || !entry.TryGetProperty("outputs", out var outputs)) return false; foreach (var node in outputs.EnumerateObject()) foreach (var property in new[] { "videos", "gifs", "images" }) { if (!node.Value.TryGetProperty(property, out var items) || items.ValueKind != JsonValueKind.Array) continue; foreach (var item in items.EnumerateArray()) { var name = item.TryGetProperty("filename", out var filename) ? filename.GetString() : null; if (string.IsNullOrWhiteSpace(name)) continue; var extension = Path.GetExtension(name); if (!extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)) continue; file = (name, item.TryGetProperty("subfolder", out var subfolder) ? subfolder.GetString() ?? "" : "", item.TryGetProperty("type", out var type) ? type.GetString() ?? "output" : "output"); return true; } }
         return false;
     }
-    private sealed record VideoProfile(string Label, int Width, int Height, int Steps, int OutputWidth, int OutputHeight)
+    internal sealed record VideoProfile(string Label, int Width, int Height, int Steps, int OutputWidth, int OutputHeight)
     {
         public static VideoProfile For(VideoQuality quality, int? width, int? height, int? deliveryWidth, int? deliveryHeight)
         {

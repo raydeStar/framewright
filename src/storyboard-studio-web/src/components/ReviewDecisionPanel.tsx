@@ -12,14 +12,18 @@ import type { AssetReviewDecision, AssetSummary } from '../types'
  * next revision answers -- and that revision shows it, so whoever makes it
  * does not have to go looking for why.
  */
-export default function ReviewDecisionPanel({ asset, onDecided }: {
+export default function ReviewDecisionPanel({ asset, onDecided, onDraftChange }: {
   asset: AssetSummary
+  onDraftChange?: (dirty: boolean) => void
   onDecided: (updated: AssetSummary, message: string) => void | Promise<void>
 }) {
   const [sending, setSending] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+
+  const hasDraft = !!reason.trim()
+  useEffect(() => { onDraftChange?.(hasDraft) }, [hasDraft, onDraftChange])
 
   // A reason belongs to the revision it was typed for.
   useEffect(() => { setSending(false); setReason(''); setError(undefined) }, [asset.id])

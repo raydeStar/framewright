@@ -53,13 +53,14 @@ public sealed class ModelGenerationApiTests
                 // and the stage that reads it refuses anything else.
                 OutputSuffix: name switch
                 {
-                    "stage-mesh" => ".blend",
+                    "stage-mesh" or "pixal-geometry" => ".blend",
                     "uv-unwrap" => ".obj",
                     _ => ".glb",
                 },
                 Colours: name == "glass"
                     ? [new CompilerColour("teal", "teal or cyan"), new CompilerColour("amber", "amber or orange")]
-                    : null);
+                    : null,
+                Options: name == "pixal-geometry" ? ["topology", "geometry", "game_export", "mounts"] : null);
 
         public static CompilerCapabilities Ready => new(
             Installed: true, Commissioned: true, Version: "reference-asset-compiler 0.1.2",
@@ -79,6 +80,32 @@ public sealed class ModelGenerationApiTests
                     "smooth_iterations", "smooth_lambda", "preserve_components", "asset_name", "role", "asset_notes"] }
                 : stage)],
         };
+
+        /// <summary>A compiler that can also paint a large model again in sections.</summary>
+        public static CompilerCapabilities WithSections => Ready with
+        {
+            Stages = [.. Ready.Stages, Stage("paint-sections")],
+        };
+
+        /// <summary>
+        /// A compiler that can also make props with Pixal3D: its geometry stage,
+        /// and the two bakes its route ends with.
+        /// </summary>
+        public static CompilerCapabilities WithPixal => WithSections with
+        {
+            Stages = [.. WithSections.Stages, Stage("pixal-geometry"), Stage("project-reference"), Stage("bake-detail"),
+                Stage("bake-shape")],
+        };
+
+        /// <summary>
+        /// Whether the section pass paints, or passes the model through as the
+        /// real one does for anything under its minimum length.
+        /// </summary>
+        public bool SectionsPainted { get; set; } = true;
+
+        /// <summary>The plan a section pass's answer carries: its grid, and each section's millimetres a painted pixel.</summary>
+        private static readonly int[] SectionGrid = [4, 1, 1];
+        private static readonly double[] SectionMillimetres = [0.86, 0.9, 0.88, 0.71];
 
         /// <summary>A compiler from before heads could be painted on their own.</summary>
         public static CompilerCapabilities WithoutHero => Ready with
@@ -135,6 +162,8 @@ public sealed class ModelGenerationApiTests
                 ["payload"] = outputPath,
                 ["payload_sha256"] = "stand-in",
             };
+            if (stage == "pixal-geometry")
+                fields["game_mesh_check"] = new { ok = true };
             // A remesh told to decide records what it decided, as the real one does.
             if (stage == "remesh" && Options[stage].GetValueOrDefault("triangle-budget") == "auto")
                 fields["budget_decision"] = new
@@ -148,6 +177,30 @@ public sealed class ModelGenerationApiTests
                         ? "A medium hero piece: about 25,000 triangles."
                         : "A medium prop: about 10,000 triangles.",
                 };
+            // The section pass answers in its contract's shape: whether it
+            // painted, the plan it cut, and a sentence saying what it did.
+            if (stage == "paint-sections")
+            {
+                fields["schema"] = "reference-asset-compiler.section-detail-paint.v1";
+                fields["painted"] = SectionsPainted;
+                if (SectionsPainted)
+                {
+                    fields["plan"] = new
+                    {
+                        grid = SectionGrid,
+                        section_m = 0.6,
+                        whole_model_mm_per_pixel = 3.14,
+                        sections = SectionMillimetres
+                            .Select((mm, number) => new { number, painted_mm_per_pixel = mm }).ToArray(),
+                    };
+                    fields["note"] = "laid 4 sections over the first paint: about 0.9 mm a painted pixel, down from 3.1";
+                }
+                else
+                {
+                    fields["note"] = "the model is 0.95 m at its longest, under 1.2 m: the whole-model paint "
+                        + "already sees it at section scale, so it is passed through unchanged";
+                }
+            }
             var receipt = JsonSerializer.Serialize(fields);
             await File.WriteAllTextAsync(reportPath, receipt, cancellationToken);
             return new CompilerStageRun(true, stage, 0, 0.5, outputPath, receipt, null, ["exported"]);
@@ -210,6 +263,8 @@ public sealed class ModelGenerationApiTests
         Assert.Contains("figure-reference", asset.Notes, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(reference.ContentHash[..12], asset.Notes, StringComparison.Ordinal);
         Assert.Contains("0.1.2", asset.Notes, StringComparison.Ordinal);
+        var library = await client.GetFromJsonAsync<AssetSummary[]>("/api/assets") ?? throw new InvalidOperationException();
+        Assert.Equal(reference.Id, Assert.Single(library, item => item.Id == finished.OutputAssetId).ReferenceAssetId);
 
         var record = await db.Jobs.SingleAsync(candidate => candidate.Id == jobId);
         using var result = JsonDocument.Parse(record.ResultJson!);
@@ -1140,6 +1195,381 @@ public sealed class ModelGenerationApiTests
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
         Assert.Empty(await db.Assets.Where(asset => asset.Kind == "Model").ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task AHeroPropIsPaintedAgainInSectionsAndNeverGivenAHeadPass()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithSections };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "mast-reference.png");
+
+        // Said before anything is queued: what sections are for, and what they cost.
+        using var readiness = await client.GetFromJsonAsync<JsonDocument>("/api/models/generation/readiness")
+            ?? throw new InvalidOperationException();
+        var offer = readiness.RootElement.GetProperty("paintSections");
+        Assert.Equal(1.2, offer.GetProperty("minimumLengthMetres").GetDouble());
+        Assert.Equal(48, offer.GetProperty("maximumSections").GetInt32());
+        var cost = offer.GetProperty("cost").GetString()!;
+        Assert.Contains("One painter run a section, roughly 3 minutes each", cost, StringComparison.Ordinal);
+        Assert.Contains("up to 48", cost, StringComparison.Ordinal);
+        Assert.Contains("10.5 GiB", cost, StringComparison.Ordinal);
+
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Mast", size = "head", detail = "hero", headEnd = "none" });
+        Assert.Equal(HttpStatusCode.OK, queued.StatusCode);
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Completed, finished.State);
+
+        // A prop has no head. The head pass on one repainted a mast's top as if
+        // it were a face and left a hard line around the pole; the sections
+        // cover every face instead, straight after the first paint.
+        Assert.Equal(["geometry", "stage-mesh", "remesh", "uv-unwrap", "texture", "paint-sections",
+                      "browser-payload", "compress-textures"],
+            compiler.Calls.Select(call => call.Stage));
+        Assert.Equal("step-5-texture.glb", compiler.Calls[5].Source);
+        Assert.Equal("step-6-paint-sections.glb", compiler.Calls[6].Source);
+
+        // The same picture as the first paint, uncropped, and the numbers the
+        // artist was quoted.
+        var told = compiler.Options["paint-sections"];
+        Assert.Equal(compiler.Options["texture"]["reference"], told["reference"]);
+        Assert.Equal("12", told["views"]);
+        Assert.Equal("768", told["resolution"]);
+        Assert.Equal("4096", told["atlas"]);
+        Assert.Equal("0.45", told["section"]);
+        Assert.Equal("0.2", told["overlap"]);
+        Assert.Equal("0.05", told["context"]);
+        Assert.Equal("1.2", told["min-length"]);
+        Assert.Equal("48", told["max-sections"]);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        var delivered = await db.Assets.SingleAsync(asset => asset.Id == finished.OutputAssetId);
+        // The revision note quotes the receipt: how many sections, and the
+        // surface a painted pixel covered before and after.
+        Assert.Contains("Made as a hero prop", delivered.RevisionPrompt, StringComparison.Ordinal);
+        Assert.Contains("with no head pass", delivered.RevisionPrompt, StringComparison.Ordinal);
+        Assert.Contains("Painted again in 4 sections, at about 0.9 mm of surface a painted pixel, "
+            + "down from 3.1 mm for the whole model.", delivered.RevisionPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("head painted a second time", delivered.RevisionPrompt, StringComparison.Ordinal);
+
+        var record = await db.Jobs.SingleAsync(candidate => candidate.Id == finished.Id);
+        using var result = JsonDocument.Parse(record.ResultJson!);
+        var sections = result.RootElement.GetProperty("sections");
+        Assert.True(sections.GetProperty("painted").GetBoolean());
+        Assert.Equal(4, sections.GetProperty("count").GetInt32());
+        Assert.Equal(3.14, sections.GetProperty("wholeModelMmPerPixel").GetDouble());
+        Assert.Equal(0.9, sections.GetProperty("sectionMmPerPixel").GetDouble());
+        Assert.Equal("none", result.RootElement.GetProperty("headEnd").GetString());
+    }
+
+    [Fact]
+    public async Task APixalPropIsShapedByPixal3DPaintedOnAnEightThousandSheetAndBakedFromItsDenseMesh()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithPixal };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "skiff-reference.png");
+
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Skiff", size = "knee", detail = "hero",
+                  engine = "pixal3d", seed = 45, up = "shortest" });
+        Assert.Equal(HttpStatusCode.OK, queued.StatusCode);
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Completed, finished.State);
+
+        // No staging and no remesh: Pixal3D's own simplifier made the game mesh
+        // and the same stage levelled it. The bakes come after every paint, and
+        // the browser copy is always re-encoded.
+        Assert.Equal(["pixal-geometry", "uv-unwrap", "texture", "paint-sections", "project-reference", "bake-detail",
+                      "bake-shape", "browser-payload", "compress-textures"],
+            compiler.Calls.Select(call => call.Stage));
+        Assert.Equal("step-1-pixal-geometry.blend", compiler.Calls[1].Source);
+
+        var geometry = compiler.Options["pixal-geometry"];
+        Assert.Equal("knee", geometry["size"]);
+        Assert.Equal("45", geometry["seed"]);
+        Assert.Equal("100000", geometry["vertex-target"]);
+        Assert.Equal("shortest", geometry["up"]);
+        Assert.Empty(compiler.Options["uv-unwrap"]);
+        Assert.Equal("8192", compiler.Options["texture"]["atlas"]);
+        Assert.Equal("8192", compiler.Options["paint-sections"]["atlas"]);
+        // The picture the geometry was made from, onto the faces it shows, with
+        // the geometry step's own report; then occlusion, and no relief.
+        Assert.EndsWith("step-1-pixal-geometry.json", compiler.Options["project-reference"]["geometry"], StringComparison.Ordinal);
+        Assert.Equal(compiler.Calls[0].Source, Path.GetFileName(compiler.Options["project-reference"]["reference"]));
+        Assert.False(compiler.Options["bake-detail"].ContainsKey("relief-tilt"));
+        Assert.False(compiler.Options["bake-detail"].ContainsKey("no-occlusion"));
+        // The shape is baked from the dense mesh the geometry stage wrote beside the game mesh.
+        Assert.EndsWith("step-1-pixal-geometry-dense.blend", compiler.Options["bake-shape"]["dense"], StringComparison.Ordinal);
+        Assert.Equal("8192", compiler.Options["compress-textures"]["colour-size"]);
+        Assert.Equal("8192", compiler.Options["compress-textures"]["data-size"]);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        var delivered = await db.Assets.SingleAsync(asset => asset.Id == finished.OutputAssetId);
+        Assert.Contains("Made as a hero prop with Pixal3D (seed 45)", delivered.RevisionPrompt, StringComparison.Ordinal);
+        Assert.Equal(reference.Id, delivered.ReferenceAssetId);
+        var record = await db.Jobs.SingleAsync(candidate => candidate.Id == finished.Id);
+        using var result = JsonDocument.Parse(record.ResultJson!);
+        Assert.Equal("pixal3d", result.RootElement.GetProperty("engine").GetString());
+        Assert.Equal(45, result.RootElement.GetProperty("seed").GetInt32());
+    }
+
+    [Fact]
+    public async Task CrateGeometryRejectionHoldsPaintAndNeverCreatesAModel()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithPixal,
+            Failure = "seed 41: 105 open edges remain on the closed game mesh" };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "crate.png");
+        var queued = await client.PostAsJsonAsync("/api/models/generation", new {
+            sourceAssetId = reference.Id, name = "PR-04.2 crate", sizeM = 0.55, sizeIs = "width",
+            topology = "closed", gameExport = "solid", engine = "pixal3d", seed = 41 });
+        queued.EnsureSuccessStatusCode();
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var failed = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Failed, failed.State);
+        Assert.Contains("PR-04.2 crate: seed 41: 105 open edges", failed.Error!, StringComparison.Ordinal);
+        Assert.Null(failed.OutputAssetId);
+        Assert.Equal(["pixal-geometry"], compiler.Calls.Select(call => call.Stage));
+        var options = compiler.Options["pixal-geometry"];
+        Assert.Equal("0.55", options["size-m"]);
+        Assert.Equal("width", options["size-is"]);
+        Assert.Equal("closed", options["topology"]);
+        Assert.Equal("solid", options["game-export"]);
+        Assert.False(options.ContainsKey("size"));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        Assert.Empty(await db.Assets.Where(asset => asset.Kind == "Model").ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task MountedFrameFreezesPointsAndRequiresItsOwnPassingMeasurement()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithPixal };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "rail.png");
+        var mounts = new { lowerFoot = new[] { .1, .9 }, upperFoot = new[] { .9, .4 },
+            postTop = new[] { .1, .5 }, riseM = 2.0 };
+        var response = await client.PostAsJsonAsync("/api/models/generation", new {
+            sourceAssetId = reference.Id, name = "Rail", sizeM = 3, sizeIs = "width", topology = "open",
+            engine = "pixal3d", mounts });
+        response.EnsureSuccessStatusCode();
+        using var job = await response.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var failed = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Failed, failed.State);
+        Assert.Null(failed.OutputAssetId);
+        Assert.DoesNotContain(compiler.Calls, call => call.Stage == "uv-unwrap");
+        Assert.Contains("no passing frame measurement", failed.Error);
+        using var saved = JsonDocument.Parse(compiler.Options["pixal-geometry"]["mounts"]);
+        Assert.Equal(.9, saved.RootElement.GetProperty("lowerFoot")[1].GetDouble());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResumingARejectedPixalSeedCannotAdoptOrRepeatIt(bool hasOutput)
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithPixal };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "crate.png");
+        var queued = await client.PostAsJsonAsync("/api/models/generation", new {
+            sourceAssetId = reference.Id, name = "Crate", size = "knee", engine = "pixal3d", seed = 41 });
+        queued.EnsureSuccessStatusCode();
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var id = job.RootElement.GetProperty("id").GetGuid();
+        var workspace = Path.Combine(factory.DataRoot, "generated-models", id.ToString("N"));
+        Directory.CreateDirectory(workspace);
+        var step = Path.Combine(workspace, "step-1-pixal-geometry");
+        await File.WriteAllTextAsync(step + ".json",
+            """{"game_mesh_check":{"ok":false},"note":"seed 41: 105 open edges"}""");
+        if (hasOutput) await File.WriteAllBytesAsync(step + ".blend", [1]);
+        var failed = await RunAsync(factory, id);
+        Assert.Equal(JobState.Failed, failed.State);
+        Assert.Contains("seed 41: 105 open edges", failed.Error!, StringComparison.Ordinal);
+        Assert.Null(failed.OutputAssetId);
+        Assert.Empty(compiler.Calls);
+    }
+
+    [Fact]
+    public async Task Pixal3DMakesPropsOnlyAndItsSettingsBelongToIt()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithPixal };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "figure-reference.png");
+
+        foreach (var request in new object[]
+        {
+            new { sourceAssetId = reference.Id, name = "Figure", size = "head", engine = "pixal3d", headEnd = "top" },
+            new { sourceAssetId = reference.Id, name = "Bench", size = "knee", seed = 45 },
+            new { sourceAssetId = reference.Id, name = "Lantern", size = "knee", engine = "pixal3d", up = "sideways" },
+            new { sourceAssetId = reference.Id, name = "Bench", size = "knee", engine = "trellis" },
+        })
+        {
+            var refused = await client.PostAsJsonAsync("/api/models/generation", request);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+        Assert.Empty(compiler.Calls);
+
+        // Set dressing: a lighter game mesh on a 4096 sheet, and no sections.
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Crate", size = "knee", engine = "pixal3d", up = "longest" });
+        Assert.Equal(HttpStatusCode.OK, queued.StatusCode);
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Completed, finished.State);
+        Assert.DoesNotContain("paint-sections", compiler.Calls.Select(call => call.Stage));
+        Assert.Equal("40000", compiler.Options["pixal-geometry"]["vertex-target"]);
+        Assert.False(compiler.Options["pixal-geometry"].ContainsKey("seed"));
+        Assert.Equal("longest", compiler.Options["pixal-geometry"]["up"]);
+        Assert.Equal("4096", compiler.Options["texture"]["atlas"]);
+    }
+
+    [Fact]
+    public async Task Pixal3DIsOfferedOnlyWhereItsWholeRouteCanRun()
+    {
+        foreach (var (capabilities, expected) in new[]
+        {
+            (ControlledCompiler.WithSections, new[] { "hunyuan3d" }),
+            (ControlledCompiler.WithPixal, new[] { "hunyuan3d", "pixal3d" }),
+        })
+        {
+            var compiler = new ControlledCompiler { Capabilities = capabilities };
+            using var factory = Factory(compiler);
+            using var client = factory.CreateClient();
+            using var readiness = await client.GetFromJsonAsync<JsonDocument>("/api/models/generation/readiness")
+                ?? throw new InvalidOperationException();
+            var engines = readiness.RootElement.GetProperty("engines").EnumerateArray()
+                .Select(choice => choice.GetProperty("engine").GetString()).ToArray();
+            Assert.Equal(expected, engines);
+        }
+    }
+
+    [Fact]
+    public async Task AHeroWithAHeadKeepsItsHeadPassAndIsNeverPaintedInSections()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithSections };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "figure-with-head-reference.png");
+
+        // Unnamed is a standing figure, as it always was.
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Figure", size = "head", detail = "hero" });
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Completed, finished.State);
+        Assert.Contains("paint-head", compiler.Calls.Select(call => call.Stage));
+        Assert.DoesNotContain("paint-sections", compiler.Calls.Select(call => call.Stage));
+
+        // Asking for both is refused by name rather than quietly half-honoured.
+        var runs = compiler.Runs;
+        var both = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Both", size = "head", detail = "hero", headEnd = "left", paintSections = true });
+        Assert.Equal(HttpStatusCode.BadRequest, both.StatusCode);
+        Assert.Contains("Sections are for a prop", await both.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(runs, compiler.Runs);
+    }
+
+    [Fact]
+    public async Task SetDressingIsNeverPaintedInSections()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithSections };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "set-sections-reference.png");
+
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Distant mast", size = "head", headEnd = "none" });
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Completed, finished.State);
+        Assert.DoesNotContain("paint-sections", compiler.Calls.Select(call => call.Stage));
+
+        var runs = compiler.Runs;
+        var asked = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Asked", size = "head", headEnd = "none", paintSections = true });
+        Assert.Equal(HttpStatusCode.BadRequest, asked.StatusCode);
+        Assert.Contains("Only a hero", await asked.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(runs, compiler.Runs);
+    }
+
+    [Fact]
+    public async Task AnArtistCanLeaveSectionsOffForAHeroProp()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithSections };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "sections-off-reference.png");
+
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Cheaper mast", size = "head", detail = "hero", headEnd = "none", paintSections = false });
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+
+        Assert.Equal(JobState.Completed, finished.State);
+        // Off is off, and a prop still never gets the head pass that leaves its seam.
+        Assert.DoesNotContain("paint-sections", compiler.Calls.Select(call => call.Stage));
+        Assert.DoesNotContain("paint-head", compiler.Calls.Select(call => call.Stage));
+    }
+
+    [Fact]
+    public async Task ASmallHeroPropPassesThroughAndItsNoteSaysSo()
+    {
+        var compiler = new ControlledCompiler { Capabilities = ControlledCompiler.WithSections, SectionsPainted = false };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "small-prop-reference.png");
+
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Lantern", size = "knee", detail = "hero", headEnd = "none" });
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+
+        // Passed through at no cost, and the note says so in the compiler's words.
+        Assert.Equal(JobState.Completed, finished.State);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        var delivered = await db.Assets.SingleAsync(asset => asset.Id == finished.OutputAssetId);
+        Assert.Contains("Not painted in sections: the model is 0.95 m at its longest, under 1.2 m",
+            delivered.RevisionPrompt, StringComparison.Ordinal);
+        Assert.Contains("passed through unchanged.", delivered.RevisionPrompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACompilerWithoutTheSectionPassStillMakesAHeroPropWithoutAHeadPass()
+    {
+        var compiler = new ControlledCompiler();
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var reference = await ImportImageAsync(client, "older-prop-reference.png");
+
+        using var readiness = await client.GetFromJsonAsync<JsonDocument>("/api/models/generation/readiness")
+            ?? throw new InvalidOperationException();
+        Assert.Equal(JsonValueKind.Null, readiness.RootElement.GetProperty("paintSections").ValueKind);
+
+        var refused = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Asked", size = "head", detail = "hero", headEnd = "none", paintSections = true });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("paint-sections", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(0, compiler.Runs);
+
+        var queued = await client.PostAsJsonAsync("/api/models/generation",
+            new { sourceAssetId = reference.Id, name = "Older mast", size = "head", detail = "hero", headEnd = "none" });
+        using var job = await queued.Content.ReadFromJsonAsync<JsonDocument>() ?? throw new InvalidOperationException();
+        var finished = await RunAsync(factory, job.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal(JobState.Completed, finished.State);
+        Assert.DoesNotContain("paint-head", compiler.Calls.Select(call => call.Stage));
+        Assert.DoesNotContain("paint-sections", compiler.Calls.Select(call => call.Stage));
     }
 
     private static async Task<JobSummary> RunAsync(StudioApiFactory factory, Guid jobId)

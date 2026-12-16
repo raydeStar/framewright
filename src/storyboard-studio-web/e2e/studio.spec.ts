@@ -637,6 +637,69 @@ test('long-running image jobs own the frame with durable progress', async ({ pag
   verifyConsole()
 })
 
+test('an H3 render shows its sampler steps, then warns in place when it stops moving', async ({ page }) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  const warning = 'ComfyUI hasn’t reported progress on this video for 12 minutes at step 1 of 32. That usually means it ran out of GPU memory and is swapping the model. Framewright is still waiting and won’t stop the render.'
+  let stalled = false
+  await page.route('**/api/studio', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    const shot = body.shots.find((item: { code: string }) => item.code === 'SH-030')
+    body.jobs.unshift({
+      id: '00000000-0000-0000-0000-000000000031', shotId: shot.id, shotCode: shot.code, kind: 'Video', state: 'Running',
+      progress: stalled ? 50 : 66, phase: stalled ? 'No progress for 12 min at step 1 of 32' : 'Sampling · step 22 of 32 · about 2 min left',
+      backend: 'ComfyUI H3 video', adapterId: 'comfyui-h3-video', createdAt: new Date().toISOString(), attempt: 1, workType: 'Shot',
+      ...(stalled ? { warning } : {}),
+    })
+    await route.fulfill({ response, json: body })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Open SH-030,/ }).click()
+  const dock = page.getByTestId('jobs-dock')
+  await expect(dock).toContainText('Sampling · step 22 of 32 · about 2 min left')
+  await expect(page.getByRole('heading', { name: 'Rendering motion' })).toBeVisible()
+  await expect(page.getByTestId('jobs-dock-warning')).toHaveCount(0)
+
+  // The next poll brings the stall: the same running job, now with a warning.
+  stalled = true
+  await expect(dock).toHaveClass(/has-warning/)
+  await expect(dock).toContainText('No progress for 12 min at step 1 of 32')
+  const frame = page.getByTestId('frame-generation-state')
+  await expect(frame.getByRole('heading', { name: 'The render has stopped moving' })).toBeVisible()
+  await expect(frame).toContainText('ran out of GPU memory')
+  // On the job's own shot the frame explains it, so the dock does not repeat
+  // it over the controls; anywhere else the dock carries the explanation.
+  await expect(page.getByTestId('jobs-dock-warning')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  await expect(page.getByTestId('jobs-dock-warning')).toContainText('won’t stop the render')
+  // Still running, so nothing offers to retry or dismiss it yet.
+  await expect(page.getByTestId('jobs-dock-stalled')).toHaveCount(0)
+  verifyConsole()
+})
+
+test('the ComfyUI connection test lists each workflow and names the missing files', async ({ page }) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  await page.route('**/api/setup/comfyui/test', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    reachable: true,
+    detail: 'Connected. ComfyUI’s queue is idle. 1 of 2 workflows need files or nodes that ComfyUI doesn’t have yet.',
+    workflows: [
+      { route: 'Draft from the shot card', workflow: 'ComfyUI Text Draft', kind: 'Image', state: 'Ready', detail: 'ComfyUI has all 10 node types and 4 model files this workflow uses.', missingNodes: [], missingModels: [] },
+      { route: 'H3 video', workflow: 'H3 video — image to video', kind: 'Video', state: 'Missing', detail: '1 model file is missing (minimax_h3_video_vae_fp16.safetensors in models/vae).', missingNodes: ['MiniMaxH3ImageToVideo'], missingModels: [{ file: 'minimax_h3_video_vae_fp16.safetensors', node: 'VAELoader', folder: 'vae' }] },
+    ],
+  }) }))
+  await page.goto('/?setup=1')
+  const drawer = page.getByTestId('setup-drawer')
+  await drawer.getByRole('button', { name: 'Test connection' }).click()
+  const check = drawer.getByTestId('workflow-install-check')
+  await expect(check.getByRole('listitem')).toHaveCount(2)
+  await expect(check.getByRole('listitem').filter({ hasText: 'Draft from the shot card' })).toContainText('Ready')
+  const video = check.getByRole('listitem').filter({ hasText: 'H3 video' })
+  await expect(video).toContainText('Missing files')
+  await expect(video).toContainText('models/vae/minimax_h3_video_vae_fp16.safetensors')
+  await expect(video).toContainText('node: MiniMaxH3ImageToVideo')
+  verifyConsole()
+})
+
 test('visual audit exposes explicit reconciliation choices and optional context', async ({ page }) => {
   const verifyConsole = failOnConsoleErrors(page)
   const auditId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -858,6 +921,28 @@ test('tablet keeps the core board, shot, review, and timeline touch-usable', asy
   verifyConsole()
 })
 
+// A size check passes for a button below the bottom of the screen, and a test
+// click can land on the one pixel row still showing; a finger cannot. So each
+// workspace is clicked by pointer at the middle of where it is drawn.
+test('every workspace in the bar is on screen and answers a pointer at its own place', async ({ page }) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Shot board' })).toBeVisible()
+  const bar = page.getByRole('navigation', { name: 'Production workspaces' })
+  const labels = ['Board', 'Assets', 'Sounds', 'World', 'Scene', 'Shot', 'Review', 'Sequence']
+  await expect(bar.getByRole('button')).toHaveCount(labels.length)
+  const viewport = page.viewportSize()!
+  for (const label of labels) {
+    const item = bar.getByRole('button', { name: label, exact: true })
+    const box = (await item.boundingBox())!
+    const onScreen = box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height
+    expect(onScreen, `${label} is not wholly on screen: ${JSON.stringify(box)} in ${viewport.width} x ${viewport.height}`).toBe(true)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(item).toHaveAttribute('aria-current', 'page')
+  }
+  verifyConsole()
+})
+
 test('timeline clips and the volume slider persist real edits', async ({ page }, testInfo) => {
   const verifyConsole = failOnConsoleErrors(page)
   const suffix = testInfo.project.name === 'tablet' ? 'Tablet' : 'Desktop'
@@ -954,6 +1039,107 @@ test('timeline clips and the volume slider persist real edits', async ({ page },
   verifyConsole()
 })
 
+/** A short audible PCM tone, long enough for both browsers to decode a waveform. */
+function tinyWav() {
+  const rate = 48000
+  const samples = rate / 10
+  const wav = Buffer.alloc(44 + samples * 2)
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVE', 8); wav.write('fmt ', 12)
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(samples * 2, 40)
+  for (let index = 0; index < samples; index++) wav.writeInt16LE(Math.round(6000 * Math.sin(2 * Math.PI * 440 * index / rate)), 44 + index * 2)
+  return wav
+}
+
+test('a sound effect gets its own lane and survives a reload', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  const suffix = `${testInfo.project.name} run ${testInfo.repeatEachIndex}`
+  const waveformRequests: string[] = []
+  page.on('request', request => {
+    if (request.resourceType() === 'fetch' && /\/api\/assets\/[^/]+\/content$/.test(request.url())) waveformRequests.push(request.url())
+  })
+  await page.goto('/')
+  const canDecodeWaveforms = await page.evaluate(() => typeof AudioContext !== 'undefined')
+  await page.getByRole('button', { name: 'Sequence' }).click()
+  await expect(page.getByText('Sound design', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add audio' }).click()
+  const editor = page.getByRole('dialog', { name: 'Add audio clip' })
+  await editor.getByLabel('Track').selectOption('Effects')
+  await expect(editor.getByText(/never captioned or inserted into image or video prompts/)).toBeVisible()
+  await expect(editor.getByLabel('Reusable voice profile')).toHaveCount(0)
+  await editor.getByLabel('Clip label').fill(`Hauler fire ${suffix}`)
+  await editor.getByLabel('Dialogue / editorial note').fill('Whoomph, then crackling flames.')
+  await editor.locator('input[type="file"]').setInputFiles({ name: `fire-${suffix.toLowerCase()}.wav`, mimeType: 'audio/wav', buffer: tinyWav() })
+  await expect(editor.getByText('Audio imported into the content-addressed studio library.')).toBeVisible()
+  await editor.getByRole('button', { name: 'Save clip' }).click()
+
+  const clip = page.getByRole('button', { name: `Edit effects clip Hauler fire ${suffix}`, exact: true })
+  await expect(clip).toContainText('Media')
+  // Media means the upload saved, not that its preview fetch finished. Reloading
+  // mid-fetch makes WebKit report an access-control error; let the bard finish.
+  await expect(clip.locator('.wave')).toHaveAttribute('data-waveform', canDecodeWaveforms ? 'decoded' : 'guide')
+  await page.reload()
+  // A refresh comes back to the sequence it left, by its address, rather
+  // than to the front page with the sequence a click away.
+  await expect(page).toHaveURL(/\/sequence$/)
+  await expect(page.getByRole('button', { name: 'Sequence', exact: true })).toHaveAttribute('aria-current', 'page')
+  const reopened = page.getByRole('button', { name: `Edit effects clip Hauler fire ${suffix}`, exact: true })
+  await expect(reopened).toBeVisible()
+  await expect(reopened.locator('.wave')).toHaveAttribute('data-waveform', canDecodeWaveforms ? 'decoded' : 'guide')
+  // Open by keyboard like the voice journey; the stacking journey below opens clips by tap.
+  await reopened.focus()
+  await reopened.press('Enter')
+  const savedEditor = page.getByRole('dialog', { name: 'Edit audio clip' })
+  await expect(savedEditor.getByLabel('Track')).toHaveValue('Effects')
+  await expect(savedEditor.getByLabel('Dialogue / editorial note')).toHaveValue('Whoomph, then crackling flames.')
+  await savedEditor.getByRole('button', { name: 'Cancel' }).click()
+  await expectNoHorizontalPageOverflow(page)
+  await expectNoSeriousAccessibilityViolations(page)
+  // Browsers without Web Audio keep the guide without fetching unusable previews.
+  if (!canDecodeWaveforms) expect(waveformRequests).toEqual([])
+  verifyConsole()
+})
+
+test('overlapping sound effects stack into rows and each opens with a tap', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page)
+  const suffix = testInfo.project.name === 'tablet' ? 'Tablet' : 'Desktop'
+  const headers = { 'X-Storyboard-Studio': '1' }
+  const asset = await (await page.request.post('/api/assets/media?kind=Audio', { headers, multipart: { file: { name: `bed-${suffix.toLowerCase()}.wav`, mimeType: 'audio/wav', buffer: tinyWav() } } })).json()
+  const created: { id: string }[] = []
+  // An ambience bed and a spot effect over its start, as a sound designer lays them.
+  for (const [label, startFrame, durationFrames] of [[`Air bed ${suffix}`, 0, 96], [`Sail ${suffix}`, 24, 24]] as const) {
+    const response = await page.request.post('/api/timeline/clips', { headers, data: { track: 'Effects', label, startFrame, durationFrames, trimStartSeconds: 0, volume: 1, assetId: asset.id, voiceProfileId: null, text: '' } })
+    expect(response.ok()).toBe(true)
+    created.push(await response.json())
+  }
+  try {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Sequence' }).click()
+    const bed = page.getByRole('button', { name: `Edit effects clip Air bed ${suffix}` })
+    const sail = page.getByRole('button', { name: `Edit effects clip Sail ${suffix}` })
+    await expect(bed).toBeVisible()
+    await expect(sail).toBeVisible()
+    const bedBox = (await bed.boundingBox())!
+    const sailBox = (await sail.boundingBox())!
+    // They overlap in time, so they sit on separate rows: neither covers the other, and both stay tappable.
+    expect(bedBox.y + bedBox.height <= sailBox.y || sailBox.y + sailBox.height <= bedBox.y).toBe(true)
+    expect(Math.min(bedBox.height, sailBox.height)).toBeGreaterThanOrEqual(18)
+    for (const [clip, label] of [[sail, `Sail ${suffix}`], [bed, `Air bed ${suffix}`]] as const) {
+      if (testInfo.project.name === 'tablet') await clip.tap()
+      else await clip.click()
+      const editor = page.getByRole('dialog', { name: 'Edit audio clip' })
+      await expect(editor.getByLabel('Clip label')).toHaveValue(label)
+      await editor.getByRole('button', { name: 'Cancel' }).click()
+    }
+    await expectNoHorizontalPageOverflow(page)
+    await expectNoSeriousAccessibilityViolations(page)
+    verifyConsole()
+  } finally {
+    for (const clip of created) await page.request.delete(`/api/timeline/clips/${clip.id}`, { headers })
+  }
+})
+
 test('inline candidate review keeps versions, feedback, and tablet controls in place', async ({ page }, testInfo) => {
   const verifyConsole = failOnConsoleErrors(page, [/409 \(Conflict\)/])
   const shotCode = testInfo.project.name === 'tablet' ? 'SH-060' : 'SH-020'
@@ -972,7 +1158,10 @@ test('inline candidate review keeps versions, feedback, and tablet controls in p
   const proof = await page.request.post(`/api/manifests/${manifests[0].id}/dispatch`, { data: { expectedManifestHash: manifests[0].manifestHash, adapterId: 'local-proof' } })
   expect(proof.ok()).toBe(true)
   await page.reload()
-  await page.getByRole('button', { name: new RegExp(`Open ${shotCode},`) }).click()
+  // A refresh comes back to the shot it left, by its address, rather than to
+  // the board with the shot a click away.
+  await expect(page).toHaveURL(new RegExp(`/shot/${shot.id}$`))
+  await expect(page.getByTestId('shot-workspace')).toBeVisible()
 
   const options = page.getByRole('listbox', { name: 'Versions' }).getByRole('option')
   await expect(options).toHaveCount(2)
@@ -1938,7 +2127,10 @@ test('director mode gives the frame the whole workstation without forking shot s
   const proof = await page.request.post(`/api/manifests/${manifests[0].id}/dispatch`, { data: { expectedManifestHash: manifests[0].manifestHash, adapterId: 'local-proof' } })
   expect(proof.ok()).toBe(true)
   await page.reload()
-  await page.getByRole('button', { name: opener }).click()
+  // A refresh comes back to the shot it left, by its address, rather than to
+  // the board with the shot a click away.
+  await expect(page).toHaveURL(new RegExp(`/shot/${shot.id}$`))
+  await expect(page.getByTestId('shot-workspace')).toBeVisible()
 
   // An unsaved inspector draft is the strictest proof that full view restyles
   // the shell rather than remounting the workspace.
@@ -2046,9 +2238,10 @@ test('director mode gives the frame the whole workstation without forking shot s
   await page.getByRole('listbox', { name: 'Versions' }).getByRole('option').first().click()
 
   // Reopening the workspace shows exactly what was saved, and nothing that was
-  // only ever a draft.
+  // only ever a draft. The refresh comes back to this shot by its address.
   await page.reload()
-  await page.getByRole('button', { name: opener }).click()
+  await expect(page).toHaveURL(new RegExp(`/shot/${shot.id}$`))
+  await expect(page.getByTestId('shot-workspace')).toBeVisible()
   await expect(pin).toBeVisible()
   await expect(page.getByText(/Apply & regenerate attaches this guide/)).toBeVisible()
   await expect(description).not.toHaveValue(new RegExp(draftSuffix.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))

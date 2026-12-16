@@ -1,5 +1,701 @@
 # Framewright implementation handoff
 
+## Follow blockout motion (2026-12-10), and its Max pass (2026-12-11)
+
+- **Follow the animated blockout take (experimental)** in Generate video
+  appears only once Production setup's **Follow blockout motion with ComfyUI
+  H3 (experimental)** switch is on (off by default, kept when a caller leaves
+  it out, locked by an environment setting). Ticked, the dialog reads
+  `GET /api/shots/{shotId}/blockout-motion?startCandidateId=` and says what H3
+  would receive: the take (frames, rate, seconds, any 24 fps copy, and how many
+  frames H3 actually follows), `<Picture 1>` the start frame, the cast after
+  it, and what goes as words only. The end frame, the blockout pair, and the
+  fixed-ending confirmation are hidden (the take decides where the shot
+  lands), only the follow-motion engine is listed, and a take H3 cannot follow
+  says why and leaves Prepare disabled. Unticking restores everything.
+- `POST /api/shots/{shotId}/blockout-motion` (`BlockoutMotionService`)
+  prepares one frozen video packet and sends nothing. It uses the shot's newest
+  finished animated take (M17), refused outside 2-15 s, and a finished start
+  draft as `<Picture 1>`; the grey still is refused. The cast is each framed
+  figure's character, then what it wears, then the shot's own references; at
+  most three people or wardrobe pictures go as pictures, and every other
+  authority, with the shot's constraints, goes in the prompt as words, in the
+  ordinary video prompt's form. A take at another rate is re-encoded to 24 fps
+  by FFmpeg's `fps` filter (frames dropped evenly, bit-exact, silent) as a new
+  library video; the take is unchanged. A take is re-encoded once: a later
+  packet reuses the copy an earlier one froze, and the content-addressed
+  library returns identical bytes as the same asset. Off is 409, a stale shot
+  409, Max or a blank brief 400, an FFmpeg failure 503 with nothing saved.
+- The manifest freezes `followBlockout`: the engine, the take (job, asset,
+  hash, binding, rate, frames), the 24 fps reference video by asset and hash,
+  whether it was re-encoded, the frames H3 reads, every picture in tag order by
+  asset and hash, and the exact H3 prompt. The take's hash also feeds the seed.
+- Dispatch is two-way exclusive: a follow-motion packet goes only to
+  `comfyui-h3-blockout-motion`, and that engine takes nothing else (400).
+  Preflight says which pictures go and which travel as words, and checks the
+  engine and that the take is still the one frozen; a changed take is not
+  ready and the provider is not called.
+- `ComfyUiBlockoutMotionAdapter` uploads the start draft, the cast in order,
+  and the reference video, binds them into `workflows/h3-video-reference.json`
+  (`MiniMaxH3ReferenceToVideo`: `ref_images.ref_image_0..3`,
+  `ref_videos.ref_video_0` through core `LoadVideo` and `GetVideoComponents`),
+  drops unused cast slots, persists the prompt id before polling, and after a
+  restart reconnects instead of sending again. The clip imports as a video
+  take of the shot.
+- Since B10 (after the artist's positive verdict, 2026-12-11) a reviewed
+  follow take promotes to Max on the same engine: the client sends
+  `adapterId: comfyui-h3-blockout-motion`, and the ordinary H3 engine is
+  refused (400). `PrepareVideoPromotionManifestAsync` copies the frozen
+  `followBlockout` section unchanged; it skips the saved-endpoint comparison
+  for a follow take (the start frame is its frozen `<Picture 1>`). The packet
+  froze the take's cast and the shot's references as one list, so the
+  endpoint passes `BlockoutMotionService.CastReferenceIdsAsync`, which derives
+  the cast again from the take's frozen scene still; the frozen list must equal
+  that cast plus the shot's references now, at the versions frozen.
+- The node declares `audio_vae` a required input, although it encodes with
+  it only for reference audio. The workflow loads
+  `minimax_h3_audio_vae_fp32.safetensors` for it, and the take stays silent.
+  D5 still gates any audio run.
+- The take reaches H3 through `ImageScale` (area, centre crop) at the
+  generation's own canvas. Sent at its delivery size (3840 × 1608 in the first
+  live runs), H3 reads it at up to 1568 × 656. With the video VAE still
+  resident, the text encoder then overflowed a 24 GB card into shared memory
+  and stalled.
+- The connection test lists the route, its node types and its model files
+  once it is on. `workflows/h3-video-reference.json` is on the reviewed list
+  in `.gitignore`, and `workflows/library.json` lists it with the
+  `reference-to-video` capability, which requires `{{REFERENCE_VIDEO}}` and
+  `{{INPUT_IMAGE}}`.
+- The live canaries ran on SH-010 and LAB-015 (goal ledger, B09), and the
+  artist's verdict on the route without audio is positive. Not done: the run
+  with the voice line, which waits on D5. The switch stays off by default and
+  labelled experimental.
+
+## See a picture from a new angle (2026-12-10)
+
+- **New angle** in the image inspector (`NewAnglePicture.tsx`) sets a view on
+  a small orbit around the subject: eight stops of 45 degrees (buttons on a
+  ring, arrow keys, or Turn left/right), tilt (low, level, high, top), and
+  zoom (wide, medium, close). The view reads back in the LoRA's own words.
+  The artist picks the shot the draft belongs to; the shot whose current frame
+  is this picture is preselected and marked. Nothing is sent until
+  **Generate new angle on {shot}**. Arrow keys move the choice and the focus
+  together, as in any radio group, and the tilt and zoom radios keep a
+  16 px size beside their words (WebKit otherwise squeezed them to nothing,
+  and the inspector's field styles stretched them over the words).
+- The panel says "queued" while the job runs and, when it lands, which shot
+  holds the draft. It adds no toast of its own: the job goes to the studio's
+  job dock, whose completion toast and the library's arrival notice already
+  announce it (a second toast raced them for the one slot).
+- `POST /api/shots/{shotId}/new-angle` (`NewAngleService`) prepares a frozen
+  packet and sends nothing. Rotate snaps to the nearest 45 degrees within one
+  turn; beyond a turn either way, an unknown tilt or zoom, a non-picture, or
+  an unknown picture is refused (400), an unknown shot is 404, and a shot
+  that changed since the artist saw it is 409, creating nothing. The same
+  view of the same picture on the same shot version is the same packet.
+- The packet's purpose is `NewAngle`, which only the new-angle engine
+  declares, so no draft, final, or video picker lists it, and the general
+  prepare route refuses it. The manifest freezes the picture as the only
+  composition (asset and hash), the target shot's intent and authorities, and
+  `newAngle`: source asset and hash, rotate, tilt, zoom, the plain view, the
+  LoRA sentence (`<sks> {azimuth} {elevation} {distance}`), and the LoRA file.
+- Review pins on the target shot's current frame are not carried into the
+  packet: they place references on that frame, not on another picture.
+- Generate goes through the existing preflight (which asks ComfyUI, read-only,
+  for the nodes and the LoRA, and names a missing file and its `models/`
+  folder) and dispatch. Dispatch refuses a packet whose shot moved on.
+- `ComfyUiNewAngleAdapter` (`comfyui-new-angle`, job kind `New angle`) binds
+  the picture and the LoRA sentence into `workflows/new-angle.json`: the
+  current-frame edit baseline (Qwen-Image-Edit 2511) with
+  `LoraLoaderModelOnly` at strength 0.9 and a seed from the manifest hash. It
+  persists the prompt id before polling; after a restart mid-job it
+  reconnects to that prompt and sends nothing twice (tested with a lease left
+  behind as a crash leaves it). The
+  result is an unratified draft on the target shot, which becomes its current
+  frame; the picture it came from is untouched.
+- Settings: `Integrations:ComfyUi:NewAngleEnabled` (off) and
+  `NewAngleWorkflowPath`. Production setup has its own switch, kept when a
+  caller leaves it out and locked by an environment setting; the connection
+  test lists the New angle workflow once it is on. A shot that changed is
+  refused with **Reload the shots**, which asks for them again.
+- `workflows/new-angle.json` is on the reviewed list in `.gitignore`.
+- Not done: downloading the LoRA (consent needed, with its hash checked), the
+  live canary, and the artist's judgement of identity and look.
+
+## Cut out a picture (2026-12-10)
+
+- **Cut out** in the image inspector (`CutOutPicture.tsx`) asks
+  `GET /api/assets/{assetId}/cutout-readiness` what it can do, then queues one
+  job on an explicit click: `POST /api/assets/{assetId}/cutout` (studio header
+  required). The answer is `Ready`, `Off`, `NeedsSetup`, `Missing` (with each
+  missing file and its `models/` folder), `Unknown` (ComfyUI did not answer),
+  or `NotAPicture`. Asking only reads ComfyUI's `/object_info`; nothing is
+  uploaded until the click.
+- `ImageCutoutService` refuses a model or other non-picture (400), an unknown
+  id (404), and anything not `Ready` (409), creating nothing. A second click
+  while a cut out of the same picture is queued or running is refused too.
+- `ComfyUiCutoutAdapter` (`comfyui-cutout`, purpose `Cutout`, route FastDraft)
+  binds the picture into `workflows/cutout.json`, persists the prompt id
+  before polling, and reconnects to it after a restart. It refuses a result
+  that is not a PNG, has no alpha (colour type 4 or 6, or a `tRNS` chunk), or
+  is not the picture's size; nothing reaches Assets then. No engine picker
+  lists it, and the general image route refuses it.
+- The job runs through `AssetImageGenerationService` (kind `Cut out`): the
+  packet freezes the picture by hash as the composition and the parent, and
+  the result becomes the current revision of the same stack. The revision's
+  prompt is the lineage: "Cut out of v{n} ({hash[..12]}): background removed
+  by ComfyUI with birefnet.safetensors." The picture it came from stays in
+  the stack, unchanged.
+- The panel follows its job: when it finishes, the open stack reloads and
+  shows the new revision; when it fails, the panel says why. Import revision
+  still takes a PNG that already has transparency.
+- Settings: `Integrations:ComfyUi:CutoutEnabled` (off) and
+  `CutoutWorkflowPath`. Production setup has its own switch
+  (`GenerationSetupChange.ComfyUiCutoutEnabled`; a caller that leaves it out
+  keeps the saved value, and an environment variable or launch option locks
+  it). Once it is on, the connection test lists the Cut out workflow.
+- The image stage draws a checkerboard behind each picture, and the scene's
+  image card list labels the revisions of one picture `· v{n}` and
+  `· current`.
+- `workflows/cutout.json` is on the reviewed list in `.gitignore`.
+- Not done: installing the model (consent needed), the live canary, and the
+  artist's look at the edges.
+
+## Video from two blockout frames (2026-12-10)
+
+- **Render end to match.** On a scene still, the blocking panel's render block
+  offers **Start draft to match**: the blockout drafts of the same shot that
+  were rendered from another still of the same scene, newest first, with a
+  thumbnail of the chosen one. `GET /api/scene-stills/{bindingId}/render-plan`
+  takes `startCandidateId` and lists `startDrafts`; `render-from-blockout`
+  takes it in the body. `SceneBlockoutRenderService.PrepareAsync` refuses an
+  unknown draft, another shot's draft, a still's own candidate, a draft from
+  the same still, and one from another scene, and creates nothing.
+- The start draft is a frozen continuity anchor in the manifest
+  (`sceneBlockout.continuityAnchor`, with the picture's asset id and hash),
+  bound first through `SceneBlockoutContinuity` (category `Continuity`, source
+  order -1) ahead of the look and the cast. Every engine words it as
+  `SceneBlockoutWording.ContinuityRole`, and the brief gains `EndToMatch` once.
+  `GenerationOrchestrator` resolves the anchor by hash at dispatch;
+  `GenerationPreflightService` lists it first and blocks a changed picture.
+  A packet without an anchor is byte-for-byte B03's.
+- **Use blockout pair.** `GET /api/shots/{shotId}/blockout-pairs` lists every
+  end draft with its start, newest first, with a motion brief.
+  `SceneBlockoutMotion.Brief` writes it from the two stills' frozen B02
+  contracts and cameras: subjects crossing the frame (by thirds), coming
+  closer or moving away, changing pose, turning, leaving, or entering; the
+  camera's truck, boom, push-in, pull-back, pan, tilt, arc, crane, or zoom;
+  or a held shot. Generate video shows the pair; **Use blockout pair** fills
+  both frames and the brief, unticks the endpoint check, and writes nothing.
+- A video take's version carries the shot's current picture as its asset, as
+  before; the clip is the job's output asset.
+- The real-app check ran against a stand-in ComfyUI whose H3 answer is an
+  ffmpeg cross-fade between the two uploaded frames at the workflow's size,
+  rate, and length, stamped STAND-IN.
+- Not done: the live canary and the artist's judgement.
+
+## Joint-level posing of the person stand-in (2026-12-10)
+
+- A person stand-in keeps its preset as a name (`PlaceholderPose`). A custom
+  pose adds a turn at every joint: `ScenePlaceholderSummary.Joints`, stored
+  as JSON in the nullable `SceneInstances.PlaceholderJointsJson` (migration
+  `20261210-stand-in-joint-pose-v30`, with a pre-migration backup). The pose
+  name stays the preset it started from.
+- `PersonPose` (service) owns the joint list, each preset's turns, the
+  validation, and the stored form:
+  - all eleven joints, in `PersonPose.Joints` order;
+  - XYZ Euler radians, each between -π and π;
+  - rounded to a ten-thousandth.
+
+  Turns equal to the preset's own store nothing, so a preset is always a bare
+  name. Joints on any other shape, a missing or unknown joint, or a bad angle
+  are refused (400) and leave the scene as it was.
+- A working package carries the column with the rest of each scene object.
+  A scene still's snapshot carries the joints, so the still keeps the pose it
+  was rendered with.
+- The blocking contract measures a custom pose from the figure's parts.
+  `PersonPose.Extents` turns each part's three.js bounding box through the
+  joint tree, as three.js `Box3.setFromObject` does. The figure rests its
+  lowest point on the floor and keeps the horizontal centre of the preset it
+  started from, as the viewport does.
+- The contract tells the pose as the nearest preset plus the limbs that differ
+  by more than about six degrees, e.g. "a custom pose close to pointing, with
+  the left arm moved". In choosing the nearest preset, the whole body's lean
+  counts ten times as much as any one limb (`PersonPose.BodyWeight`,
+  `BODY_WEIGHT`). Otherwise a standing figure with an arm overhead read as
+  "close to prone". The blocking panel and `get_director_context`
+  (`selectedObject.placeholder.customPose`) say the same.
+- `fixtures/scene-blocking/projection.json` gains:
+  - `poseTurns`: every preset at every joint;
+  - eight `customPoses`: joints, bounds at height 1, nearest preset, and
+    changed limbs. They include an arm overhead and a twist at the waist.
+
+  `unit/sceneBlocking.test.ts` holds them to three.js and the drawn figure,
+  and `SceneBlockingTests` holds `PersonPose` to them.
+- In the Scene workspace, a selected person gets **Pose** beside Move,
+  Rotate, and Scale:
+  - Clicking a limb chooses the joint that turns it.
+  - The rotate handle turns that joint of the drawn figure.
+  - A handle press never orbits the camera.
+
+  The inspector's **Pose joints** group does the same from the keyboard or a
+  touch screen: a joint picker, X/Y/Z turns in degrees, and **Reset to
+  <preset>**. Choosing a preset replaces a custom pose. The object list marks
+  a custom pose.
+- The viewport reuses an unchanged stand-in across edits. Since September the
+  reuse test had never matched a stand-in: the server reports a stand-in as
+  available, while the viewport marks it as a placeholder. So every edit
+  rebuilt every stand-in. Its reuse key is now the shape, size, pose, picture,
+  and name (the name sets its colour). A custom pose is re-posed in place:
+  - The handle keeps hold of its joint.
+  - The figure settles onto the floor only once a drag ends.
+- Not done: posing a rigged library character's bones. ArtCraft's FK helpers
+  fit that, as a candidate follow-on ported with attribution. Physical stylus
+  checks are not recorded.
+
+## Front-end QA fixes (2026-12-10)
+
+A hands-on pass through every workspace, on desktop and at iPad Pro 11
+portrait size, found three faults that the journeys had passed over. Each
+now has a check that failed before its fix.
+
+- **Tablet workspace bar.** Below 860 px the bar was a four-column grid
+  holding eight workspaces, so Scene, Shot, Review, and Sequence wrapped onto
+  a row below the screen. A journey's click still landed on the one pixel row
+  that showed, so nothing failed. The bar is now one row for every workspace,
+  and scrolls sideways only if the screen is too narrow for that.
+  `studio.spec.ts` "every workspace in the bar is on screen and answers a
+  pointer at its own place" clicks each workspace by pointer at the middle of
+  where it is drawn.
+- **Scene save refusals.** `.scene-workspace` had rows only for its header
+  and layout, so its error sat in a zero-height row under the 3D view. An
+  exact-character stand-in saved without a character appeared to do nothing.
+  The error now gets its own row, as the model and image workspaces already
+  do. `scene-setup.spec.ts` checks that nothing is drawn over the refusal.
+- **Render from blockout buttons.** `.primary.compact` and
+  `.secondary.compact` outranked the blockout rules, so the long labels stayed
+  on one line, spilled over their padding, and the buttons were 36 px tall.
+  The rules now outrank them. The blockout journey checks for labels wider
+  than their buttons and for buttons under 44 px, with two engines chosen and
+  with an older still.
+
+Seen and left as they are (older design choices, not faults in this work):
+
+- Workspaces replace the address rather than adding a history entry
+  (`showRoute`), so the browser's Back button leaves the studio instead of
+  stepping back a workspace.
+- Sounds opens with "No sound list is chosen yet" in the error style before
+  any list has been chosen.
+
+## Agents can propose the cast (2026-12-10)
+
+- `propose_scene_blockout` person items take `identityMode`,
+  `characterReferenceId`, and `wardrobeReferenceId`. `SceneBlockoutService`
+  checks them with `SceneService.ValidatePlaceholder`, the rule a scene save
+  uses. It checks the named authorities against this project, as a save does,
+  and stores them through `SceneService.CastColumns`, so only non-default
+  values are kept. A cast on a box, a card, a library match, or an item with
+  no shape is refused rather than dropped. Refusals:
+  - `invalid_placeholder` for a bad cast;
+  - `cast_not_found` for an authority this project does not hold.
+
+  Either way, nothing is staged.
+- Migration `20261210-blockout-plan-cast-v29` adds the three nullable columns
+  to `SceneBlockoutItems`. Plans made before it come back uncast. A working
+  package carries the columns as it carries the rest of each plan item.
+- Build copies the cast to each person it makes. A plan whose cast names an
+  authority that has left the project builds nothing, and stays Pending.
+- The plan review in the Scene workspace names each planned person's cast in
+  the words the object list uses (`describeCast`).
+- `get_director_context` adds:
+  - a `cast` for each object: who a person is and what it wears, by id and
+    name, or whether a card is a plate or replaced; null for a model or a
+    plain shape;
+  - `castAuthorities`: the project's Character, Wardrobe, and Role
+    authorities, up to 40, to cast from.
+
+  `contextVersion` stays 1; both are additions.
+- No tool renders or generates. The registration test pins the tool list and
+  the widened item schema. Actual-host (H) evidence is still owed; the
+  journeys use the WebMCP shim.
+
+## Render from blockout (2026-12-10)
+
+- `POST /api/scene-stills/{bindingId}/render-from-blockout` with
+  `{expectedShotVersion, adapterId}` freezes a Draft manifest from one scene
+  still (`SceneBlockoutRenderService`). It only prepares; the ordinary
+  preflight and dispatch start the engine, and the ordinary import adds the
+  result as an unratified working candidate. The engines are the three that
+  Regenerate from feedback offers (decision D4): `comfyui-fast-draft`,
+  `openai-gpt-image`, and `codex-imagegen`.
+- The manifest goes through `StudioRepository.PrepareManifestAsync` with a
+  `SceneBlockoutSource`. In that path:
+  - The composition is the binding's still, and it is never a current-frame
+    edit.
+  - The sketch is not an input.
+  - The blocking contract is the one `SceneBlockingService` derives from the
+    frozen snapshot.
+  - The still's cast comes first in source order: each framed person's
+    character, then what it wears. The shot's own references follow.
+  - Comment pins are not carried.
+  - A `sceneBlockout` object freezes the binding, snapshot hash, scene and
+    version, still asset, cast, and the chosen engine.
+
+  Every other manifest serialises exactly as before, so existing hashes are
+  unchanged. The engine is part of the hash, so a second engine on the same
+  still is a second manifest, while identical inputs still give back the
+  first.
+- The orchestrator refuses to dispatch a blockout manifest to any engine but
+  the one it was frozen for, and preflight shows that as a blocking check.
+- For a blockout manifest, the orchestrator adds `SceneBlockoutWording`:
+  - `Composition` to the prompt, in place of the sketch's "rough blocking
+    guide".
+  - `IsSceneBlockout` to the adapter context. GPT Image and Codex then label
+    image 1 a **3D blocking guide**, not the current visual base, and
+    ComfyUI's synthesis contract uses the blockout base rule.
+- The engines bind references in the planner's usual order: style, then
+  characters, then clothing, within each engine's capacity. "Cast-first" is
+  the manifest's source order, which decides the order within a category.
+  References past an engine's capacity travel as text with the planner's
+  reason.
+- `GET /api/scene-stills/{bindingId}/render-plan` reports, without preparing
+  anything:
+  - each engine's readiness and its reference capacity;
+  - which references would go as images and which as text, through the same
+    planner and workflow choice as preflight
+    (`GenerationPreflightService.PlanCompositionReferencesAsync`);
+  - the scene's current version, so a still older than its scene is
+    reported.
+- In the shot inspector, **What the generator will be told** now ends with an
+  engine choice, what the chosen engine would receive, why an unavailable
+  engine cannot start, and **Render from blockout with …**. A still older
+  than its scene says so, and **Open the scene to render a new still** opens
+  that scene: `SceneWorkspace` takes an `initialSceneId`. Rendering never
+  mixes the newer scene with the older still.
+- The artist's look and judgement (V) and live canaries (L) are still owed;
+  see [blockout-to-frame.md](goals/blockout-to-frame.md).
+
+## Blocking contract from a scene still (2026-12-10)
+
+- `GET /api/scene-stills/{bindingId}/blocking` says where each object of a
+  scene still sits in the frame and what a render from it is told
+  (`SceneBlockingService`). It reads only the binding's frozen snapshot, so a
+  later scene edit never reaches an older still, and it starts no job,
+  manifest, or candidate. Another project's still is not found.
+- `SceneFraming` is the service's copy of the viewport's geometry: the orbit
+  camera, three.js's XYZ turns, near-plane cutting, and each pose's measured
+  bounds. `fixtures/scene-blocking/projection.json` holds both sides to the
+  same numbers: `unit/sceneBlocking.test.ts` checks it against three.js and
+  the figure the viewport draws, and `SceneBlockingTests` checks the service
+  against it. Change the viewport camera or the figure and both fail until the
+  fixture and `SceneFraming` agree again.
+- Each object gets its framed centre and size, the frame edges that cut it,
+  and "camera" when part of it is behind the lens. A person also gets its
+  pose, a Sketch facing from its turn relative to the camera (the viewer's
+  left and right), whether the whole figure is in frame, and its cast. A
+  prone figure's facing is where its head points. Floors are listed as the
+  ground. Objects behind the camera or beside the frame are left out with the
+  reason. A library model is framed by its profile bounds; one whose model is
+  gone is left out. An object that moves is described at its saved place,
+  and the text says to follow the picture where they differ.
+- The contract text keeps the Sketch contract's shape, and its identity and
+  clothing words come from `BlockingCast.IdentityDirection` and
+  `ClothingDirection`, which Sketch now uses too.
+  `SketchBlockingContractTests` pins Sketch's text byte for byte. Names come
+  from the project's authorities when it is read; B03 freezes them into the
+  manifest.
+- `GET /api/shots/{shotId}/scene-stills` lists a shot's stills, newest first.
+  The shot inspector's Intent tab shows **What the generator will be told**
+  for the newest, with a choice when there are several: one line per object,
+  what was left out, and the exact words. Render from blockout (above) uses
+  it.
+
+## Cast stand-ins (2026-12-10)
+
+- A person stand-in can be cast with the Sketch blocker's vocabulary:
+  **Identity** (Unique person, Exact character, or Anonymous), **Character**
+  (exact character only), and **Appearance / role**. An image card is either
+  kept as the background plate (the default) or marked **Replace**. The
+  controls sit under the pose in the scene inspector; the object list and the
+  placement note say who a figure is cast as.
+- `ScenePlaceholderSummary` gains optional `IdentityMode`,
+  `CharacterReferenceId`, `WardrobeReferenceId`, and `CardRole`, each left out
+  of JSON when null. Only non-default values are stored
+  (`SceneService.CastColumns`): an uncast person and a plate card serialise
+  exactly as before, so earlier frozen snapshots are unchanged. Switching a
+  figure away from Exact character drops its character.
+- `BlockingCast.Validate` is the one identity rule for Sketch blockers and
+  scene stand-ins. A scene save also refuses an authority the active project
+  does not hold, cast on anything but a person, and a card role on anything but
+  a card.
+- Schema: `20261210-stand-in-cast-v28` adds four nullable `SceneInstances`
+  columns, with a pre-migration backup.
+- Casting changes nothing a render does yet. B02 turns it into the blocking
+  contract a render from the blockout is told (see above).
+
+## Working packages carry authorities (2026-12-10)
+
+- The export has always written a project's characters, wardrobe, and other
+  authorities as `authorities` and `authorityVersions`, but the import read
+  `references` and `referenceVersions`. The empty defaults also passed the
+  completeness check, so every imported project silently had no authorities
+  while its shots, sketches, and cast still named them. The import now reads
+  the names the export writes, keeping each authority's id, history, and
+  picture (remapped to the new project's copy).
+- Regression: `PortableProjectTests.AWorkingPackageCarriesTheProjectsAuthoritiesWithTheirHistoryAndPictures`,
+  which failed on the old import with an empty authority list.
+- A project imported before this fix has no authorities. Importing its original
+  package again brings them.
+
+## Stacked lanes and a stereo mix (2026-11-02)
+
+Laying real sound design on the Effects lane exposed two Sequence defects.
+
+**Overlapping clips covered each other.** A lane drew every clip on one row,
+so an ambience bed under spot effects hid them and their labels overprinted.
+`timelineLanes.ts` now gives each clip the first row where it clears what is
+already drawn there (judged on the drawn width, since short clips are drawn at
+least 3% wide), and a lane grows a row only when nothing fits. The timeline
+grid gives a stacked lane height in proportion to its rows, with a floor of
+46 px plus 18 px a row so a three-row lane still fits at 1024×768; if many rows
+ever outgrow the screen, the grid scrolls instead of clipping lanes. Short
+rows drop the "Media · volume" line.
+
+**The mix's channels depended on clip order.** FFmpeg's `amix` takes its
+layout from its first input, and the mix orders inputs by start frame, so a
+mono line that started first folded stereo music and effects to mono. Every
+clip is now converted to stereo before mixing, which the WAV export and Export
+film share. A mono clip plays centred, 3 dB down in each channel, as it already
+did beside a stereo clip. A project whose clips are all mono now gets a stereo
+mix with the same measured loudness, which plays about 3 dB quieter than the
+old mono file did on a player that copies mono to both speakers. Export film's
+loudness normalization measures the new stereo mix at its target.
+
+Evidence: unit tests for the row assignment, including this film's eight
+effects; `FilmExportTests.FfmpegMixStaysStereoWhenAMonoLineStartsFirst`
+(a mono line at frame 0 measures 3 dB down in both channels and a left-only
+effect stays left); a Playwright journey that lays a bed and a spot effect over
+it, checks that neither covers the other, and opens each by click on desktop
+Chromium and by tap on iPad WebKit. Removing the stereo conversion made the mix
+mono and failed the FFmpeg test; drawing every clip on one row failed the
+journey on both devices. In the real app the Skychasers film's eight effects sit
+on three rows with no overlap (49 px rows at 1440×960, 24 px at 1024×768 with
+Music still 46 px and nothing scrolling), and its mix came out unchanged (no
+sample differed by more than -97 dBFS). The full browser suite passed (214, with
+6 desktop-only skips) and the backend suite 433 of 433.
+
+## Effects lane (2026-11-02)
+
+The Sequence had Dialogue, Voice and Music lanes only, so sound design (wind,
+a fire, a silence before a blast) had to be mixed outside the app. The
+timeline now has an **Effects** lane (`TimelineTrackKind.Effects`, stored as
+the track name like the others, so no schema change). An effect is an
+ordinary placed audio clip: it plays in the Sequence, is mixed into the WAV
+export and Export film, is never captioned, cannot cite a voice profile, and
+never reaches image or video generation. Production export treats a placed
+effect cue with no audio like a music cue with no audio, as a blocker.
+
+Evidence: two `FilmExportTests`. One shows the lane, captions and the
+production blocker. The other renders a film with real FFmpeg: an effect
+placed at frame 24 is silent before 1.0 s and plays from its frame, and the
+film has no subtitle stream. Dropping the blocker, captioning effects, or
+leaving effects out of the film mix each failed a test. A Playwright journey
+adds an effect with real audio through the clip dialog, sees it on its own
+lane, reloads, and reopens it, in desktop Chromium and iPad WebKit. In the
+real app at 1024×768 the fifth lane squeezed Music to 40 px, so the picture
+row now gives way first (at least 64 px) and every audio lane keeps at least
+46 px; all four measured 55 px there. The full browser suite passed (212, with
+6 desktop-only skips) and the backend suite 432 of 432 on a second run; the
+first run, made while the browser suite loaded the machine, had one failure
+that was not captured and did not recur.
+
+## Max takes delivered in Rec.709 (2026-11-02)
+
+No real H3 Max take could be approved in a Rec.709 project. ComfyUI's
+`SaveVideo` node converts frames to YUV with BT.601 and writes no colour tags,
+and approval requires tagged, limited-range BT.709. The Max import checked
+size, rate and frame count but not colour, and the API tests' probe accepts
+every file, so the refusal appeared only at Approve, after the render.
+
+A Max take for a Rec.709 project that is not already tagged BT.709 is now
+converted once on import (`FfmpegVideoDeliveryConverter`): read with the matrix
+it was written with (BT.601 limited when untagged), converted to BT.709,
+tagged in the stream, and probed against the full delivery contract before it
+becomes the shot's production take. The provider's file stays in the asset
+store, and a `VideoConvertedForDelivery` audit event names both assets. A take
+already tagged BT.709 is left as it is, and a failed conversion fails the job.
+
+Evidence: `MaxDeliveryConformTests` runs a Max promotion through the worker
+with real FFmpeg (skipped, not passed, without it). An untagged BT.601 take
+becomes tagged BT.709 with its frame count and colour intact and can be
+approved. Converting by re-tagging alone shifted the test green from 32,192,64
+to 20,169,60 and failed it. The backend suite passed 430 of 430. In an isolated
+app against the stand-in ComfyUI writing untagged BT.601, a 1920×1080 Max take
+of 48 frames was converted, approved, and matched the provider's colours within
+five levels at four sample points.
+
+## Export film (2026-11-02)
+
+Finishing the Skychasers film needed scripts outside the app to cut the takes
+together with the mix, fades, loudness and captions. The Sequence now has
+**Export film**: a durable `Film` job (`FilmExportService`, run by the worker,
+recovered after a restart, retried from its frozen packet) that renders one
+H.264/AAC MP4 at the project's delivery size, frame rate and exact frame count.
+
+- Each shot uses its Max production take, else its latest video take, else
+  its current image held, else black. The dialog lists which before anything
+  is rendered, and the job records it.
+- The packet freezes asset ids and content hashes, clip placements and caption
+  text; a changed asset fails the render rather than substituting.
+- `FfmpegFilmEncoder` covers and centre-crops every shot, conforms the frame
+  rate, holds a short take's last frame, applies the shared editorial mix
+  (`AudioMasteringService.RenderMixAsync`) with two-pass linear loudness to
+  -16 LUFS, optional fades, and a soft English `mov_text` track from the
+  Dialogue and Voice clips' text. BT.709 projects are tagged in the stream.
+- The result is probed against the delivery contract before it is imported as
+  a video asset. Video is rate-capped at 12 Mb/s, which bounds a film to about
+  five minutes under the asset store's media limit; longer cuts are refused.
+
+Evidence: nine `FilmExportTests`, including an end-to-end render with real
+FFmpeg (exact 120 frames, BT.709, audio and subtitle streams) that is skipped,
+not passed, where FFmpeg is absent. Removing the last-frame hold failed both
+the argument test and the real render. A Playwright journey covers the dialog
+in desktop Chromium and iPad WebKit. In the built app against the stand-in
+ComfyUI, a three-shot cut (two stills, one H3 take, score and two dialogue
+lines) rendered to exactly 360 frames at 1920×1080, -16.4 LUFS, with both
+caption cues. Not covered: effects lane, titles, grading.
+
+A later real-app pass (isolated app, stand-in ComfyUI, five shots covering
+every source: still, current H3 take, approved Max take, a take made stale by
+a newer still, and no picture) drove the dialog in the app and on iPad-sized
+WebKit. The film was exactly 384 frames at 1920×1080 with BT.709, both caption
+cues at the right times and -16.3 LUFS. Each shot showed its expected picture,
+and the stale take's newer still was used. With the options off, the film had
+no subtitle track, no fade in and an unnormalized mix. A double click and two
+simultaneous requests each made one job. Killing the app mid-encode left
+FFmpeg running on as an orphan, still writing the attempt's file. Each attempt
+now writes to its own folder and clears an interrupted attempt's folder, and
+the loudness pass is killed on cancel like the encode. The killed render was
+reclaimed when its five-minute lease expired (the shared rule for every job
+type) and completed. Until then it showed as still rendering.
+
+Follow-ups from that pass:
+- Startup recovery for shot, asset-image, audio and film jobs treats a lease
+  as abandoned once the Framewright process on this workstation that took it
+  has exited (`GenerationJobLeaseService.IsAbandoned`). An unreadable owner, or
+  one from another workstation, still waits for the lease. In the isolated app,
+  a render killed mid-encode resumed at the next start and finished in seconds.
+  Model jobs are unchanged.
+- The dialog remembers its options per project in browser storage. Films are
+  numbered ("film 3"), so renders in the same minute are told apart.
+- The Sequence header fits at every width. The title shortens with an
+  ellipsis, the audio policy note hides below 1320 px, and Mix WAV, Voice
+  profiles and Music library become icons below 1180 px. Measured in the real
+  app at iPad Pro 11 portrait and landscape (WebKit), 1024 px Chromium and a
+  390 px phone. Before this, Add audio was off screen at 834 px and 1024 px.
+- FFmpeg and FFprobe lookup is shared (`MediaTools`).
+- The 12 moderate `npm audit` advisories are one `minimatch` issue reached
+  only through ESLint (development tooling). npm's fix downgrades ESLint, so
+  it is left as is.
+
+## ComfyUI and H3 live feedback (2026-11-01)
+
+Found while making a short film end to end: an H3 Max render sat at "Rendering
+in ComfyUI 62%" for an hour while ComfyUI thrashed a partly offloaded model;
+pressing Promote to Max after it failed answered 409; and a missing model file
+only ever showed up as a failed job quoting ComfyUI's JSON.
+
+- **Live progress.** ComfyUI image and video jobs now show the node stage and
+  sampler step from ComfyUI's websocket, heard under the job's own client id
+  (`framewright-{jobId}`), with time left from the median of recent steps.
+- **Stall warning.** A running prompt that reports nothing for
+  `StallWarningSeconds` (600) carries a job `Warning` (schema v25,
+  `20261101-job-warnings-v25`, with a pre-migration backup). The frame, the
+  inspector, the shot card and, away from that shot, the dock show it in amber
+  with what to do. The job keeps waiting; nothing in ComfyUI is touched.
+- **Install check.** Production setup's Test connection and the video
+  preflight ask `/object_info` whether each configured workflow's node types and
+  loader model files exist, naming a missing file with its `models/` folder. A
+  blocked video packet offers Check again instead of a Generate that would fail.
+- **Plain rejections.** A `/prompt` refusal names the missing model file and
+  folder, or the missing node, leading with the file so the clamped failure dock
+  shows it.
+- **Promote after a failed Max** retries the same frozen packet (attempt 2, with
+  lineage); pressing it while a Max render is underway returns that job.
+- A built app dispatches its own copy of the workflow files beside the
+  binaries; preflight and the install check now recognise an identical copy as
+  the library entry, so "Workflow contract is valid" and workflow names return
+  in that layout.
+- **Camera-move endpoints.** Create Last Frame can also move the camera across
+  the live image: push in, pull back, truck left or right, crane up or down.
+  The browser crops delivery-shaped windows at the source resolution and
+  uploads them; `POST /api/shots/{id}/video-endpoints/camera-move` adds them as
+  working revisions beside the live frame and binds Start and Last Frame in one
+  change (audited as `VideoEndpointsCameraMove`). Nothing is generated, the
+  live frame is untouched, and the next video brief opens with the matching
+  move. This replaces the out-of-app crop script used for the film's lateral
+  dolly, the fix for a shot H3 had turned into a push-in.
+
+Evidence, on `feat/video-pipeline-ux` from main `e672d03`: 20 new backend tests
+(`ComfyUiLiveFeedbackTests`, `CameraMoveEndpointTests`, one in
+`WorkflowLibraryTests`) including a real websocket and `/object_info` against a
+loopback stand-in, the v25 old-schema upgrade, the promote-retry API path and
+the camera-move endpoint; sabotage of the promotion dispatch, the
+status-broadcast filter, the model-file match, the median estimate and the
+start-window binding each failed its test. Six window-geometry unit tests and
+three Playwright journeys pass in desktop Chromium and iPad WebKit. A real-app
+journey ran the built app with an isolated data root against a stand-in ComfyUI
+on another port (labelled, ffmpeg-rendered clips; no GPU, no real ComfyUI):
+install list with one missing file, blocked then re-checked video preflight, a
+stalled Low render warning and recovering, a failed Max retried by pressing
+Promote again and passing the 1920×1080/24 fps/48-frame delivery probe, a
+one-click draft refused with the plain-language message, and truck-right
+endpoints cut from the film's SH-040 frame feeding the video dialog. The full
+`scripts/verify.ps1` gate passed. Not run: a live H3 render against the
+workstation's ComfyUI (not authorized for this pass), and human review of the
+amber states and camera-move stage on a physical tablet.
+
+## Offline reviewed-sequence delivery and audio padding (2026-10-10)
+
+`tools/media/assemble_sequence.py` adds a small offline utility for combining
+existing hash-bound PNG frame directories, video frame ranges, stills and recorded
+WAV clips. It preserves an independent picture master and exact-length 24-bit PCM
+mix, writes an H.264/AAC delivery, checks decoded frames/format/duration and samples
+each shot from the actual movie into a contact sheet. Source media, application
+projects and artistic approval state are untouched. Production-specific profiles
+stay outside this repository; this is not a new Sequence UI or provider route.
+See `tools/media/README.md` for the schema, CLI and focused checks.
+
+The existing `AudioMasteringService` now pads its longest input mix to the sequence
+length before trimming. A real FFmpeg fixture proved the former early-end defect
+and a 60-second padded output; existing offset/trim/volume/limiter policy is retained.
+
+Work was isolated in a normal branch from main `e913ed9`, in an independent clone.
+The artist checkout on `feat/blockout-person-card` at `d45d747` stayed unchanged.
+A transient execution transport disconnect occurred before cloning and recovered
+without setup changes, process termination or job restarts. Nine focused fixture
+tests pass with Python 3.12.7/Pillow 10.4.0/FFmpeg 8.0.1. An additional retained
+160 x 90 fixture uses the intended 16-shot timing: its final movie decodes to
+1,440 frames at 24 fps/60 seconds, with 2,880,000 stereo 48 kHz PCM samples,
+AAC audio and all 16 contact-sheet samples.
+
+Repository verification passed source checks (40 frontend tests), production
+bundle, release-content audit, locked restore, warning-free Release build,
+382 backend tests, script/worker safety contracts and vulnerability inspection.
+The first browser launch rejected this run's incorrectly named stop sentinel;
+only the environment was corrected. The full isolated browser run then recorded
+196 passes, six existing skips and two tablet failures: image-card still review
+timed out, and a mocked image-job response was disposed. Both unchanged tests
+passed in a fresh targeted retry without source or assertion changes. An initial
+npm selector-forwarding failure was corrected by using the local Node/Playwright
+CLI. The failed runs and traces remain in this clone's ignored `.tmp` evidence;
+this is not a clean single-run full-gate pass or proof of a baseline regression.
+
+This increment is implemented and contract-tested as an offline utility. The
+actual production frames, full-HD delivery/playback, Unreal use and human visual
+acceptance remain separate checks. These fixtures do not establish a shipped UI
+workflow or artistic acceptance.
+
 ## Portable package and double-click launcher (2026-09-24)
 
 - `src/Framewright.Launcher` publishes **Framewright Studio.exe**, a trimmed
@@ -69,7 +765,9 @@ camera. Migrations v22 and v23 add `SceneInstances.PlaceholderPose` and
 `SceneInstances.PlaceholderImageAssetId`; package import remaps the card's
 image. Non-person, non-card stand-ins serialise without the new fields, so
 their frozen snapshots are unchanged. The ideas were borrowed from ArtCraft's
-scene tools; no ArtCraft code is used, because its licence forbids that use.
+scene tools; no ArtCraft code is used. At the time its licence forbade that
+use; it has been MIT OR Apache-2.0 since 2026-10-10 (see
+[blockout-to-frame.md](goals/blockout-to-frame.md)).
 Evidence, sabotage checks, and limits are in
 [the goal ledger](goals/scene-setup-kit.md). Not covered: background removal
 and human acceptance of how the figure looks.
@@ -175,9 +873,9 @@ ComfyUI is an external service. Its workflows are supplied by an explicit filesy
 7. Edit the shot's authority packet and literal rules directly in the inspector. Attached references can be added or removed. On desktop, grab **Drag pin to frame** and drop it directly on the intended face, prop, wardrobe area, or region; the frame highlights as a live drop target and the resulting instruction cites the normalized location and exact authority version. Tapping the same control retains the keyboard/touch-safe click-to-place path. A reference card lists every spatial note, exact cited version, and normalized location, with a direct resolve action. Reference placements are labeled as such in Review rather than appearing as anonymous feedback. Removing an authority resolves its current-version spatial pins so stale guidance cannot survive invisibly. Rule edits use explicit Save/Reset actions, and editing either contract on a ratified shot preserves the ratified authority while opening a new working sketch version.
 8. Place version-bound comment pins and durable drawn markup, in the ordinary workspace or in full-view director mode. Switching candidates swaps the image, comments, and markup together; archived drafts are read-only until promoted, so feedback cannot silently land on the wrong revision. Intent, reference, rule, Codex, and edit-dialog controls are also locked while an archived candidate is displayed, preventing a live contract from being edited under an old image. The inline candidate bar exposes **Compare to latest**, **Promote draft**, and **Delete draft** without requiring a workspace change. **Regenerate from feedback** presents three explicit engines: the selected ComfyUI workflow for the fast local route, Codex ImageGen for a ChatGPT-authenticated MCP handoff, and an optional direct OpenAI API lane. Every lane freezes the current candidate (or temporary markup composite), pinned notes, exact authorities, and constraints; none silently substitutes the original sketch. Codex directing advice has a **Make these changes** action that opens the same reviewable revision surface. Promotion copies an earlier image forward as a new working head without rewriting either historical revision; deletion is limited to non-current, non-ratified attempts. Resolve notes and ratify the exact current candidate.
 9. Promote a ratified draft to a precision final. A ratified final with a real image asset can freeze a visual-only video packet.
-10. Reorder named shot slots on the sequence timeline. Add dialogue, voice, and music clips as separate durable records.
+10. Reorder named shot slots on the sequence timeline. Add dialogue, voice, effects, and music clips as separate durable records.
 11. Attach recorded audio or synthesize a saved Voice clip through a protected preset-voice route. Review playback and decoded waveform evidence. Browser decoding is capped at 8 MB per source; larger media keeps streaming playback and uses an explicitly labeled guide waveform rather than consuming unbounded browser memory.
-12. Export a production package and, when FFmpeg is available and media exists, a separate 48 kHz/24-bit WAV editorial mix.
+12. Export a production package and, when FFmpeg is available and media exists, a separate 48 kHz/24-bit WAV editorial mix, or render the whole cut as one finished MP4 with **Export film**.
 
 Production packages are assembled into a delete-on-close temporary file rather than a process-wide memory buffer, so real video assets do not multiply application memory use during export.
 
@@ -189,7 +887,7 @@ The UI uses five persistent rail workspaces plus a focused authority workspace:
 - **Assets:** one searchable media pool for images, music/audio, video takes, 3D models, and authority canon; manual collections, smart views, editable metadata, non-destructive archive, and explicit shot placements; image creation enters the existing sketch/approval route and music enters the existing separate audio workflow. A self-contained GLB imports through its own validated route and opens an isolated model inspection surface with an orbiting camera, geometry and material statistics, and scene-space dimensions measured from the stored bytes; the supported subset and its resource ceilings are recorded in `docs/3D_CONVENTIONS.md`. A model is a reusable library record: it carries a revision stack where each revision keeps its own file, measurements, and materials, plus editable name, tags, notes, provenance, and a non-destructive archive, all of which survive a restart. A revision must be the same kind of asset it revises. Models are not shot placements yet.
 - **Authority:** focused image/version stack and inspector entered from Board or Assets; it reuses the same image lab as shots and assets, but opens with the selected immutable revision as the explicit source. The source image is full-strength and always included; drawing is an optional edit layer rather than a blank prerequisite.
 - **Shot:** image/sketch canvas, poseable blocking layer, shot inspector, exact authority packet, comments, markup, generation actions.
-- **Scene:** small editable scenes of distinct instances, each pinned to an exact model revision or drawn as explicit stand-in geometry (including a posable person and image cards), with an orbit camera and basic key/ambient lighting. Two instances of one model move independently; placement is numeric or by handles on the selected object, and dragging empty space orbits the camera rather than moving anything. A scene saves as one unit against the version it was read at, so a stale save is refused instead of overwriting newer work. An instance whose model is unavailable draws as a placeholder and keeps its identity, and removing an instance never touches the library asset.
+- **Scene:** small editable scenes of distinct instances, each pinned to an exact model revision or drawn as explicit stand-in geometry (including a posable person that can be cast as a character, and image cards), with an orbit camera and basic key/ambient lighting. Two instances of one model move independently; placement is numeric or by handles on the selected object, and dragging empty space orbits the camera rather than moving anything. A scene saves as one unit against the version it was read at, so a stale save is refused instead of overwriting newer work. An instance whose model is unavailable draws as a placeholder and keeps its identity, and removing an instance never touches the library asset.
 - **Model generation:** a reference image can be frozen into a model-generation request and queued as durable owned work that survives leaving the screen. The Reference Asset Compiler does the work behind one typed gateway; a missing capability blocks before submission, an uncommissioned route refuses while still reporting what it could do, an interrupted run is reconciled or rerun out loud, a stale source is labelled rather than rejected, and a duplicate delivery produces no second model. Generated models enter the library through the same validated gate imported ones do.
 - **Motion:** a clip is read from a model's own file and bound to a scene object, with that object's own trim, speed, loop, playback position, and root-motion policy, so two characters can share one clip and play it differently. A mismatched skeleton or an impossible trim is refused before anything plays, and root motion reaches the scene exactly once. A rigid part turns about a pivot declared in its own space, with no skeleton. Playback draws; only a save writes.
 - **Rigs:** a model's skeleton, bind data, and skin weights are read from the stored bytes. A rig is called animation-ready only when it matches the one documented humanoid profile and passes every check; a skeleton named anything else is an unknown skeleton, and a static prop simply has no skeleton. A rig can be posed for inspection, which is calculated from the file and stored nowhere.
@@ -198,7 +896,7 @@ The UI uses five persistent rail workspaces plus a focused authority workspace:
 - **Director mode:** a full-view state of the Shot workspace, not a separate screen. The rails, context bar, version rail, inspector, and video endpoint strip step aside so the frame takes the whole workstation at the exact delivery aspect; the tools, candidate review bar, Compare, and Exit stay in reach. Because only the shell restyles, the displayed revision, pins, unsaved markup, and unsaved inspector drafts survive entering and leaving it. Escape leaves full view once any modal on top has had its own press, and leaving the Shot workspace always leaves full view. Browser tools read the same state: `get_director_context` reports the exact revision on screen with a state token, and `observe_current_frame` resolves that revision's picture only while the token still matches, so an agent can never describe one frame while looking at another. Both are read-only and neither opens a panel by itself. A browser agent can also stage a bounded edit proposal against the context it read, naming the pinned notes it targets and the shot rules it preserves; the artist rejects it, or accepts and applies it once into the ordinary revision surface. Applying records a single application, refuses a shot that has moved on, and authorizes no provider - the existing Generate action still does that.
 - **Authority library:** a project-local working shelf plus a searchable global vault. Importing creates an immutable, provenance-linked project copy; only local copies are offered to shots. Promoting into the global vault is explicit so experimental assets cannot pollute every project.
 - **Review:** version comparison, continuity preflight, feedback disposition, ratification gate.
-- **Sequence:** picture slots, playhead, durable dialogue/voice/music lanes, playback, shot reorder, package/mix export.
+- **Sequence:** picture slots, playhead, durable dialogue/voice/effects/music lanes, playback, shot reorder, package/mix export.
 
 Production UI rules already enforced:
 
@@ -257,7 +955,7 @@ Persisted entities include:
 - `AssetCollectionRecord`: project-scoped manual bin name, color, and sort order; deleting an empty collection never deletes media.
 - `AssetPlacementRecord`: unique asset/shot/role attachment for image guides, video takes, and audio cues.
 - `CommentRecord`: normalized pin geometry bound to a shot version, optionally citing an exact reference ID and authority version for spatial reference placement.
-- `TimelineClipRecord`: separate dialogue/voice/music timing, trim, volume, text, audio asset, and voice profile.
+- `TimelineClipRecord`: separate dialogue/voice/effects/music timing, trim, volume, text, audio asset, and voice profile.
 - `VoiceProfileRecord`: preset or consented-clone provider identity, linked Character authority, approved sample asset, and consent attestation, never credentials.
 
 Concurrency tokens prevent stale project, shot, sketch, markup, and timeline edits from overwriting newer work.
@@ -296,6 +994,10 @@ The application includes separate still and H3 video adapters. A route is dispat
 - placeholders required by the route resolve.
 
 The adapter appends its work to the shared queue, reports the real number of running and pending jobs ahead, uploads only manifest-owned inputs, polls only its returned prompt ID, and downloads only that prompt's output. It never clears, interrupts, reorders, cancels, or harvests other work. Control JSON is capped at 5 MB, and provider media is streamed through a bounded delete-on-close file instead of being accumulated in memory: 25 MB for images and 500 MB for video.
+
+While a prompt runs, the adapter listens on ComfyUI's websocket under a client id derived from the Framewright job (`framewright-{jobId}`), so it hears its own prompt's node and sampler-step reports and nothing else, including after a Framewright restart. The phase reads, for example, `Sampling · step 12 of 32 · about 2 min left`; time left comes from the last few steps only. If a running prompt reports nothing for `Integrations:ComfyUi:StallWarningSeconds` (default 600), the job carries a `Warning` (schema v25) that the dock and the frame show in amber with what to do; the job keeps waiting and ComfyUI is not touched. The listener only receives, discards preview frames, reconnects quietly, and can be switched off with `Integrations:ComfyUi:LiveProgress=false`, leaving queue-position progress.
+
+`POST /api/setup/comfyui/test` and the video preflight ask `/object_info/{node}` whether ComfyUI has every node type and loader model file the configured workflow files select (`ComfyUiInstallCheck`). A `/prompt` refusal is translated into the missing file and its `models/` folder or the missing node. Pressing Promote to Max again after a Max attempt failed retries that same frozen packet (append-only, attempt 2 and onward) instead of answering 409; a Max render already underway is returned rather than duplicated.
 
 ### OpenAI GPT Image
 
@@ -467,7 +1169,7 @@ No agent should commission or probe the active Skychasers render environment wit
 ## 15. Known limitations and next product decisions
 
 - Built-in continuity is deterministic metadata evidence plus human visual review, not vision-model inspection.
-- Final picture/audio mux and delivery transcodes are intentionally left to the existing video/NLE lane; the app exports production evidence and a separate WAV mix.
+- **Export film** renders a review or delivery MP4 of the cut (H.264/AAC at the project format). Grading, transitions other than the overall fade, titles, and other delivery transcodes remain the editing application's job.
 - Automated continuity is deterministic contract evidence. It checks project aspect/dimensions, reference capacity, multi-subject prompting, and first/last-frame compatibility, but visual identity and anatomy still require the artist's eyes.
 - HTTPS tablet setup requires certificate trust on each tablet; HTTP remains an acknowledged private-LAN fallback, not a secure equivalent.
 - Consent records are attestations, not a legal-document management system. Store the primary consent artifact in the organization’s approved records system and reference it accurately.

@@ -43,8 +43,8 @@ public sealed record WorkflowValidation(
 /// reference points at a node that exists in the same file, and the models named
 /// in <c>requiredModels</c> match what the workflow actually selects.
 ///
-/// Whether the models are *installed* is a live question and lives in the
-/// preflight endpoint, which asks ComfyUI's read-only <c>/object_info</c>.
+/// Whether the models are *installed* is a live question that
+/// <see cref="ComfyUiInstallCheck"/> answers from ComfyUI's own node list.
 /// </summary>
 public sealed class WorkflowLibrary
 {
@@ -52,7 +52,8 @@ public sealed class WorkflowLibrary
     [
         "text-to-image", "sketch-to-image", "image-edit", "multi-reference",
         "text-to-video", "image-to-video", "first-frame", "last-frame-optional",
-        "text-to-audio", "lyrics-optional", "project-canvas", "separate-audio", "silent-video"
+        "text-to-audio", "lyrics-optional", "project-canvas", "separate-audio", "silent-video",
+        "cutout", "new-angle", "reference-to-video"
     ];
     private static readonly JsonSerializerOptions LibraryJson = new()
     {
@@ -69,7 +70,7 @@ public sealed class WorkflowLibrary
         "{{SEED}}", "{{DURATION_SECONDS}}", "{{LYRICS}}",
         "{{VIDEO_WIDTH}}", "{{VIDEO_HEIGHT}}", "{{VIDEO_STEPS}}",
         "{{VIDEO_OUTPUT_WIDTH}}", "{{VIDEO_OUTPUT_HEIGHT}}", "{{VIDEO_FPS}}",
-        "{{VIDEO_LENGTH}}", "{{VIDEO_FILENAME_PREFIX}}"
+        "{{VIDEO_LENGTH}}", "{{VIDEO_FILENAME_PREFIX}}", "{{REFERENCE_VIDEO}}"
     ];
 
     private readonly string root;
@@ -110,6 +111,24 @@ public sealed class WorkflowLibrary
             .ToArray();
     }
 
+    /// <summary>
+    /// The library entry for a workflow file resolved for dispatch. A built app
+    /// dispatches its own copy of the library files beside the binaries while
+    /// this index may be the repository's, so a file with the entry's name and
+    /// identical bytes is the same workflow.
+    /// </summary>
+    public WorkflowEntry? FindEntry(string workflowPath)
+    {
+        var full = Path.GetFullPath(workflowPath);
+        var entries = LoadIndex();
+        var exact = entries.FirstOrDefault(item => string.Equals(Path.GetFullPath(Path.Combine(root, item.File)), full, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null) return exact;
+        var named = entries.FirstOrDefault(item => string.Equals(Path.GetFileName(item.File), Path.GetFileName(full), StringComparison.OrdinalIgnoreCase));
+        if (named is null) return null;
+        var indexed = Path.Combine(root, named.File);
+        return File.Exists(indexed) && File.Exists(full) && File.ReadAllBytes(indexed).AsSpan().SequenceEqual(File.ReadAllBytes(full)) ? named : null;
+    }
+
     public IReadOnlyList<WorkflowValidation> ValidateAll()
         => LoadIndex().Select(Validate).ToArray();
 
@@ -143,9 +162,12 @@ public sealed class WorkflowLibrary
             problems.Add($"maxReferenceImages declares {entry.MaxReferenceImages}, but the workflow only has {declaredReferenceSlots} reference placeholders.");
         if (capabilities.Contains("multi-reference", StringComparer.Ordinal) && entry.MaxReferenceImages < 2)
             problems.Add("The multi-reference capability requires at least two declared reference image slots.");
-        if (capabilities.Any(capability => capability is "sketch-to-image" or "image-edit" or "image-to-video" or "first-frame")
+        if (capabilities.Any(capability => capability is "sketch-to-image" or "image-edit" or "image-to-video" or "first-frame" or "cutout" or "new-angle")
             && !raw.Contains("{{INPUT_IMAGE}}", StringComparison.Ordinal))
             problems.Add("This image-guided capability requires {{INPUT_IMAGE}}.");
+        if (capabilities.Contains("reference-to-video", StringComparer.Ordinal)
+            && (!raw.Contains("{{REFERENCE_VIDEO}}", StringComparison.Ordinal) || !raw.Contains("{{INPUT_IMAGE}}", StringComparison.Ordinal)))
+            problems.Add("The reference-to-video capability requires {{REFERENCE_VIDEO}} and {{INPUT_IMAGE}}.");
         if (capabilities.Contains("last-frame-optional", StringComparer.Ordinal)
             && !raw.Contains("{{LAST_FRAME_IMAGE}}", StringComparison.Ordinal))
             problems.Add("The last-frame-optional capability requires {{LAST_FRAME_IMAGE}}.");

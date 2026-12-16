@@ -28,7 +28,11 @@
 
 ![Framewright AI storyboard shot workspace showing a generated frame, the version stack, approved first and last video frames, and the shot intent panel](docs/screenshots/framewright-shot-video-endpoints.jpg)
 
-<p align="center"><em>One shot workspace from intent and references through review, approval, and motion.</em></p>
+*The approved first and last frames sit beneath the shot. The version stack at right keeps earlier takes available for comparison.*
+
+**Try the released studio.** [Download the Windows ZIP](https://github.com/raydeStar/framewright/releases/latest), extract it, and open `Framewright Studio.exe`. Explore the sample project and open a shot to see its versions. You can do this before connecting a generation provider.
+
+The [v0.1.0 release notes](https://github.com/raydeStar/framewright/releases/tag/v0.1.0) describe the packaged build. This README also follows development on `main`, including later library-review changes.
 
 ## What is Framewright?
 
@@ -50,7 +54,7 @@ Everything runs on your machine. Projects, media, approvals, and credentials sta
 | **Director Mode** | Point at a frame or a scene object and describe what should change. A browser agent reads exactly what you are looking at and stages a proposal; you review it and apply it. Proposing never generates, saves, or approves anything. |
 | **3D scenes and previs** | Generate a static prop from a reference image, rig a humanoid, block out a scene from a reference, replace stand-ins with library models, and animate with clips and pivot motion. |
 | **Animated takes** | Render a scene still into ordinary shot review. Once it is approved, render an exact-frame animated take, or send approved frames to a first/last-frame video workflow. |
-| **Sound editorial** | Separate Dialogue, Voice, and Music lanes with sequence assembly and an independent WAV mix export, so picture and sound stay separately editable. |
+| **Sound editorial** | Separate Dialogue, Voice, Effects, and Music lanes with sequence assembly and an independent stereo WAV mix export, so picture and sound stay separately editable. Overlapping clips on a lane stack into rows. **Export film** renders the cut as one MP4 with the mix, fades, normalized loudness, and soft captions from the dialogue text. |
 | **Review and ship to a game** | Approve or send back any library asset (image, model, video, audio) with a reason, leave notes pinned to a spot, a moment, or a model view, and ship approved work to a game project as an engine-neutral bundle of files and a JSON manifest. |
 | **Local-first and recoverable** | SQLite plus content-addressed media, durable provider jobs that survive a restart, editable project export and import, and verified backups with an offline restore tool. |
 
@@ -108,7 +112,7 @@ Everything runs on your machine. Projects, media, approvals, and credentials sta
 | **Revision history**        | Version-bound notes and markup, version comparison, approval gates, and frozen generation manifests                                                               |
 | **3D scenes**               | Scene instances pinned to exact model revisions, stand-in replacement that keeps identity and placement, notes anchored on an object, and frozen scene snapshots   |
 | **Motion continuity**       | Project-locked resolution, approved versions as endpoints, optional last frames, take lineage, and encoded-video validation                                        |
-| **Sound editorial**         | Separate Dialogue, Voice, and Music lanes, plus an independent WAV mix export instead of baked-in sound                                                           |
+| **Sound editorial**         | Separate Dialogue, Voice, Effects, and Music lanes, plus an independent WAV mix export instead of baked-in sound, and a finished MP4 from **Export film**                  |
 | **Operational recovery**    | Durable provider jobs, exact prompt ownership, restart recovery, verified backups, and atomic local installation                                                  |
 
 ## Image generation without reference roulette
@@ -144,10 +148,10 @@ Modelling, rigging, and texture work is done by the separate [Reference Asset Co
 | **Fast Draft**       | Composition loops and reference-guided working frames                     | Your existing local ComfyUI service with a validated Framewright workflow    |
 | **Codex ImageGen**   | High-fidelity generation or edits using the current shot packet           | Official Codex CLI and the workstation's ChatGPT/Codex login                 |
 | **Direct GPT Image** | Optional direct OpenAI image generation and editing (preview)             | A separate OpenAI Platform project API key                                   |
-| **Video**            | Text- or image-to-video with an approved start frame and optional last frame | Allowlisted external ComfyUI video workflow (H3)                          |
+| **Video**            | Text- or image-to-video with an approved start frame and optional last frame, generated or set up as a camera move (push in, truck, crane) across one image | Allowlisted external ComfyUI video workflow (H3)                          |
 | **3D models**        | Props from reference images, runtime preparation, and humanoid rigging    | Local [Reference Asset Compiler](docs/REFERENCE_ASSET_COMPILER.md) and Blender |
 | **Local voice**      | Character voice auditions and approved voice profiles                     | Optional authenticated native Windows worker                                 |
-| **Music**            | Editable compositions rendered to audio, kept separate from picture (preview) | Optional local [YuE2 service](docs/YUE2_MUSIC.md)                         |
+| **Music**            | Editable compositions rendered to audio, kept separate from picture (preview) | [Local CPU instruments](docs/goals/local-score.md) or [YuE2](docs/YUE2_MUSIC.md) |
 
 Every route starts switched off. Provider credentials never persist in browser storage. Codex authentication and OpenAI API authentication are deliberately separate: a ChatGPT/Codex login is not an API bearer token, and the direct OpenAI lane needs its own project key.
 
@@ -162,6 +166,27 @@ Every route starts switched off. Provider credentials never persist in browser s
 Double-click **Stop Framewright.cmd** to stop the studio. Your work lives in the `App_Data` folder beside it; to update, stop the studio and extract a newer zip over the same folder. `READ ME FIRST.txt` in the zip says the same.
 
 Video export uses FFmpeg and FFprobe on your `PATH`. 3D generation and rigging use a separately installed [Reference Asset Compiler](docs/REFERENCE_ASSET_COMPILER.md). Local voice and music need their own workers (see below).
+
+### Set up ComfyUI for generation
+
+Framewright sends image and video jobs to your own ComfyUI and ships no models. Every node its workflows use is part of ComfyUI itself, so no custom nodes are needed, but ComfyUI must be recent enough to include the MiniMax H3 nodes. Put these files in the named folders under `ComfyUI/models`; you only need the files for the routes you turn on.
+
+| File | Folder | Size (GB) | Used by |
+| --- | --- | --- | --- |
+| `qwen_image_2512_fp8_e4m3fn.safetensors` | `diffusion_models` | 19.0 | Text draft |
+| `qwen_image_edit_2511_fp8_e4m3fn.safetensors` | `diffusion_models` | 19.0 | Reference draft, sketch draft, frame edit |
+| `qwen_2.5_vl_7b_fp8_scaled.safetensors` | `text_encoders` | 8.7 | Every image route |
+| `qwen_image_vae.safetensors` | `vae` | 0.2 | Every image route |
+| `Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V1.0-bf16_ComfyUi.safetensors` | `loras/Qwen` | 1.1 | Text draft |
+| `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` | `loras/Qwen` | 0.8 | Reference draft, sketch draft |
+| `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | `diffusion_models` | 19.5 | H3 video |
+| `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` | `text_encoders` | 14.6 | H3 video |
+| `minimax_h3_video_vae_fp16.safetensors` | `vae` | 4.9 | H3 video |
+| `minimax_h3_audio_vae_fp32.safetensors` | `vae` | 0.6 | Follow blockout motion (H3, optional; the node requires it though the take is silent) |
+
+The image routes need about 49 GB and H3 video about 39 GB, plus 0.6 GB for the optional follow-motion route. **Test connection** in Production setup asks ComfyUI, read-only, whether it has every node and model file each configured workflow uses, and names any missing file with the folder it belongs in. The video preflight runs the same check before a render is sent. To use other models, see the [workflow templates](workflows/README.md).
+
+**Give H3 room on a GPU under 48 GB.** H3's models don't fit whole on a smaller card, so ComfyUI moves parts of them in and out, and it keeps some GPU memory free for the render itself. Start ComfyUI with `--reserve-vram 4` added to its launch command (in the portable build, at the end of the line in `run_nvidia_gpu.bat`). With less room, an H3 take can fill the card partway through and sit at one sampling step for many minutes, the GPU busy but drawing a fraction of its usual power. On a 24 GB card, `--reserve-vram 2` stalled two H3 Low takes, and `4` rendered the same take at ten seconds a step. Before each H3 render, the video preflight reads ComfyUI's settings (read-only) and says when the margin is too small. A render that goes quiet says "no update for N min", and after ten minutes a warning explains how to recover. Framewright never changes, stops, or restarts ComfyUI itself.
 
 From a source checkout, `.\scripts\install-local.ps1 -PublishPath <extracted folder>` installs the same package under `%LOCALAPPDATA%\Framewright`. It adds Start Menu shortcuts (Framewright, Stop Framewright, and Framewright with local voice) and applies updates atomically, keeping your work.
 
@@ -235,7 +260,7 @@ Voice inference stays native on Windows so it can use the local GPU. Setup downl
 <details>
 <summary><strong>Music setup</strong></summary>
 
-Framewright stores an editable composition and immutable ABC-backed revisions, then asks a separate local YuE2 service to render a chosen revision. See [YuE2 music setup and architecture](docs/YUE2_MUSIC.md).
+Framewright stores editable compositions and immutable revisions. Use [Local instruments](docs/goals/local-score.md) to write a lead sheet, render piano, cello and band parts on the CPU, compare level-matched takes and export MIDI and stems. The separate [YuE2 service](docs/YUE2_MUSIC.md) can render an ABC-backed revision.
 
 </details>
 
@@ -390,3 +415,5 @@ Framewright is licensed under the [MIT License](LICENSE).
   <strong>Build every shot with intention.</strong><br>
   Framewright is developed by Mark Hall and released under MIT.
 </p>
+
+[From Emberworks](https://github.com/raydeStar)

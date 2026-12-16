@@ -29,18 +29,22 @@ test.describe('browser WebMCP collaboration', () => {
     expect(registration.names).toEqual(['get_storyboard_context', 'list_storyboard_shots', 'get_shot_details', 'inspect_shot_continuity', 'get_director_context', 'search_scene_assets', 'search_project_images', 'observe_current_frame', 'propose_shot_revision', 'propose_scene_edit', 'propose_scene_blockout', 'get_generation_status'])
     expect(registration.closed).toBe(true)
     // A blockout object is closed too, and offers exactly the stand-ins the
-    // artist can place by hand: a person with one of the service's nine poses,
-    // and a card naming the project image it shows.
+    // artist can place by hand: a person with one of the service's nine poses
+    // and the cast the artist can give it, and a card naming the project image
+    // it shows.
     const blockoutItem = await page.evaluate(() => {
       const tools = (window as unknown as { __framewrightTools: Map<string, { inputSchema: { properties: { items: { items: unknown } } } }> }).__framewrightTools
       return tools.get('propose_scene_blockout')!.inputSchema.properties.items.items
     }) as { additionalProperties: boolean; required: string[]; properties: Record<string, { enum?: string[] }> }
     expect(blockoutItem.additionalProperties).toBe(false)
     expect(blockoutItem.required).toEqual(['role'])
-    expect(Object.keys(blockoutItem.properties)).toEqual(['role', 'matchAssetId', 'shape', 'size', 'pose', 'imageAssetId', 'position', 'rotation', 'scale', 'motionIntent', 'confidence', 'note'])
+    expect(Object.keys(blockoutItem.properties)).toEqual(['role', 'matchAssetId', 'shape', 'size', 'pose', 'imageAssetId', 'identityMode', 'characterReferenceId', 'wardrobeReferenceId', 'position', 'rotation', 'scale', 'motionIntent', 'confidence', 'note'])
     expect(blockoutItem.properties.shape.enum).toEqual(['Box', 'Cylinder', 'Sphere', 'Plane', 'Person', 'Card'])
     expect(blockoutItem.properties.pose.enum).toEqual(['Neutral', 'Walking', 'Running', 'Seated', 'Kneeling', 'Pointing', 'Reaching', 'Conversation', 'Prone'])
     expect(blockoutItem.properties.imageAssetId).toEqual({ type: 'string', format: 'uuid', maxLength: 36 })
+    expect(blockoutItem.properties.identityMode).toEqual({ type: 'string', enum: ['Unique person', 'Exact character', 'Anonymous'] })
+    expect(blockoutItem.properties.characterReferenceId).toEqual({ type: 'string', minLength: 1, maxLength: 100 })
+    expect(blockoutItem.properties.wardrobeReferenceId).toEqual({ type: 'string', minLength: 1, maxLength: 100 })
     // The picture search is a read: closed, paged at twenty or fewer, and
     // annotated so a host never treats it as consequential.
     const imageSearch = await page.evaluate(() => {
@@ -189,7 +193,10 @@ test.describe('browser WebMCP collaboration', () => {
     const proof = await page.request.post(`/api/manifests/${manifests[0].id}/dispatch`, { data: { expectedManifestHash: manifests[0].manifestHash, adapterId: 'local-proof' } })
     expect(proof.ok()).toBe(true)
     await page.reload()
-    await page.getByRole('button', { name: new RegExp(`Open ${code},`) }).click()
+    // A refresh comes back to the shot it left, by its address, rather than to
+    // the board with the shot a click away.
+    await expect(page).toHaveURL(new RegExp(`/shot/${shot.id}$`))
+    await expect(page.getByTestId('shot-workspace')).toBeVisible()
     await expect.poll(() => page.evaluate(() => (window as unknown as { __framewrightTools: Map<string, unknown> }).__framewrightTools.size)).toBe(12)
     // The proof job lands a new head asynchronously; read context only once the
     // artist would actually see both revisions.
@@ -344,6 +351,25 @@ test.describe('browser WebMCP collaboration', () => {
     })
     expect(result.code).toBe('cancelled')
   })
+})
+
+test('proposal refresh recovers from an interrupted request without an unhandled rejection', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  let online = false
+  await page.route('**/api/webmcp/proposals', route => online
+    ? route.fulfill({ json: { ok: true, data: [], message: '' } })
+    : route.abort('failed'))
+
+  await page.goto('/')
+  await page.getByTestId('agent-activity-button').click()
+  const panel = page.getByTestId('agent-activity-panel')
+  await expect(panel.getByRole('alert')).toContainText('Could not refresh revision proposals')
+  online = true
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(panel.getByText('No agent proposals yet.', { exact: false })).toBeVisible()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  expect(errors).toEqual([])
 })
 
 test('ordinary app remains functional without WebMCP', async ({ page }) => {
