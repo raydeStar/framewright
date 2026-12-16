@@ -140,6 +140,134 @@ public sealed class ComfyUiLiveFeedbackTests : IDisposable
         Assert.Equal("No progress for 11 min at step 1 of 32", live.Value.Phase);
         Assert.Contains("hasn't reported progress on this video for 11 minutes", live.Value.Warning);
         Assert.Contains("won't stop the render", live.Value.Warning);
+        Assert.Contains("--reserve-vram 4", live.Value.Warning);
+    }
+
+    [Fact]
+    public void AQuietRenderSaysHowLongItHasBeenQuietBeforeItWarns()
+    {
+        var clock = new ManualClock();
+        var tracker = new ComfyUiProgressTracker(clock, new Dictionary<string, ComfyUiNodeInfo> { ["12"] = new("SamplerCustomAdvanced", null) });
+        tracker.SetConnected(true);
+        tracker.Apply(Message("executing", new { node = "12", prompt_id = "p-1" }));
+        for (var step = 1; step <= 3; step++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(7));
+            tracker.Apply(Message("progress", new { value = step, max = 32, node = "12", prompt_id = "p-1" }));
+        }
+
+        // A minute and a half without a step is still within reason.
+        clock.Advance(TimeSpan.FromSeconds(90));
+        var waiting = ComfyUiProgressText.Describe(tracker.Snapshot(), clock.GetUtcNow(), TimeSpan.FromMinutes(10), "video");
+        Assert.Equal("Sampling · step 3 of 32 · about 4 min left", waiting!.Value.Phase);
+
+        // Past two minutes the time left is no longer measured; say what is.
+        clock.Advance(TimeSpan.FromSeconds(60));
+        var quiet = ComfyUiProgressText.Describe(tracker.Snapshot(), clock.GetUtcNow(), TimeSpan.FromMinutes(10), "video");
+        Assert.Equal("Sampling · step 3 of 32 · no update for 2 min", quiet!.Value.Phase);
+        Assert.Null(quiet.Value.Warning);
+        Assert.Equal(waiting.Value.Percent, quiet.Value.Percent);
+    }
+
+    [Fact]
+    public void AScaleBeforeSamplingPreparesTheFramesAndOnlyAScaleAfterItFitsTheCanvas()
+    {
+        // The follow-motion graph: the reference video is scaled first, the
+        // finished frames are scaled again at the end.
+        var nodes = new Dictionary<string, ComfyUiNodeInfo>
+        {
+            ["7"] = new("LoadVideo", null),
+            ["9"] = new("ImageScale", null),
+            ["10"] = new("MiniMaxH3ReferenceToVideo", null),
+            ["16"] = new("SamplerCustomAdvanced", null),
+            ["17"] = new("VAEDecode", null),
+            ["19"] = new("ImageScale", null),
+        };
+        var clock = new ManualClock();
+        var tracker = new ComfyUiProgressTracker(clock, nodes);
+        tracker.SetConnected(true);
+        ComfyUiProgressText.Live At(ComfyUiProgressTracker watch, string node)
+        {
+            watch.Apply(Message("executing", new { node, prompt_id = "p-1" }));
+            return ComfyUiProgressText.Describe(watch.Snapshot(), clock.GetUtcNow(), TimeSpan.FromMinutes(10), "video")!.Value;
+        }
+
+        Assert.Equal(("Loading the frames", 48), (At(tracker, "7").Phase, At(tracker, "7").Percent));
+        var scaling = At(tracker, "9");
+        Assert.Equal(("Preparing the frames", 48), (scaling.Phase, scaling.Percent));
+        Assert.Equal("Preparing the H3 render", At(tracker, "10").Phase);
+        At(tracker, "16");
+        var fitting = At(tracker, "19");
+        Assert.Equal(("Scaling to the project canvas", 79), (fitting.Phase, fitting.Percent));
+
+        // A watch that joins late, after a Framewright restart, learns from the decode.
+        var late = new ComfyUiProgressTracker(clock, nodes);
+        late.SetConnected(true);
+        At(late, "17");
+        Assert.Equal("Scaling to the project canvas", At(late, "19").Phase);
+    }
+
+    [Fact]
+    public void H3HeadroomIsJudgedFromComfyUisGpuAndItsReserveVramSetting()
+    {
+        static GenerationPreflightCheck? Judge(double gigabytes, params string[] arguments)
+        {
+            using var stats = JsonDocument.Parse(SystemStats(gigabytes, arguments));
+            return ComfyUiHeadroom.Judge(stats.RootElement);
+        }
+
+        var tight = Judge(24, "--reserve-vram", "2");
+        Assert.Equal("Review", tight!.State);
+        Assert.Contains("only 2 GB (--reserve-vram 2)", tight.Detail);
+        Assert.Contains("Restart ComfyUI with --reserve-vram 4", tight.Detail);
+        Assert.Contains("its default", Judge(24, "--disable-smart-memory")!.Detail);
+        Assert.Equal("Review", Judge(24)!.State);
+        Assert.Equal("Pass", Judge(24, "--reserve-vram", "4")!.State);
+        Assert.Equal("Pass", Judge(24, "--reserve-vram=4.5")!.State);
+        // The last setting wins, as ComfyUI reads it.
+        Assert.Equal("Review", Judge(24, "--reserve-vram", "4", "--reserve-vram", "1")!.State);
+        Assert.Equal("Pass", Judge(48)!.State);
+        // Run on the CPU, ComfyUI reports the computer's memory as the device's.
+        using var cpu = JsonDocument.Parse("""{"system":{"argv":["main.py","--cpu"]},"devices":[{"name":"cpu","type":"cpu","vram_total":68719476736}]}""");
+        Assert.Null(ComfyUiHeadroom.Judge(cpu.RootElement));
+    }
+
+    [Theory]
+    [InlineData("2", "Review")]
+    [InlineData("4", "Pass")]
+    public async Task VideoPreflightSaysWhetherComfyUiKeepsH3EnoughGpuMemoryAndNeverBlocksOnIt(string reserve, string expected)
+    {
+        await using var comfy = await FakeComfyUi.StartAsync((app, _) =>
+        {
+            app.MapGet("/object_info/{node}", (string node) => Results.Json(new Dictionary<string, object> { [node] = NodeInfo(node, clipFile: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors") }));
+            app.MapGet("/system_stats", () => Results.Text(SystemStats(24, "--disable-smart-memory", "--reserve-vram", reserve), "application/json"));
+        });
+        using var factory = new StudioApiFactory(
+            Path.Combine(Path.GetTempPath(), "framewright-preflight-headroom", Guid.NewGuid().ToString("N")), deleteDataRoot: true,
+            startGenerationWorker: false,
+            settings: new Dictionary<string, string?>
+            {
+                ["Integrations:ComfyUi:Endpoint"] = comfy.Endpoint.ToString().TrimEnd('/'),
+                ["Integrations:ComfyUi:VideoSubmissionEnabled"] = "true",
+            });
+        using var client = factory.CreateClient();
+        var image = await AssetUploads.ImageAsync(client, "preflight-headroom.png");
+        var shot = (await (await client.PostAsJsonAsync("/api/shots", new CreateShotRequest(
+            "SH-ROOM", "Headroom preflight", "A deck at dusk.", 48, "35mm · locked", "Hold.", [], [], image.Id)))
+            .Content.ReadFromJsonAsync<ShotSummary>())!;
+        var manifest = (await (await client.PostAsJsonAsync($"/api/shots/{shot.Id}/video-manifests/prepare",
+            new PrepareVideoManifestRequest(shot.Version, "A slow drift along the rail.")))
+            .Content.ReadFromJsonAsync<GenerationManifestSummary>())!;
+
+        var preflight = (await client.GetFromJsonAsync<GenerationPreflightSummary>($"/api/manifests/{manifest.Id}/preflight?adapterId=comfyui-h3-video"))!;
+
+        var headroom = Assert.Single(preflight.Checks, check => check.Title == "ComfyUI keeps GPU memory free for H3");
+        Assert.Equal(expected, headroom.State);
+        Assert.Contains($"--reserve-vram {reserve}", headroom.Detail);
+        // Advice, never a reason to refuse the render.
+        Assert.True(preflight.Ready);
+        Assert.Contains("GET /system_stats", comfy.Requests);
+        Assert.DoesNotContain(comfy.Requests, request => !request.StartsWith("GET /object_info/", StringComparison.Ordinal) && request != "GET /system_stats");
     }
 
     [Fact]
@@ -401,7 +529,50 @@ public sealed class ComfyUiLiveFeedbackTests : IDisposable
         var installed = Assert.Single(preflight.Checks, check => check.Title == "ComfyUI has this workflow's nodes and models");
         Assert.Equal("Block", installed.State);
         Assert.Contains("MiniMaxH3ImageToVideo", installed.Detail);
-        Assert.DoesNotContain(comfy.Requests, request => !request.StartsWith("GET /object_info/", StringComparison.Ordinal));
+        Assert.DoesNotContain(comfy.Requests, request => !request.StartsWith("GET /object_info/", StringComparison.Ordinal) && request != "GET /system_stats");
+    }
+
+    [Fact]
+    public async Task VideoPreflightBlocksAWorkflowThatLeavesOutAnInputComfyUiRequires()
+    {
+        // Everything is installed, but this ComfyUI's node requires an input the
+        // workflow does not give it, so ComfyUI would refuse the prompt.
+        await using var comfy = await FakeComfyUi.StartAsync((app, _) => app.MapGet("/object_info/{node}", (string node) =>
+            Results.Json(new Dictionary<string, object>
+            {
+                [node] = node == "MiniMaxH3ImageToVideo"
+                    ? new { input = new { required = new Dictionary<string, object> { ["clip"] = new object[] { "CLIP" }, ["vae"] = new object[] { "VAE" }, ["audio_vae"] = new object[] { "VAE" } } } }
+                    : NodeInfo(node, clipFile: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
+            })));
+        var check = new ComfyUiInstallCheck(new ProbeFactory(), Configuration(new Dictionary<string, string?> { ["Integrations:ComfyUi:ExternalVideoWorkflowPath"] = H3WorkflowPath() }));
+        var listed = Assert.Single(await check.CheckConfiguredAsync(comfy.Endpoint, CancellationToken.None));
+        Assert.Equal("Mismatch", listed.State);
+        Assert.Equal(["MiniMaxH3ImageToVideo.audio_vae"], listed.MissingInputs);
+
+        using var factory = new StudioApiFactory(
+            Path.Combine(Path.GetTempPath(), "framewright-preflight-inputs", Guid.NewGuid().ToString("N")), deleteDataRoot: true,
+            startGenerationWorker: false,
+            settings: new Dictionary<string, string?>
+            {
+                ["Integrations:ComfyUi:Endpoint"] = comfy.Endpoint.ToString().TrimEnd('/'),
+                ["Integrations:ComfyUi:VideoSubmissionEnabled"] = "true",
+            });
+        using var client = factory.CreateClient();
+        var image = await AssetUploads.ImageAsync(client, "preflight-inputs.png");
+        var shot = (await (await client.PostAsJsonAsync("/api/shots", new CreateShotRequest(
+            "SH-INP", "Input preflight", "A deck at dusk.", 48, "35mm · locked", "Hold.", [], [], image.Id)))
+            .Content.ReadFromJsonAsync<ShotSummary>())!;
+        var manifest = (await (await client.PostAsJsonAsync($"/api/shots/{shot.Id}/video-manifests/prepare",
+            new PrepareVideoManifestRequest(shot.Version, "A slow drift along the rail.")))
+            .Content.ReadFromJsonAsync<GenerationManifestSummary>())!;
+
+        var preflight = (await client.GetFromJsonAsync<GenerationPreflightSummary>($"/api/manifests/{manifest.Id}/preflight?adapterId=comfyui-h3-video"))!;
+
+        Assert.False(preflight.Ready);
+        var installed = Assert.Single(preflight.Checks, item => item.Title == "ComfyUI has this workflow's nodes and models");
+        Assert.Equal("Block", installed.State);
+        Assert.Contains("MiniMaxH3ImageToVideo.audio_vae", installed.Detail);
+        Assert.DoesNotContain(comfy.Requests, request => !request.StartsWith("GET /object_info/", StringComparison.Ordinal) && request != "GET /system_stats");
     }
 
     [Fact]
@@ -552,6 +723,13 @@ public sealed class ComfyUiLiveFeedbackTests : IDisposable
     };
 
     private static ReadOnlySpan<byte> Message(string type, object data) => JsonSerializer.SerializeToUtf8Bytes(new { type, data });
+
+    /// <summary>ComfyUI's /system_stats, in its shape, for one GPU.</summary>
+    private static string SystemStats(double gigabytes, params string[] arguments) => JsonSerializer.Serialize(new
+    {
+        system = new { os = "nt", argv = (string[])["ComfyUI\\main.py", "--windows-standalone-build", .. arguments] },
+        devices = new[] { new { name = "cuda:0 Test GPU : cudaMallocAsync", type = "cuda", index = 0, vram_total = (long)(gigabytes * 1024 * 1024 * 1024), vram_free = 1_000_000_000L } },
+    });
 
     private static Task SendAsync(WebSocket socket, object message)
         => socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message), WebSocketMessageType.Text, true, CancellationToken.None);

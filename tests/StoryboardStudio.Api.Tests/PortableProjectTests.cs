@@ -109,6 +109,51 @@ public sealed class PortableProjectTests
     }
 
     [Fact]
+    public async Task AWorkingPackageCarriesTheProjectsAuthoritiesWithTheirHistoryAndPictures()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var portrait = await AssetUploads.ImageAsync(client, "portable-portrait.png");
+        var created = await client.PostAsJsonAsync("/api/references", new CreateReferenceRequest(
+            "Portable pilot", "Character", "A pilot with a scar over the left brow.", "The scar never moves.", "#8ea6cc", portrait.Id));
+        created.EnsureSuccessStatusCode();
+        var pilot = (await created.Content.ReadFromJsonAsync<ReferenceSummary>())!;
+        var revised = await client.PostAsJsonAsync($"/api/references/{pilot.Id}/versions", new CreateReferenceVersionRequest(
+            pilot.Version, "A pilot with a scar over the left brow and a grey streak.", "The scar never moves.", portrait.Id));
+        revised.EnsureSuccessStatusCode();
+        var jacket = await client.PostAsJsonAsync("/api/references", new CreateReferenceRequest(
+            "Portable jacket", "Wardrobe", "Oil-stained flight jacket.", "Always zipped to the collar.", "#aa8866"));
+        jacket.EnsureSuccessStatusCode();
+        var jacketId = (await jacket.Content.ReadFromJsonAsync<ReferenceSummary>())!.Id;
+        var source = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!;
+
+        var imported = await ImportPackageAsync(client, await client.GetByteArrayAsync("/api/export/working-package"), "authorities.zip");
+        imported.EnsureSuccessStatusCode();
+        var summary = (await imported.Content.ReadFromJsonAsync<PortableProjectImportSummary>())!;
+        (await client.PostAsync($"/api/projects/{summary.ProjectId}/activate", null)).EnsureSuccessStatusCode();
+        var copy = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!;
+
+        // Every authority comes across under its own id, the one shots, sketches
+        // and cast stand-ins name it by.
+        Assert.Equal(source.References.Select(x => x.Id).Order(StringComparer.Ordinal),
+            copy.References.Select(x => x.Id).Order(StringComparer.Ordinal));
+        var pilotCopy = Assert.Single(copy.References, x => x.Id == pilot.Id);
+        Assert.Equal(("Portable pilot", "Character", 2), (pilotCopy.Name, pilotCopy.Category, pilotCopy.Version));
+        Assert.Equal("A pilot with a scar over the left brow and a grey streak.", pilotCopy.Description);
+        Assert.Equal("The scar never moves.", pilotCopy.LockedConstraint);
+        Assert.Equal("Wardrobe", Assert.Single(copy.References, x => x.Id == jacketId).Category);
+
+        // Its picture is the new project's own copy, and its history comes along.
+        Assert.NotNull(pilotCopy.ImageAssetId);
+        Assert.NotEqual(portrait.Id, pilotCopy.ImageAssetId);
+        var assets = (await client.GetFromJsonAsync<AssetSummary[]>("/api/assets"))!;
+        Assert.Contains(assets, x => x.Id == pilotCopy.ImageAssetId && x.ContentHash == portrait.ContentHash);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(pilotCopy.ImageUrl)).StatusCode);
+        var history = (await client.GetFromJsonAsync<JsonElement[]>($"/api/references/{pilot.Id}/versions"))!;
+        Assert.Equal(2, history.Length);
+    }
+
+    [Fact]
     public async Task AWorkingPackageRoundTripsTheMvpSceneGraphIntoAnIsolatedWorkspace()
     {
         byte[] package;

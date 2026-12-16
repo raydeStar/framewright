@@ -53,6 +53,38 @@ public sealed class AssetImageGenerationService(
                 LockedConstraint = request.AuthorityTarget.LockedConstraint.Trim()
             }
         };
+        return await QueueFrozenAsync(normalized, descriptor, normalized.AuthorityTarget is null ? "Asset image" : "Authority image", cancellationToken);
+    }
+
+    /// <summary>
+    /// Queues a cut out of one library picture. The picture is frozen by hash
+    /// as the composition and becomes the parent of the revision the job adds.
+    /// <see cref="ImageCutoutService"/> checks the picture and ComfyUI first.
+    /// </summary>
+    internal async Task<RepositoryResult<JobSummary>> EnqueueCutoutAsync(Guid sourceAssetId, string name, string brief, CancellationToken cancellationToken)
+    {
+        if (!adapters.TryGetValue(ComfyUiCutoutAdapter.AdapterId, out var adapter))
+            return RepositoryResult<JobSummary>.Invalid("Cut out is not installed in this build.");
+        var descriptor = adapter.Describe();
+        if (!descriptor.CanDispatch) return RepositoryResult<JobSummary>.Conflict(descriptor.Detail);
+        // One cut out of a picture at a time: a second click while the first
+        // is still in ComfyUI's queue would only send the same picture twice.
+        var active = await db.Jobs.AsNoTracking()
+            .Where(x => x.WorkType == AssetWorkType && x.AdapterId == descriptor.Id && (x.State == "Queued" || x.State == "Running"))
+            .Select(x => x.RequestJson).ToListAsync(cancellationToken);
+        if (active.Any(json => json is not null && DeserializeFrozenPacket(json)?.Request.ParentAssetId == sourceAssetId))
+            return RepositoryResult<JobSummary>.Conflict("This picture is already being cut out. Its new revision appears in the stack when ComfyUI finishes.");
+        var admission = await readiness.AdmitGenerationAsync(cancellationToken);
+        if (admission.Kind != RepositoryResultKind.Ok)
+            return RepositoryResult<JobSummary>.Unavailable(admission.Error ?? "Generation prerequisites are not ready.");
+        var request = new GenerateAssetImageRequest(name, brief, GenerationRoute.FastDraft, descriptor.Id,
+            CompositionAssetId: sourceAssetId, ReferenceAssetIds: [], ParentAssetId: sourceAssetId, ReferenceBindings: []);
+        return await QueueFrozenAsync(request, descriptor, "Cut out", cancellationToken);
+    }
+
+    private async Task<RepositoryResult<JobSummary>> QueueFrozenAsync(
+        GenerateAssetImageRequest normalized, GenerationAdapterSummary descriptor, string kind, CancellationToken cancellationToken)
+    {
         var frozen = await FreezeAsync(normalized, cancellationToken);
         if (frozen.Kind != RepositoryResultKind.Ok || frozen.Value is null)
             return new(null, frozen.Kind, frozen.Error);
@@ -64,7 +96,7 @@ public sealed class AssetImageGenerationService(
             Id = jobId,
             ShotId = Guid.Empty,
             ShotCode = normalized.Name,
-            Kind = normalized.AuthorityTarget is null ? "Asset image" : "Authority image",
+            Kind = kind,
             WorkType = AssetWorkType,
             State = JobState.Queued.ToString(),
             Progress = 0,
@@ -315,7 +347,8 @@ public sealed class AssetImageGenerationService(
             if (!string.IsNullOrWhiteSpace(providerRequestId)) job.ProviderRequestId = providerRequestId;
             await db.SaveChangesAsync(ct);
         }
-        return new(job.Id, job.Id, packet.Request.Name, packet.Request.Route, GenerationPurpose.Draft,
+        var purpose = packet.Request.AdapterId == ComfyUiCutoutAdapter.AdapterId ? GenerationPurpose.Cutout : GenerationPurpose.Draft;
+        return new(job.Id, job.Id, packet.Request.Name, packet.Request.Route, purpose,
             packet.Prompt, packet.ManifestHash, resolved.Composition?.Asset, resolved.Composition?.Path,
             resolved.References, Report: Report,
             ExistingProviderRequestId: job.ProviderRequestId,
@@ -489,7 +522,8 @@ public sealed class AssetImageGenerationService(
         if (!adapters.TryGetValue(adapterId, out var adapter))
             return "The frozen image packet's adapter is no longer installed.";
         var descriptor = adapter.Describe();
-        if (!descriptor.Routes.Contains(packet.Request.Route) || !descriptor.Purposes.Contains(GenerationPurpose.Draft))
+        if (!descriptor.Routes.Contains(packet.Request.Route)
+            || !(descriptor.Purposes.Contains(GenerationPurpose.Draft) || descriptor.Purposes.Contains(GenerationPurpose.Cutout)))
             return $"{descriptor.Name} no longer supports this frozen image packet.";
         if (!descriptor.CanDispatch) return descriptor.Detail;
         var expectedHash = ComputeFrozenManifestHash(

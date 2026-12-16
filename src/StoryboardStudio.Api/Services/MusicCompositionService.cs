@@ -130,7 +130,8 @@ public sealed class MusicCompositionService(
 
     public async Task<RepositoryResult<MusicCompositionSummary>> CreateAsync(
         CreateMusicCompositionRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? localPlan = null)
     {
         var description = Bound(request.Description, 4_000);
         if (description.Length == 0)
@@ -141,7 +142,7 @@ public sealed class MusicCompositionService(
         if (validation is not null) return RepositoryResult<MusicCompositionSummary>.Invalid(validation);
 
         string abc;
-        var planArtifactManifestJson = "{}";
+        var planArtifactManifestJson = localPlan ?? "{}";
         if (!string.IsNullOrWhiteSpace(request.AbcNotation))
         {
             abc = NormalizeAbc(request.AbcNotation);
@@ -172,7 +173,7 @@ public sealed class MusicCompositionService(
             EditSummary = "Original composition",
             CompositionJson = json,
             AbcNotation = abc,
-            ContentHash = Hash(json + "\n" + abc),
+            ContentHash = Hash(json + "\n" + abc + (localPlan is null ? "" : "\n" + localPlan)),
             PlanArtifactManifestJson = planArtifactManifestJson,
             CreatedAt = now
         };
@@ -195,7 +196,8 @@ public sealed class MusicCompositionService(
     public async Task<RepositoryResult<MusicCompositionSummary>> ReviseAsync(
         Guid compositionId,
         CreateMusicRevisionRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? localPlan = null)
     {
         var composition = await db.MusicCompositions.SingleOrDefaultAsync(item => item.Id == compositionId, cancellationToken);
         if (composition is null) return RepositoryResult<MusicCompositionSummary>.NotFound();
@@ -232,8 +234,8 @@ public sealed class MusicCompositionService(
             EditSummary = summary,
             CompositionJson = json,
             AbcNotation = abc,
-            ContentHash = Hash(json + "\n" + abc),
-            PlanArtifactManifestJson = "{}",
+            ContentHash = Hash(json + "\n" + abc + (localPlan is null ? "" : "\n" + localPlan)),
+            PlanArtifactManifestJson = localPlan ?? "{}",
             CreatedAt = now
         };
         db.MusicCompositionRevisions.Add(revision);
@@ -400,7 +402,7 @@ public sealed class MusicCompositionService(
             Bound(section.Melody, 4_000))).ToArray(),
         Bound(source.PerformancePrompt, 2_000, source.Style));
 
-    private static string? ValidateDocument(MusicCompositionDocument document)
+    internal static string? ValidateDocument(MusicCompositionDocument document)
     {
         if (string.IsNullOrWhiteSpace(document.Title)) return "A composition title is required.";
         if (string.IsNullOrWhiteSpace(document.Style)) return "A musical style is required.";

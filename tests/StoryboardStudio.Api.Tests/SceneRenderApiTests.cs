@@ -114,6 +114,56 @@ public sealed class SceneRenderApiTests
     }
 
     [Fact]
+    public async Task ACameraMovePastStillFiguresIsATakeButAFullyStillOneIsRefused()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-scene-render", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            using var factory = Factory(dataRoot, new TestSceneVideoEncoder());
+            using var client = factory.CreateClient();
+            var studio = await client.GetFromJsonAsync<StudioSnapshot>("/api/studio") ?? throw new InvalidOperationException();
+            var sceneCreated = await client.PostAsJsonAsync("/api/scenes", new { name = "Arc around the dais" });
+            sceneCreated.EnsureSuccessStatusCode();
+            var sceneId = (await sceneCreated.Content.ReadFromJsonAsync<SceneSummary>())!.Id;
+            // Nothing in the scene has a clip or a pivot.
+            var view = new SceneCameraSummary(0, 0.05, 8.5, [0, 1.4, -1.5], 40);
+            var saved = await client.PutAsJsonAsync($"/api/scenes/{sceneId}", new SaveSceneRequest(1, "Arc around the dais",
+                view, new SceneEnvironmentSummary(2.2, 0.8, 0.9, 1.4),
+                [SceneBlockingTests.Instance("Keeper", [0, 0.875, -1.5], [0, Math.PI, 0], new ScenePlaceholderSummary("Person", [0.5, 1.75, 0.3]))]));
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+            var scene = (await saved.Content.ReadFromJsonAsync<SceneSummary>())!;
+
+            async Task<HttpResponseMessage> PrepareAsync(string code, SceneCameraSummary camera)
+            {
+                var created = await client.PostAsJsonAsync("/api/shots", new CreateShotRequest(code, "Arc", "The camera arcs round a still figure.", 4, "Arc", "She holds still.", [], []));
+                created.EnsureSuccessStatusCode();
+                var shot = (await created.Content.ReadFromJsonAsync<ShotSummary>())!;
+                var still = await RenderStillAsync(client, sceneId, shot.Id, scene.Version, shot.Version, camera,
+                    0, shot.DurationFrames / (double)studio.Project.FramesPerSecond, 0,
+                    PngHeader(studio.Project.DeliveryWidth, studio.Project.DeliveryHeight));
+                Assert.True(still.IsSuccessStatusCode, await still.Content.ReadAsStringAsync());
+                var binding = (await still.Content.ReadFromJsonAsync<SceneShotBindingSummary>())!;
+                (await client.PostAsJsonAsync($"/api/shots/{shot.Id}/ratify", new RatifyRequest(binding.ShotVersion, "The still is approved."))).EnsureSuccessStatusCode();
+                return await client.PostAsJsonAsync($"/api/scenes/{sceneId}/shot-renders", new PrepareSceneRenderRequest(binding.Id));
+            }
+
+            // The shot camera ends round the far side of her: the take carries the camera there.
+            using var arc = await PrepareAsync("SC-971", new SceneCameraSummary(2.75, -0.08, 1.7, [-0.5, 2.08, -1.55], 30));
+            Assert.True(arc.IsSuccessStatusCode, await arc.Content.ReadAsStringAsync());
+            var take = (await arc.Content.ReadFromJsonAsync<SceneRenderSummary>())!;
+            Assert.Equal(JobState.Running, take.State);
+            Assert.Equal(4, take.FrameCount);
+
+            // The scene's own view, a full turn round, moves nothing.
+            using var still = await PrepareAsync("SC-972", view with { Yaw = view.Yaw + 2 * Math.PI });
+            Assert.Equal(HttpStatusCode.BadRequest, still.StatusCode);
+            Assert.Contains("Nothing moves in this take", await still.Content.ReadAsStringAsync());
+        }
+        finally { if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true); }
+    }
+
+    [Fact]
     public async Task FailedEncodingKeepsFramesAndRetryLineage()
     {
         var encoder = new TestSceneVideoEncoder { FailNext = true };
