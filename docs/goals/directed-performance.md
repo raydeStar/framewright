@@ -1,0 +1,578 @@
+# Directed performance for Framewright
+
+**Proposed goal · 17 December 2026**  
+Keep this goal at `docs/goals/directed-performance.md`. Section 7 holds the implementation status and evidence. Preserve the history of earlier goals.
+
+[Skychasers review](#what-the-bridge-jump-exposed) · [HALL-010](#3-one-scene-to-diagnose-all-three-failures) · [P00 checks](#p00-offline-baseline) · [Results](#p00-results-to-fill-in-the-local-checkout) · [Local Codex prompt](#9-first-implementation-handoff)
+
+> **First session · P00 only.** Build and run offline tests in the local checkout. Limit changes to tests, fixtures and this goal’s ledger after placing the file. Preserve production behavior. The rest of the roadmap describes future work. No generation, model or dependency downloads, credential access, external requests, uploads, cross-repository edits, shipping or push.
+
+[Baseline design](#4-the-first-engineering-work) · [Later acting experiment](#how-much-body-motion-should-the-guide-prescribe) · [Integration](#5-integration-contract) · [Tools](#6-where-each-tool-belongs) · [Build order](#7-delivery-sequence-and-acceptance-ledger)
+
+## 1. The outcome
+
+Direct a performance once, then approve three results independently. The animated scene must read without sound or surface detail. The finished shot must preserve the story, actors and timing. The playable animation must feel right when the player changes direction or cancels the action. A strong result in one area cannot compensate for a failure in another.
+
+**The first product change is “Try another model.”** Select the shot, choose **Follow this performance**, see compatible destinations, then approve one take at a time. Reuse the same editable direction, rigged animation, camera, casting, event times and clean guide. Only the selected destination translates them into files and prompt syntax. A comparison creates a sibling take. Switching the model cannot change motion approval, game assets or previous takes.
+
+**A concrete example for the first screen**
+
+> **Hall 010 · Follow this performance · 5 s**  
+> Keep the camera still. Close the hand on the handle, react to the knock, release and step back. The door stays closed.  
+> **Try Meta Muse Video 2** · Cloud · Estimated $0.80 for one take · 720p  
+> Sends a five-second silent guide, one look reference and one cast image plus direction. Keeps the working scene, rig and mix local. The hand contact needs review.  
+> **Try local H3** · Uses your configured ComfyUI · Last 13 frames lack direct guidance with the original guide.  
+> **Export for another tool** · Save selected media and directions locally. Bring the result back for comparison.
+
+The choices above illustrate a proposed interface with a configured local ComfyUI and a valid 16:9 guide. For offline estimates, the plan uses the [Meta rate card](https://dev.meta.ai/docs/pricing-rate-limits) snapshot dated 17 December 2026 at $0.08 per input second and $0.08 per generated second. Refresh rates with each supported profile. If cost is unknown, show that explicitly. Never submit a second job as a side effect of previewing options.
+
+**First release candidate.** One five-second encounter at a door, one short approach and pivot, and a face insert. Deliver a reviewed two-shot cut with editable sound, a reusable motion set on one real humanoid rig, and a cooked Unreal test showing a clean interaction and a cancel. Use the door as the first end-to-end proof. Pick a second rig only after the first passes.
+
+The initial target is a Windows workstation, a rig compatible with UE5 Manny and a disposable Unreal Engine 5.8 test project, based on the compiler's existing examples. Verify the installed versions before building. Keep Framewright's asset delivery portable. The game runtime owns player input, response, collisions and state transitions.
+
+**What the director does in the application**
+
+1. Open the existing Scene workspace. Select a character and choose **Performance**. Choose a motion from the library or a reference take. A stand-in can define intent while awaiting a compatible rig.
+2. Choose **Reach and withdraw**, pick the handle on the prop, set the interruption on the timeline, and lock the camera and the hand contact. Show which parts have approved sources and which need work.
+3. Scrub the action in shot, side and front views. Compare takes from the same camera and at the same time. Mark the first bad frame. Change just the approach, pause or recovery.
+4. Approve the motion revision. For video, render a reference take, compare the generated take and review the final master. For a game, select reusable clips and see the import, runtime and review evidence. Each branch can proceed while the other is waiting for hardware or human review.
+
+### What the bridge jump exposed
+
+**The production question.** How much of a 3D performance should the finished shot inherit? Reframing an existing stunt calls for fidelity to the performer. Blocking a new stunt with rough rigs calls for the freedom to improve the acting. In feedback on the posted *Skychasers* clip, an animator criticized the body motion. They recommended controlling placement in 3D and describing the action in words, warning that detailed motion control could cost hours for a ten-second shot. Treat that as a hypothesis. Measure the work required for an acceptable take.
+
+**What we saw.** The source for these notes is the creator’s 20.58 s, 24 fps *Skychasers · Borrowed Sky* technical breakdown. Times refer to that edited comparison, with the gray guide on the left and the finished image on the right. Frame numbers below are approximate, zero-based indices into the edit. They have no relationship to the HALL-010 event clock.
+
+| Where to look | What is visible | What to test |
+| --- | --- | --- |
+| The crossing · 1.9–2.25 s | The runner in white leaves first. The dark-coated runner dips, then rises while the pushing leg still looks bent. The push is difficult to read in both panels. | Does the supporting foot stay planted while the hips load and drive up? Check the side view before changing any prompt. |
+| Orbit · 2.7–4.2 s | Pause near 3.2 s, frame 77. Both figures have one knee high, the other leg folded and a hand reaching forward. The shared pose survives the change of style. | Keep the deliberate slow motion. Can a viewer tell who commits first from each silhouette as the camera moves? |
+| Landing · 5.1–5.5 s | The lead runner bends into contact and returns to a sprint quickly. The second runner follows. The bodies overlap and the rail briefly obscures the feet. | Check compression, recovery and foot slide from a clear angle. Mark unseen contacts unverified. |
+| First rain · 7.5–10.5 s | Remora’s gaze drops before the cut to the glow at her wrist. The timing makes the discovery legible. | Preserve the gaze cue. Compare how much head and shoulder motion is needed to sell it. |
+| Taking flight · 14.25 s onward | The bird and camera follow distinct paths as the wings move. | Keep separate control of camera and trajectory. This shot tells us little about a runner’s foot contact. |
+
+The reel credits Three.js for character and camera animation in the crossing, H3 and two keyframes in *First rain*, and Three.js with FFmpeg for the final effects. It does not identify the bridge’s exact generation packet. There is no verified Muse result here. Similar poses in both panels suggest inspecting the source first. Look for a saved job and its inputs before drawing conclusions about the actual workflow. Keep the review edit, social thread and raw media outside Git. P00 runs without them.
+
+**One direction, three judgments**
+
+| Output | Keep fixed | Evaluate independently |
+| --- | --- | --- |
+| Editable 3D | Camera, path, actor order, support contacts, intentional time changes | Watch the unlit pass at normal speed. If weight or intention reads poorly, revise the source and retain the earlier version. |
+| Picture | Chosen motion revision, identity, framing, contact intervals and story cues | Let the director name which gestures may vary. Check the rendered result against the protected beats even when it looks better. |
+| Gameplay | Approved skeletal clip, event order, contact semantics and movement owner | Check that the player can interrupt and recover. The camera orbit, cinematic time ramp and extra video frames stay in the film branch. |
+
+**Why the door comes first.** The moving camera, explosion, two actors and time ramp make the bridge a difficult place to isolate a bug. HALL-010 gives us a stationary camera, one hand, one target and a knock marked on the editorial timeline. The guide stays silent. Return to the bridge for the [acting comparison](#how-much-body-motion-should-the-guide-prescribe) after the baseline is trustworthy.
+
+## 2. What the repositories actually contain
+
+The original planning review covered [Framewright @ 802883f6](https://github.com/raydeStar/framewright/tree/802883f62ed5c735fb8f67a37a0cd524c4de0f12) and [Reference Asset Compiler @ 1db6b775](https://github.com/raydeStar/reference-asset-compiler/tree/1db6b775991680ae6bba2a6949f4aead72270de4). The observations below come from source, documentation and two decoded test assets. Recheck them against the local checkout and record any differences in section 7. Workstation settings, unpushed changes, live providers and play sessions were outside this review.
+
+| Existing capability | Consequence for this plan |
+| --- | --- |
+| [Scene definitions](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Core/StudioContracts.cs) and [scene persistence](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/SceneService.cs) hold a single clip binding or rigid pivot per instance. [The inspector](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/storyboard-studio-web/src/components/ModelInspectionWorkspace.tsx) already works with named clips. | Keep the current simple path. Add a performance revision with ordered actions, targets and editable timing for directed work. |
+| [M15-M17](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/docs/goals/director-mode-3d-scenes.md) already cover clips, shot binding, still approval and exact-frame rendering. [Capture](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/storyboard-studio-web/src/components/SceneWorkspace.tsx) samples at start time plus frame index divided by fps. | Extend the scene's sampler and frozen snapshot. A second editor or a replacement renderer is unnecessary for the first test. |
+| [B09-B10](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/docs/goals/blockout-to-frame.md) record silent follow-motion evidence and an approved LAB-015 Max take. Voice conditioning is a separate open decision, D5. | Preserve the successful baseline and promotion path. An accepted shot does not establish which conditioning performed best. |
+| [RAC animation recipes](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/docs/ANIMATION_WORKFLOW.md) support retargeting workflows, bounded contact corrections, measurements, review and export. [Reuse instructions](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/docs/ANIMATION_REUSE.md) distinguish wheel, checkout and Unreal components. | RAC owns source preparation and native rig data. Framewright requests work, imports verified derivatives, directs instances and records decisions. Verify the locally pinned version before assuming its capabilities. |
+| [Selective animation export](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/CompilerGateway.cs) calls `export-animations`. [Ship to game](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/docs/GAME_BUNDLE.md) sends asset files and a `framewright.bundle.v1` manifest. | Selecting embedded clips does not bake a scene's trims, blends, contact edits or game events. Add a separate animation delivery option, keep v1 clients working. |
+| [RAC's prior game review](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/docs/AGENT_TASKS.md) records technically measured motion that failed human gameplay review. | Make side-by-side gameplay and a recorded human decision release requirements. Preserve rejections. Don't reopen rejected character work just to populate a test. |
+
+### Where model choice gets lost
+
+The repository already calls for [model independence](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/AGENTS.md). [GenerationAdapters](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/GenerationAdapters.cs) has an adapter interface and support for recovering external jobs. The main gap sits on both sides of that interface.
+
+| Boundary | What the pinned code does | Change for new work |
+| --- | --- | --- |
+| Choose a take | [Browser helpers](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/storyboard-studio-web/src/blockoutMotion.ts) name one H3 adapter and use its timing rule. [Setup](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/storyboard-studio-web/src/components/SetupDrawer.tsx) manages configured services. | Display a server-computed plan per available profile in the current video controls. An artist may configure or disable each route independently. |
+| Freeze | [StudioRepository](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/StudioRepository.cs) builds the follow packet with a particular adapter, tags and seed. | Freeze neutral source inputs first. Compile a distinct immutable execution manifest for the chosen profile. |
+| Check and run | [Preflight](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/GenerationPreflightService.cs) and [dispatch](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/GenerationOrchestrator.cs) both match the follow request to one ComfyUI adapter ID. | Reuse one plan validator for new manifests at both boundaries. Preserve the current checks for legacy packets. Never redirect a frozen packet to a different model. |
+| Deliver | [ProductionVideoContract](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/ProductionVideoContract.cs) verifies Max with a source canvas derived from H3's 32-pixel grid. | Separate verification of each provider's native output from validation of the delivery master. Preserve old promotion and validation exactly. |
+
+Adding another entry to a dropdown would leave a valid new take blocked by several of these checks. Simply removing the checks would let an image-only engine ignore the performance.
+
+### Five checks with high diagnostic value
+
+| Check | Source observation | First test |
+| --- | --- | --- |
+| Motion on screen | [ClipSampler](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/ClipSampler.cs) separates root travel. [SceneViewport](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/storyboard-studio-web/src/components/SceneViewport.tsx) plays the source clip through a Three.js mixer without an explicit Hold/Offset branch in that path. [Blocking](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/SceneBlockingService.cs) advances pivot motion but uses saved placement for skeletal clips. | Compare the real displayed joint, instance and sampled blocking position. A moving mesh can look plausible while its scene origin stays behind. Treat the visual effect as unverified until reproduced. |
+| Timing at boundaries | [SceneMotionService](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/SceneMotionService.cs) wraps only past the end and refuses late non-loop requests. The viewport uses modulo for loops and holds the final non-loop pose. The STEP lookup in ClipSampler selects the previous value at an exact interior key. | Exercise just before, on and after each key and trim end. Preserve strict API range validation where clients depend on it. Use a separate explicit evaluation policy for scene playback. [glTF requires exact-key values](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#appendix-c-interpolation). |
+| Rig and identity | Clip binding checks target bone names. [SkeletonFingerprint](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/SkeletonFingerprint.cs) exists. Replacing a placeholder clears its placeholder fields, where cast and wardrobe are currently resolved. | Test same-name bones with different bind transforms. Replace a cast person with a rig and compare the character, wardrobe and ordered pictures in the generated packet. |
+| H3 model family | The [checked-in reference graph](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/workflows/h3-video-reference.json) uses `minimax_h3_fl2va_pruned_int8_convrot.safetensors` with `MiniMaxH3ReferenceToVideo`. [MiniMax](https://github.com/MiniMax-AI/MiniMax-H3) and [ComfyUI's reference template](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_minimax_h3_r2v.json) distinguish Ref2VA for multimodal references. | Inspect the actual resolved workflow and available model identity. Compare the current setup with Ref2VA under identical conditions. The filename alone cannot establish which weights ran locally or why a take felt wrong. |
+| H3 tail and random seed | [BlockoutMotion](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/BlockoutMotion.cs) and the [ComfyUI node](https://github.com/Comfy-Org/ComfyUI/blob/a9d0f809a72b3987c2eb14592d2d8911493578fa/comfy_extras/nodes_minimax_h3.py) align to 17k + 5. [StudioRepository](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/StudioRepository.cs) includes the reference video hash and take ID in seed derivation. | A 120-frame reference supplies 107 frames. The last 13 have no direct video guidance. A changed reference also changes the default seed. Test padding and seed control separately. |
+
+## 3. One scene to diagnose all three failures
+
+**HALL-010 · A noise behind the door.** The character means to enter. A knock changes their mind. Use a locked three-quarter shot that shows eyes, fingers, handle and both feet. The door never opens. Record a natural performance with a physical handle as the acting reference. Pick an approved visual target and a licensed reference for locomotion. Compare against the current best output, including rejected attempts and cleanup time.
+
+| Editorial frames at 24 fps | Acting direction | Testable event |
+| --- | --- | --- |
+| 0-23 | One short approach. Transfer weight before reaching. | No gliding support foot. The right hand is free. |
+| 24-47 | Reach and close the right hand. | Grip begins at frame 42, at 1.750 s. Measure in the handle's local frame. |
+| 48-59 | Hear the knock. The eyes lead a small change in head and shoulders. | Knock at 48. Grip stays through 59. Keep sound as an editorial cue. |
+| 60-83 | Let go, draw the elbow in and take one step back. | Release at 60. Rear foot lands at 82. No handle turn. |
+| 84-119 | Let the shoulders settle. The gaze stays on the door. | End on an intentional hold. Inspect the last 13 frames explicitly. |
+
+For film, the knock happens at 2.000 s in the cut. For gameplay, the same motion has a hold state that waits for input or a cue. A runtime interruption can happen at another time. Keep the same *meaning* of grip, release and retreat without forcing the player's entire action into five seconds.
+
+**Two more tests prevent overfitting.** In TURN-020, walk, stop on either foot, reverse 180 degrees and resume. Compare the same path in 3D, in a medium tracking shot and under controller input at different speeds. In LOOK-030, cut closer during the pause. The near hand stays on the correct side, gaze and screen direction match, and the expression reads without audio. Test the head and gaze layer over idle and walking in game. If the rig has no face controls, mark face evidence unavailable and keep that gate open.
+
+### Reusable directing template · Reach, pause and withdraw
+
+A motion template is a short editable performance with a few named decisions. The same reach can become a reluctant grip on a suitcase, an interrupted switch press or a pause at a door. Preserve the target type and select a new compatible motion if the wrist orientation or support foot must change.
+
+| Field shown to the artist | First example | What survives a revision |
+| --- | --- | --- |
+| Starting state | Standing still, weight left, right hand free | Named entry pose, facing and available hand |
+| Approach | One short step to a comfortable reach | Start and end markers and the planted leg |
+| Target | Handle on the closed door | Prop revision and palm transform in handle space, with grip shape |
+| Interruption | A knock while the hand is closed | Film cue at 2 s or game event while holding |
+| Exit | Let go, step back, keep looking | Exit pose, release event and target facing |
+| Performance note | Confidence turns into doubt | Acting objective. Vary anticipation, breath and recovery around the fixed events. |
+
+**How to make the source on a home setup**
+
+1. Stage a real handle at the intended height and distance. With consent, record a neutral take and two different reactions from a stationary camera. Keep shoes, hand and prop in view. Leave room before and after the action. Reference footage alone is useful even without a tracking model.
+2. Pick the take whose weight and intention read best at full speed. Mark support feet, first contact, grip, surprise, release and recovery. Compare the real timing against the sheet. Revise the sheet deliberately if the acting improves. Avoid squeezing a long take into five seconds with a uniform speed change.
+3. Use a cleared mocap file, a compatible library clip, or block the key poses from the recording. Keep the raw take. Verify ground height, actor scale, neutral pose, handedness and root direction before cleanup. Scrub the unmodified retarget beside the source.
+4. Repair the weight transfer and planted feet first. Then lock the palm, pose fingers around the prop, recover the elbow arc and time the eyes. Filter only noisy intervals. Compare each pass to the raw take so cleanup does not flatten the reaction.
+5. For film, bake the approved timing. For a game, keep separate entry, stable hold, interruption and exit segments. Include a neutral cancel from each viable phase. An animator can reuse the same template with a different actor after calibration and contact review.
+
+### Machine-readable test vector
+
+This proposed fixture uses half-open intervals. Use it to construct tests. Framewright, RAC and ComfyUI cannot import it directly. Replace logical roles with exact IDs only inside the active project. Keep workstation media out of the repository.
+
+**Separate the test envelope from the brief.** The JSON below packages the case and two sets of test expectations for convenience. Construct the neutral input from the case, rate, frames, beats, events, contacts, locked and flexible fields plus plain-language direction and the pinned source selection. Keep `profileExpectations` and `replayProbe` in the test harness. Changing a price, destination or replay rate must leave the frozen creative input unchanged. Assert this on the serialized input as well as its digest. The profile examples apply to this one five-second case.
+
+```json
+{
+  "schema": "framewright.performance-test.v1",
+  "case": "HALL-010",
+  "rate": { "numerator": 24, "denominator": 1 },
+  "frames": [0, 120],
+  "beats": [
+    { "id": "approach", "frames": [0, 24] },
+    { "id": "reach", "frames": [24, 48] },
+    { "id": "listen", "frames": [48, 60] },
+    { "id": "withdraw", "frames": [60, 84] },
+    { "id": "settle", "frames": [84, 120] }
+  ],
+  "events": [
+    { "name": "grip", "frame": 42 },
+    { "name": "knock", "frame": 48 },
+    { "name": "release", "frame": 60 },
+    { "name": "rearFootPlant", "frame": 82 }
+  ],
+  "contacts": [
+    { "from": "actor.rightPalm", "to": "door.handle", "frames": [42, 60] }
+  ],
+  "locked": ["shot.camera", "actor.identity", "actor.wardrobe", "door.closed"],
+  "flexible": ["elbowArc", "blink", "headTilt", "breathing"],
+  "profileExpectations": {
+    "museVideo2": {"width": 1280, "height": 720, "fps": 24, "duration": 5, "estimatedUsdCents": 80},
+    "imageOnly": {"followMotion": "unavailable"},
+    "h3": {
+      "canonicalFrames": 120,
+      "rawRead": 107,
+      "heldTailFrames": 4,
+      "paddedRead": 124,
+      "deliveryFrames": 120
+    }
+  },
+  "replayProbe": {
+    "sampleRateHz": 60,
+    "eventSamples": [105, 120, 150, 205],
+    "interruptions": ["beforeGrip", "duringGrip", "afterRelease"]
+  }
+}
+```
+
+Use source event time for cross-rate checks. At 30 Hz, a 1.75 s event is between two samples. Fire it on the first crossing, exactly once. A paused scrub must never trigger a gameplay effect.
+
+## 4. The first engineering work
+
+Run the three baselines together. Each has a small offline check and separate real-world evidence. Start with existing files and saved takes. A missing provider leaves its own live result open while the other checks proceed.
+
+### Preview · prove one character moves the same way everywhere
+
+Use `fixtures/glb/rigged-figure.glb` and `fixtures/glb/clip-arm-raise.glb`. Both contain the same 17 joint definitions. The clip file's **Step forward** translation values at 0, 1 and 2 s are approximately 0, 0.30 and 0.60 m along +Z relative to rest. These samples were decoded during planning. [Existing API assertions](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/tests/StoryboardStudio.Api.Tests/SceneMotionApiTests.cs) already give the server expectations.
+
+- Place Hold and Offset instances side by side. With identity rotation and unit scale, Hold leaves the object fixed. Offset moves the object 0.30 m at 1 s and 0.60 m at 2 s. Both roots stay at rest relative to their own object. Capture world-space foot, hand and pelvis plus the object transform. A single track is insufficient.
+- Compare the browser, `motion-sample` API, blocking description and camera capture at the same scene time. Repeat after reopening and seeking backwards. Test a rotated and uniformly scaled instance, a nonzero trim, an exact loop seam, a STEP key and a shortened clip inside a longer shot.
+- Define the transform explicitly. For new bindings derive local travel relative to trim-in, compose scale and orientation into the scene once, and choose either an in-place clip or an advancing track. Keep non-travel pelvis motion. Specify how a moving loop accumulates distance or reject it until supported. Preserve legacy saved behavior by version. No automatic re-interpretation of approved takes.
+- Use shared golden vectors for C# and TypeScript. An ordinary viewport playing offline must not need a network call per frame. Preserve the existing strict range error for raw out-of-range API queries. Add a scene evaluation path with explicit hold, loop and gap semantics.
+
+### Video · prove the shot can move between providers
+
+Start with two real specifications and one deliberate negative case. **Local H3** follows a rendered reference. **Meta Muse Video 2** edits that reference. **An image-only test adapter** cannot receive motion. Dry-run all three offline before spending money. Keep generation off by default. No content leaves the computer for planning.
+
+1. Pin the reviewed render job, asset, binding version and frame range. Use a silent, clean view without labels, guides or burn-in. Keep one unmodified master and one appearance still. Assemble an ordered cast set. At the start, use an existing approved render until the new performance editor is ready.
+2. Select **Follow this performance**. Both video profiles should offer a plan for the same source hash. A provider accepting only images must explain the gap. Offer a separate **Explore from a still** action with a separate brief if the user wants it. Never market that result as a follow-motion take.
+3. Switch profiles before generation. Verify that only the destination plan, derivative files, translated directions and estimate change. Show native size, delivery conversion, exposure of media to a remote service, unsupported controls and any lost frames. Reopening the shot restores the choice. Nothing queues yet.
+4. With separate approval for each live test, use one attempt per supported profile. Match the same source content and creative controls. Compare the reference and both results synchronized at 42, 48, 60, 82 and 119. Judge visible grip, weight, reaction, likeness, framing and the ending blind to provider. Repeat only useful comparisons within budget. A single take cannot rank the models.
+5. Return to the saved shot and choose **Try another model**. The old result, local sources, game output and approvals must remain unchanged. A disabled service should leave prior results playable and the export path available.
+
+#### How much body motion should the guide prescribe?
+
+**Later picture experiment, outside P00.** An approved performance may need a faithful restyle. A rough rehearsal may need new acting between marks. Record the director’s choice in plain language, independently of the provider. A change of model must never silently change that choice.
+
+In the reviewed [H3 prompt builder](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/BlockoutMotion.cs), “take only its motion and staging” distinguishes movement from appearance. It leaves the degree of pose fidelity open. Check the saved packet before attributing a particular performance to that wording. Retain the legacy path for existing takes.
+
+Once authorized for a live comparison, start within one video profile. Use a single reviewed source. Resolve model identity and guide duration first. This extends the pose-detail test in V3 below.
+
+| Take | Prompt | Guide | Question |
+| --- | --- | --- | --- |
+| A · Baseline | Preserve the current compiled instruction verbatim. | Original clean guide with the chosen duration treatment. | What does the existing route produce? |
+| B · Acting direction | Replace only the motion instruction with explicit locks and freedom. Retain cast, look and audio instructions. | Identical bytes to A. | Does changing the words improve weight and individuality while preserving events? |
+| C · Less pose detail | Same text as B. | Make one derivative from the same revision. Simplify only free arm, shoulder and torso motion between marks. Preserve the camera, path, timing and contact poses. | Does the detailed guide still constrain the acting? |
+
+Compare A with B, then B with C. Comparing A with C confounds two changes. Keep model, workflow, rate, resolution, duration, cast and settings fixed. Pair seeds only where supported. Save distinct execution records and the original guide hash. For a model comparison, hold the treatment fixed and change only the destination. Record unavoidable conversions. A private side-by-side edit is never a clean model input.
+
+**Example direction for the bridge, B and C**
+
+> Keep the camera orbit, blast, two paths, takeoff and landing marks, and the slow passage through the air. Remora commits first, drives through the planted leg and reaches for the landing. The runner in the dark coat leaves a beat later, tucks tighter and opens an arm to recover balance. Give each runner a distinct silhouette. Let the hips and knees absorb the landing before each returns to a sprint. Preserve the timing of the reference. Let the shoulders, arms, hair and coat respond naturally between those marks.
+
+**The equivalent direction for HALL-010**
+
+> Keep the camera still and the door closed. The right hand closes at 1.75 seconds and stays on the handle. At the knock two seconds in, the eyes react first. The shoulders tense as the character stops leaning forward. Release at 2.5 seconds, take one step back and plant the rear foot at frame 82. Allow a natural elbow arc, breath and settling motion. Hold the final look.
+
+Judge each take blind at normal speed, then step through the contacts. Record the first broken lock, perceived weight, distinctness of the actors, cleanup time and usable seconds. If the guide already fails in 3D, revise the underlying performance separately. A cleared motion-capture take is a useful additional source for that review. Give it its own revision and verify retargeting and contacts before using it in a new comparison. A convincing film take can still leave the skeletal revision unfit for play. Never write generated motion back into the rig automatically.
+
+#### What happens when the next model arrives
+
+| Artist's need | If the model supports it | If it does not |
+| --- | --- | --- |
+| Preserve a 3D performance | Map a guide to a documented reference or edit input. State whether motion is guidance or deterministic. | Disable that action. Offer still exploration separately or use a native render. |
+| Keep an exact hand contact or lens | Use a verified deterministic 3D render or protected composite for strict frame fidelity. | Generative takes can be auditioned with human checks. They cannot promise a hard constraint. |
+| Change the look | Send a look image in addition to motion when supported. List who and what each image represents. | Report every omitted role. Block missing required references. Only offer a user-approved relaxation as a new revision. |
+| Use a short insert | Select a documented length. Offer explicit context handles and a cut map if they fit the material. | Block or pick another route if a clean trim is impossible. Do not change the approved duration or stretch the acting. |
+| Try an unintegrated tool | **Export guide** creates a minimal folder with silent video, selected stills, plain-language direction, timing sheet, hashes and return ID. **Import take** probes the result and binds it to that revision. | Record outside origin and unverified settings honestly. No automatic uploads, embedded secrets, third-party browser automation or production approval by import. |
+
+#### Meta Muse Video 2 · first hosted adapter
+
+Use the [Meta API guide](https://dev.meta.ai/docs/muse-video), [release examples](https://dev.meta.ai/resources/blog/build-with-muse-image-2-and-muse-video-2) and [published prices](https://dev.meta.ai/docs/pricing-rate-limits). These planning assumptions are dated 17 December 2026. Revalidate them against the intended account and API before enabling the route in a later milestone.
+
+- Use `reference_videos` for this edit. Reserve `previous_video` for a new continuation shot. For a five-second 16:9 scene, send a 1280 × 720, 24 fps MP4 with baked orientation and no rotation tags. Validate container, decoded rate, frame count, shape and timestamps before upload. Muse also accepts MOV and five other output shapes. Each video input must be at least four seconds and all video inputs together at most 30 s. Output duration is 4–30 whole seconds at 720p. Framewright's capture limit can be lower.
+- Support one silent guide and two images in the pilot. The API allows up to 20 image, 5 video and 5 audio references. Adopt more only when the user can see the roles and approve them. No voice or soundtrack upload by default. The generated H.264 MP4 includes AAC. Archive it unchanged, then mute or separate the returned audio on the editing copy. The original mix remains authoritative.
+- The example below illustrates the **compiled** JSON with fictional IDs. The artist edits plain words. A server adapter turns roles into numbered tags in stable order. Validate the tags after every change. Never reuse a remote file ID for a different project or account. Do not send a seed, H3 tags, a local path or multipart video job body. Meta does not document a selectable seed in this interface.
+
+```json
+{
+  "model": "muse-video-2.0",
+  "duration": 5,
+  "ratio": "16:9",
+  "resolution": "720p",
+  "reference_videos": [{"file_id": "file-example-guide"}],
+  "reference_images": [{"file_id": "file-example-look"}, {"file_id": "file-example-cast"}],
+  "prompt": "Restyle @Video1 with the lighting of @Image1 and the actor and wardrobe of @Image2. Keep the camera and timing of @Video1. The right hand closes on the handle, pauses at the knock two seconds in, then lets go. One step back. Keep the door closed. Hold the final look. One continuous shot."
+}
+```
+
+- The estimate for one 5 s guide and one 5 s output is **$0.80**. Three independent such attempts would cost **$2.40** at the quoted rates. Recompute if the user includes handles, extra clips or a continuation. Do not charge the budget for a purely local plan. Store estimate and actual usage separately.
+- Wire the job via JSON `POST /v1/videos`. Persist the returned ID, then poll `GET /v1/videos/{id}` every 10–20 s with rate-limit handling. Display the status directly. Progress can stay at zero until it finishes. Fetch `GET /v1/videos/{id}/content` on completion and validate locally. Do not rely on remote history. Meta says results expire after 30 days and this route is outside zero data retention. Clarify storage of separately uploaded files in the consent view.
+- Separate provider credentials on the server. [The current store](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/ProviderCredentialStore.cs) is OpenAI-specific and uses Windows per-user protection. Keep its current entries intact. Never put a key into a project, proposal, log or browser response. For app users, include a stable opaque end-user identifier per Meta guidance. Gate file upload and job creation together behind **Generate**. No silent cloud fallback, credential reuse or retry of ambiguous submissions.
+
+#### MiniMax H3 · experiments local to its adapter
+
+Use a single frozen short shot. Inspect offline first. Hash the effective graph, checkpoint and ordered media. Record model family, node revision, sampler, steps, resolution, seed, prompt, dimensions and the number of actual decoded frames. Preserve the existing H3 route and its earlier evidence.
+
+| Experiment | Change only | Decision |
+| --- | --- | --- |
+| V1. Checkpoint | Compare the current installed family to `minimax_h3_ref2va_pruned_int8_convrot.safetensors` with equivalent settings. Use a 124-frame, 24 fps diagnostic so the whole reference is read. | Verify the loaded file identity and node compatibility first. If already on Ref2VA, skip the redundant arm. If a family is invalid for the route, record that and skip its live run. Never change text or first/last-frame workflows as a side effect. |
+| V2. Endpoint coverage | At 120 requested frames, compare the untouched 120-frame source with a derivative holding its last image for four extra frames. Keep the same 120 output frames. | The comparison should expose 107 vs 124 reference frames to H3. Test a visible final action at frame 114 on a separate diagnostic copy. Check for time drift or a frozen tail. Retain the raw reference if the treatment loses quality. |
+| V3. Pose detail | Use B vs C from the [acting comparison](#how-much-body-motion-should-the-guide-prescribe). Protect the grip interval and event boundaries. Keep camera, timing, cast, prompt and seed fixed. | Score naturalness, contact, likeness and camera drift blind. Reject a smoother take if the handle slips or the actor changes. The [CozyClay demonstration](https://cozyclay.org/studio/) used Seedance. H3 needs its own evidence. |
+
+**Experiment controls.** Start with one pair per question. Repeat a promising difference on two fresh paired seeds before adopting it. Record GPU time, failures, retakes and minutes of cleanup per accepted second. Set a cost/time cap before each live batch and stop on a stall or an invalid packet. No automated live jobs are part of this plan.
+
+An ordinary Framewright seed includes the reference hash. Implement a bounded comparison mode with one server-issued seed per pair and distinct immutable manifest hashes. Preserve the default seed computation everywhere else. A fixed seed reduces one source of variation. Repeated runs can still differ.
+
+**H3 timing.** Start with 24 fps. For other rates map project time to the guide and generated video clocks separately, then conform to the original length and recheck event times. Changing a container's fps tag cannot correct motion timing. The scene renderer currently caps takes at 240 frames, so 10 s at 24 fps is the scene limit even though the reference check accepts up to 15 s. Keep separate shots for longer scenes. Keep the guide silent and mix sound separately.
+
+### Game · isolate the animation from its controller
+
+Start with one already-approved test rig and one locomotion clip. Prefer the existing Character02 reference **only if** that rig and its input evidence are available. Otherwise use a cleared, compatible test character. The compiler repository does not ship personal assets. Confirm the actual target skeleton, locomotion owner, target hardware and existing animations before exporting anything.
+
+1. Compare the source clip in native authoring, the reopened export, an isolated Unreal sequence and the playable controller. First inspect at 1×. Save the first frame where the four diverge.
+2. In an isolated project, run start, stop on each foot, 90/180-degree turns, trigger, cancel, retreat and resume. Check both interrupted and uninterrupted contact. Verify 30 and 60 Hz in-game. Use 120 Hz offline to expose velocity spikes, then test 120 Hz in-game if it is a target.
+3. If the sequence is correct but play is wrong, inspect capsule movement, root extraction, blend windows, sync markers, ground contacts and event dispatch before reauthoring the source. Require a cooked build and a hands-on verdict before release.
+4. Save timings, event traces, foot and palm tracks, controller speed, camera view and exact build. Keep release assets untouched. A corrected test take stays pending until selected.
+
+## 5. Integration contract
+
+The shared item is an **editable performance with frozen revisions**. The neutral plan describes intent, sources, timing and contacts. The compiler supplies rig-specific animation. The video provider produces a picture take. Game output derives from the approved skeletal source, never from reverse-engineering the final video.
+
+```mermaid
+flowchart TD
+    Artist["Scene controls or Director Mode proposal"] --> Plan["Performance revision"]
+    Library["Cleared clips or mocap"] --> RAC["Reference Asset Compiler"]
+    Plan --> RAC
+    RAC --> Candidate["Rigged clip and measured evidence"]
+    Candidate --> Check{"Motion review"}
+    Check -->|Revise a beat| Plan
+    Check -->|Select| Motion["Frozen motion revision"]
+    Motion --> Preview["Shot camera and guide"]
+    Preview --> Select{"Choose a destination"}
+    Select --> Local["Local model"]
+    Select --> Cloud["Hosted model"]
+    Select --> Manual["Export and return"]
+    Motion --> Game["Game clips and timed events"]
+    Game --> UE["Unreal controller and cooked test"]
+    Motion --> Exact["Optional Sequencer render"]
+    Exact --> Film["Picture review and sound mix"]
+    Local --> Film
+    Cloud --> Film
+    Manual --> Film
+```
+
+### Adding a provider without changing a shot
+
+Implement this in the current services behind one versioned extension to [StudioContracts](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Core/StudioContracts.cs). The names below are proposals. No parallel job system or general plugin marketplace is needed.
+
+| Proposed object | Contents | Rule |
+| --- | --- | --- |
+| `VideoIntentV1` | Existing project, shot revision, selected render and hash, rational time base, range, camera, performance and ordered role IDs, appearance, required controls, protected events, permitted acting variation, creative direction and editorial audio policy | No model-specific tags, supported dimensions, secrets, remote IDs or seed. The same intent hash may produce many takes. |
+| `VideoProfileV1` | Adapter and model version, modes, supported input roles, limits, frame grid, output formats, seed support, locality, pricing date, retention notice and readiness checks | Capabilities belong to a particular route and version. A provider may have several models. An installed model may still be incompatible with the shot. |
+| `VideoPlanV1` | Intent hash, selected profile digest, bound source hashes, transformations, explicit omissions, time and crop map, required approvals, cost and warnings | Pure planning with local data. Return Ready, Needs decision or Unavailable with a direct remedy. Keep advisory generated motion distinct from frame-exact output. |
+| `VideoExecutionV1` | Frozen plan, derivative hashes, templated prompt, role order, workflow or endpoint identity, effective settings, optional seed and authorized spend | Compile only for the selected target. Verify current plans and sources again at dispatch. Keep transient provider IDs in an owned local receipt. |
+| `VideoTakeV1` | Source intent and execution hashes, attempt, returned media hash, native probe, delivery transform, actual usage if available, status and review | Save every take separately. Store equivalent receipts with limited provenance for manual imports. A reviewed source and a new render require separate decisions. |
+
+**Implementation path**
+
+1. Add a read-only planning operation next to preflight. Restrict it to the current project, shot, expected version and owned render ID. Extend the existing adapter descriptor with video capability lookup. Render choices from the response. Keep secrets, upload calls, node names, remote endpoints and local file paths behind the service boundary.
+2. Move the new route's prompt formatting, frame mapping and attachment rules into its adapter. Reuse `IGenerationAdapter` and `IRecoverableGenerationAdapter` for execution and recovery. A provider with a familiar protocol can often add a tested profile. A different protocol still needs code and contract tests. Register only reviewed adapters. Never execute provider definitions from an imported project.
+3. Select and freeze an execution plan, check it on the server in preflight, dispatch and recovery. A profile digest mismatch, changed reference or price above consent invalidates the pending plan. Preserve version 4 packets with their original readers and exact H3 guards. Show **Try another model** as a new preparation from the original inputs. Missing old sources require explicit relinking.
+4. Reuse job leases and content-addressed storage. Persist provider ID before polling, download only that result, deduplicate by attempt and content, and handle restart without creating a second job. If submission is uncertain and no ID was saved, mark it for reconciliation. A new paid submit needs a new decision. A stale result can be inspected but never made current automatically.
+5. Verify native video with [VideoMediaProbe](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/VideoMediaProbe.cs) and use [VideoDeliveryConverter](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/VideoDeliveryConverter.cs) where supported. Add a new production-source contract with three explicit branches for legacy Max, verified provider native output and reviewed external or engine renders. Require source hash, exact shot and format checks, delivery probe and human approval per branch. Some services have only one size. A verified promotion can use the very same accepted pixels, avoiding a new performance and bill. Show native vs delivered dimensions and any upscale.
+
+**A test for extensibility.** Register a fictional image-only profile through the ordinary registry in a test. It must appear without editing the scene, shot schema or video component. It must refuse follow-motion in the UI and via direct API. Then use an offline fake video profile with a different duration grid and no seed. The only changed code should be profile registration and test fixtures when the protocol is already supported. Approve neither profile for real submission.
+
+**Creative comparison.** Changing the director’s instructions creates a new intent revision with a link to the same motion source. A different provider can compile the same intent. Changing only a guide derivative creates a new execution record. Use the same uncropped source and semantic brief for cross-model comparisons, with a recorded map of any unavoidable conversions. Compare timing, likeness, continuity, cost per accepted second and cleanup time. Keep budget, duration and acceptance conditions constant. Seed equality has no meaning across providers. Save results by model version, shot type and reviewer so future recommendations reflect evidence. A model update starts a new comparison, leaving old approvals intact.
+
+### Ownership and minimum fields
+
+| Owner | Data to add or reuse | Invariant |
+| --- | --- | --- |
+| Framewright scene | Stable performance ID, immutable revision, project, scene, actor instance, model revision, rig fingerprint, clip hash, action spans, anchors, timing, constraints, locks and rationale | Actor identity and wardrobe survive approved stand-in replacement. Placement alone gives no authority. A new rig invalidates compatibility until rechecked. |
+| Motion source | Source rate, clip name, source in/out, rights evidence, authored rig, trim-in basis, blend window, root policy and style | Keep original motion at source precision. Display shot frames to the artist. A segment has one owner of travel. |
+| Interaction | Named hand or sole, prop instance and revision, local target transform, contact interval, tolerance, optional pole and a release event | Each contact is evaluated against the moving target. Reject unreachable or contradictory constraints visibly. |
+| RAC | Native character, mappings, motion packet, recipe, tool hashes, source licenses, calibrated rig, baked GLB/FBX and evidence | RAC handles coordinate conversion, retargeting, deformation and contact solving. A browser profile does not confer game readiness. |
+| Shot and provider | Binding and snapshot hashes, performance revision, camera/range, selected render job and asset, derived reference hash, conditioning method and version, model/workflow identity, optional seed and approval history | Changing an input creates a new take. Keep the exact prior references for promotion and reject stale results becoming current. |
+| Game delivery | Stable clip ID, revision, source and destination skeleton identity, artifact hash, unit basis, extraction policy, markers, events, contact curves, blend/interrupt windows, review and rights receipts | Reimport updates the intended clip once, preserves unrelated assets and refuses unknown or mismatched inputs. |
+
+**Persistence.** Add project-scoped performance, immutable revision and active-instance binding records in [StudioDbContext](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Persistence/StudioDbContext.cs). Start with a versioned validated payload for ordered spans, events and constraints. Keep the legacy single-clip path for old scenes. Disallow two simultaneous sources for one instance. Existing clips can open as a read-only one-span projection. Write a new revision only on explicit Save.
+
+Use expected scene and performance versions, atomic saves and idempotency keys. Extend [database initialization](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Persistence/StudioDatabaseInitializer.cs), pre-migration backup, [project import and ID remapping](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/PortableProjectImportService.cs), working-package export, asset usage accounting and restore tests together. Hash durable content separately from remapped local IDs. Recompute project-local binding hashes on import, keep original provenance and require revalidation if media is missing. A recovered old project must still produce the original single-clip result.
+
+**Approvals.** Store separate decisions for motion, video and game delivery keyed by exact dependency hashes. Lock contact windows, prop anchors, camera, timing or casting independently. A change to a locked value is rejected unless the artist explicitly opens a new revision. A camera-only revision reopens framing and video. A rig or contact change reopens motion and both consumers. A new seed, provider or profile changes only the video candidate. A gameplay blend change reopens game acceptance only. Preserve the existing requirement to approve a current bound still before scene rendering.
+
+**Manual and assisted work.** Use [SceneWorkspace](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/storyboard-studio-web/src/components/SceneWorkspace.tsx) for the selected actor, segment track, timing sheet, event pins, contact target selection, compare and send-back. Keep the film/audio timeline separate. A manual edit and a Director Mode proposal must call the same application service. Extend [scene direction](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/SceneDirectionService.cs) and [WebMCP](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/storyboard-studio-web/src/webmcp.ts) with a read-only context and a bounded performance proposal. Bind actor, camera, time, range, state token, revisions and preserved locks. Show a before/after diff. Applying an edit may not approve, render, install or ship. Reject stale and cross-project proposals, and keep every saved result editable disconnected.
+
+**Source of truth for animation.** Framewright should have a fast preview evaluator. For a finished multi-segment performance, publish one baked candidate with a mapping back to each input span and event. Bind that evaluated revision for capture. Compare the preview against the reopened bake before approval. Keep named source clips and exit poses for games. A final baked movie performance alone is insufficient for responsive play.
+
+## 6. Where each tool belongs
+
+| Candidate | Decision and integration point |
+| --- | --- |
+| [Quaternius UAL](https://quaternius.com/packs/universalanimationlibrary.html), existing licensed clips and recorded performances | Start with the compiler's existing [Character02 profile](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/profiles/animation/workflows/character02.json) as a structural example. Verify actual clip coverage and rights for each source. For the door, record or author the specific grip and reaction if the library lacks it. Never force a generic reach to fit an impossible target. |
+| [RAC compiler contract](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/docs/BROWSER_STUDIO_CONTRACT.md) and [animation workflow code](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/src/reference_asset_compiler/animation_workflow.py) | Use the existing recipe, derive, measure, compare, review and package capabilities. Prototype the missing studio-facing request/receipt inside RAC first. The browser contract does not promise general retargeting. Pin and consume the proven interface in Framewright. |
+| [Kunpeng Director](https://github.com/pengfeiqiao/kunpeng-director/blob/main/packages/core/src/motionTemplates.ts) and [CozyClay](https://github.com/HaD0Yun/CozyClay/blob/main/src/motion3/schema/spec-examples.js) | Study their editable actions, anchors, reversible edits and measured goals. Implement the concepts with Framewright's own types. The motion spec examples are for CozyClay's earlier compiler. Keep AGPL source out of the MIT application unless separately reviewed. |
+| [Digital X-sheet](https://everylittletool.com/animation/exposure-sheet) and [Blender Studio](https://studio.blender.org/tools/artist-guide/shot-production/animation) | Use frame rows for actors, props, sound and camera, with blocking, movement and polish reviews inside the existing editor. No separate production tracker is required for the pilot. |
+| [Kimodo SOMA RP](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2) | Later candidate for underconstrained motion or transitions. Use sparse poses, hand/foot targets and paths. Bake, retarget and review against the native rig. NVIDIA's model license is absent from RAC's current strict-open allowlist. Verify all model, data and dependency terms before any separate opt-in integration. Do not silently loosen the policy. |
+| [FlowHMR](https://huggingface.co/fafsaf1/flowhmr-0.46B) and [capture dependencies](https://github.com/flowhmr/flowhmr/blob/main/docs/install.md) | Treat as research until cleared. The card limits weight use and separately discusses outputs. SAM 3D Body and SMPL-H have their own requirements. A commercial output statement alone cannot clear the processing chain. Start with admitted motion and use personal footage as visual reference when needed. |
+| [Rokoko](https://create.rokoko.com/), [DeepMotion](https://www.deepmotion.com/animate-3d), [Cascadeur](https://cascadeur.com/help/tools/physics_tools), Blender | Optional capture or cleanup round trips. Begin with explicit file exchange and proof of source and export permissions. A returned take is a new candidate. No silent cloud upload, proprietary dependency in the baseline, or inferred rights. |
+| [HY-Motion](https://github.com/Tencent-Hunyuan/HY-Motion-1.0) and [MoCapAnything](https://animotionlab.github.io/MoCapAnything/) | Defer. Evaluate a second human generator only if it wins the same shots on quality or cleanup time. Nonhuman rigs need their own profile, contacts and acceptance suite. |
+| [Unreal Game Animation Sample](https://dev.epicgames.com/documentation/unreal-engine/game-animation-sample-project-in-unreal-engine), [Motion Warping](https://dev.epicgames.com/documentation/unreal-engine/motion-warping-in-unreal-engine) and [Notifies](https://dev.epicgames.com/documentation/unreal-engine/animation-notifies-in-unreal-engine) | Study the engine version that matches the test project. Start with a state machine and interaction montage, timed events and bounded target alignment. Evaluate motion matching when directional and transition coverage justifies a database. Keep engine runtime logic in the game. |
+
+**Admission and cost.** RAC's [recipe validator](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/src/reference_asset_compiler/animation_workflow.py) checks specific license identifiers, bound artifacts and role coverage. Code, weights, body models, training data, capture rights and distribution rights are separate checks. Keep evidence hashes and an explicit eligible-use decision. A missing dependency blocks only that route. An owned capture may still need an explicit policy decision. Do not relabel it CC0 for convenience. Pin optional dependencies and record license versions. Verify applicable terms before distribution.
+
+## 7. Delivery sequence and acceptance ledger
+
+Each row is a proposed reviewable increment. Evidence from the existing repositories supplies a baseline only. Track all three kinds of approval from the first session. A delayed H3 test cannot block a local contact test or an isolated Unreal comparison. Do not advance a dependent live path on a fixture result alone.
+
+| ID / owner | Depends on | Smallest useful change | Exit evidence | Status |
+| --- | --- | --- | --- | --- |
+| P00 · Framewright | Existing fixtures | Record playback parity, provider plan fixtures, available H3 graph evidence and a simulated game replay in the [P00 results](#p00-results-to-fill-in-the-local-checkout). | Failing or passing reproducer for each offline hypothesis. Record live gaps explicitly. | NOT_STARTED |
+| P01 · Framewright | P00 | Align root, seam, STEP and time sampling. Compute moving actor placement for blocking. Check skeleton identity for new cross-model bindings. | Browser, server and exact-frame capture agree on transforms. Reopen a legacy scene. | NOT_STARTED |
+| V01 · Framewright | P00 | Select a pinned existing guide. Show read-only plans for H3, Muse and an incompatible profile in the same video panel. | No uploads. Change destination, save, reopen and preserve source identity. Direct API rejects incompatible modes. | NOT_STARTED |
+| V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | NOT_STARTED |
+| V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | NOT_STARTED |
+| G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | NOT_STARTED |
+| P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | NOT_STARTED |
+| P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | NOT_STARTED |
+| P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | NOT_STARTED |
+| V02 · Framewright | P04, V01a, V01b | Compare H3 and Muse on the same guide. Verify reviewed production sources, preserve Max and cut LOOK-030 with the wide shot. | Event and appearance comparisons at source and final resolution. Human picture and sound review, then final export. | NOT_STARTED |
+| G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | NOT_STARTED |
+| P05 · Framewright | P04 | Add context-bound proposals for a selected actor and range. Show preserved locks and changed spans. | Real host and manual paths produce equivalent saved state. Reject and reconnect without losing work. | NOT_STARTED |
+| P06 · All owners | V02, G02, P05 | Repeat TURN-020 and LOOK-030 across the three outputs. Add a second proportionally different compatible rig. | Independent decisions in every applicable column. Recovery and packaging checks pass. List blocked capabilities. | NOT_STARTED |
+
+**Order for one developer.** Take P00 first. Rotate through P01, V01 and G01 before building the larger UI. Try the manual return in V01a and Meta in V01b on existing sources while P02-P04 connect the motion tooling. Keep the two provider increments independent. Alternate V02 and G02 against the very same candidate. Split cross-repository work into separately reviewed changes. P05 is optional for a manual pilot. No release inherits a pass from another column.
+
+### P00 offline baseline
+
+Work only in Framewright tests, fixtures and this ledger. The goal is to find the first observable divergence in each path. A test that reproduces a defect is useful evidence. Preserve the expected value and the failure. Do not change the runtime, remove guards or silently weaken assertions to turn it green.
+
+**3D playback**
+
+Run the existing Step forward asset through the real viewport and the API. Use the same instance placement, time, clip and units. Subtract each instance’s start position before comparing the two lanes. For identity rotation, unit scale and a non-looping two-second clip, use these expected +Z displacements.
+
+| Scene time | Hold object | Offset object | Extracted travel remaining in the local root |
+| --- | --- | --- | --- |
+| 0 s | 0 m | 0 m | 0 m |
+| 1 s | 0 m | 0.30 m | 0 m |
+| 2 s | 0 m | 0.60 m | 0 m |
+
+Compare world-space pelvis, hand and foot as well as the transform that owns travel. Where the API returns local data, compose it once using the documented basis. Report the first mismatching time, instance, landmark, axis, expected value, observed values and delta. The 1 mm alarm applies to matched positions. Record any missing instrumentation as untested.
+
+- Probe the loop at 2 s minus one frame, exactly 2 s and 2 s plus one frame. Log the sampled clip time and world travel separately. Preserve both actual endpoint behaviors if they disagree. Accumulation policy belongs to P01.
+- Exercise an interior STEP key before, at and after the key. If needed use a separate tiny test track with distinct values at 0, 1 and 2 s. At 1 s the value must be the key at 1 s. Leave the shipped GLB unchanged.
+- Keep a strict late API query separate from a held scene pose. Record whether blocking, capture, reopening and a backward seek were actually observed. A test of a second implementation of the formula cannot establish viewport parity.
+
+**Video**
+
+Freeze one test selection with a stable job, binding, asset, source digest, ordered roles and range. Offer a newer decoy completed render. Record what the current selector actually uses and what the proposed selection should retain. Use synthetic identifiers and deterministic bytes if there is no local approved take. Label that substitution. Never claim real media validation from a synthetic record.
+
+| Offline check | Expected result | Boundary of the evidence |
+| --- | --- | --- |
+| Current H3 path | Run existing duration, guide count, adapter, packet and preflight or dispatch guard tests where available. Inspect the checked-in workflow and any safely available offline resolution. | Distinguish graph declarations, resolved job data and loaded weights. Leave absent evidence open. |
+| Raw vs padded H3 | At 120 frames the last complete group ends at a count of 107 (`17 × 6 + 5`). Frames 107–119 lack direct guidance. Append four copies of frame 119 only on the test derivative. The padded guide exposes 124 frames (`17 × 7 + 5`). Both delivery ranges stay `[0, 120)`. | Assert the original selection and bytes survive. Keep timing, padding, the 13-frame coverage gap and delivery length distinct. |
+| Muse Video 2 | One silent 5 s guide plus one 5 s output at 8 cents per second each gives 80 cents estimated and zero spent. Plan 1280 × 720 at 24 fps, with look and cast images. | Use local fixture pricing. No submission, credential check, generated sound or real return. |
+| Image-only profile | Motion guidance is unavailable, with a reason. No fallback to a still, queue entry or dispatch. | A fixture rejection proves only the simulated rule unless the current production guard was actually exercised. |
+| Isolation | Same neutral intent and source across profiles. Distinguish destination plans and derived media by content. Exclude settings, tags, seeds, prices and replay probes from the creative brief. | Fail on any attempted external request or provider upload, including calls to a locally configured provider. Count attempts, including failed calls. Require zero provider requests and uploads. Local test traffic stays on loopback. |
+
+**Gameplay simulation**
+
+Use source time for event crossings. In a continuous replay, tick zero is the starting instant. Fire every event crossed in order exactly once, even across a dropped tick. A repeated sample or paused scrub emits nothing. At 60 Hz the expected ticks are 105, 120, 150 and 205. At 30 Hz they are 53, 60, 75 and 103. Round up on the first crossing. Include the 120 Hz probe if available.
+
+The following are sample cancellation points for this simulation. Suppress future action markers once canceled. The knock here is an action marker. A separate world sound can still occur after the action ends. Cleanup of an interrupted grip is distinct from the authored release marker.
+
+| Cancel at source frame | Action markers delivered | Expected cleanup |
+| --- | --- | --- |
+| None | Grip 42, knock 48, release 60, rear foot plant 82 | One normal release. Grip and attachment clear. |
+| 36 · before grip | None | Nothing to detach. |
+| 54 · during contact | Grip 42, knock 48 | Clear grip, attachment and any simulated IK once. No second release at 60. |
+| 72 · after release | Grip 42, knock 48, release 60 | No further detach. Suppress the pending plant for this action. |
+
+Replay beyond frame 82 after each cancellation and repeat the cancel signal. Assert no stuck state or duplicate side effects. These traces say nothing about an Unreal build, collision response or the feel of movement.
+
+### P00 results to fill in the local checkout
+
+Record commit, tool versions, commands, fixture hashes and isolated test setup once. Preserve earlier rows on a rerun. Use one row per check when results differ. Keep real observations, simulation results and unknowns separate. All entries below are unrun until a local session supplies evidence.
+
+| Path | Observed in current code | Simulated or fixture result | First mismatch or pending check | Evidence and status |
+| --- | --- | --- | --- | --- |
+| 3D playback | Pending | Pending | Viewport vs API, seam and STEP | NOT_STARTED |
+| Video | Pending | Pending | Selector, H3 guards, profiles and zero attempted uploads | NOT_STARTED |
+| Gameplay | No runtime test in P00 | Pending | Crossings, cancellation and cleanup | NOT_STARTED |
+
+Recommend P01 first if the same source moves differently between evaluators. If parity holds and the active obstacle is selecting a guide or switching a profile, recommend V01. If native motion or interruption is the limiting factor, recommend G01 once the required rig is available. If a required baseline is missing, list the smallest remaining P00 check. Stop before starting further work.
+
+### P03-P04 · motion candidates
+
+- Add **idle, approach, stop, look, reach, grip, release, step back and pivot** as parameterized action definitions backed by approved source clips or deliberately authored keys. Store source coverage, entry/exit pose, support foot, speed, target and allowed variations. A missing motion shows as unavailable.
+- Pick a source using compatible rig, entry pose, foot phase, speed and heading. Start with explicit choice and a short foot-phase-aware overlap. Preserve contact intervals and event order. Never average a fixed hand away from its anchor. If a transition cannot meet the target, ask for another source or a revised path.
+- Use RAC's calibrated native basis (UE-local centimetres, Z up, xyzw) and browser GLB (+Y up, metres). Verify a signed asymmetrical pose, orientation and 1 m travel against both consumers. Each boundary converts once. Root translation, facing and pelvis articulation have explicit, separate owners.
+- Reuse the [RAC workflow runner](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/scripts/anim/animation_pipeline.py), [motion operations](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/src/reference_asset_compiler/animation_motion.py) and [contact tools](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/docs/ANIMATION_CONTACT_TOOLS.md). Some retiming is explicitly refused for event, transition or root tracks. Do not force it by stripping metadata. Complex props, coupled contacts, facial performance and cloth may require a deliberate Blender polish pass.
+- Add a narrow, version-negotiated operation to [CompilerGateway](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/CompilerGateway.cs) and the owned job queue. Verify content hashes, skeleton, names, sample rate, units, motion semantics and receipts. Missing compiler or unknown operation means unavailable. Send IDs and validated parameters from the browser. Resolve paths inside the trusted local service. Keep native files and raw path-bearing recipes local.
+- Use isolated output directories per attempt. Persist the external job identity before polling. On restart, reconcile the same attempt. Deduplicate result delivery, retain stale work for review and never auto-promote it. A server crash with uncertain submission must not cause blind resubmission.
+
+### V01 and V02 · final picture and sound
+
+- For every provider, freeze the source revision, any derivative and the relationship between source time, generated time and delivery time. The delivery contract must survive a provider removal. Show an unavailable model as unavailable for new work while previously imported media remain playable.
+
+- [BlockoutMotionService](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/BlockoutMotion.cs) currently chooses the newest completed scene render. Pin the reviewed source job, binding, asset, hash and range explicitly. The existing take label affects seed and does not select that job. Flag revised dependencies at preflight and dispatch. Include source, conditioning version, expected and measured frame counts and derived hash in cache keys and lineage. Preserve the original bytes.
+- Keep the approved scene still gate across new paths. Only in the H3 adapter, `<Picture 1>` is the finished start draft. Preserve up to three ordered cast/wardrobe pictures after it, with overflow shown as text. `<Video 1>` gives movement and camera guidance. Verify these in the graph, in the frozen packet and after promotion. Keep existing packets readable. Use explicit versioned changes for any new graph.
+- Check [generation preflight](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/GenerationPreflightService.cs), [dispatch](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/GenerationOrchestrator.cs) and [Max promotion](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/StudioRepository.cs) together. Compare at delivered size, inspect facial identity, gaze, fingers, contact, wardrobe, occlusion and unwanted camera drift. A high-resolution encode cannot restore detail that was missing at generation.
+- Keep [film review exports](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/FilmExportService.cs) available with their visible fallbacks. For [production delivery](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/ProductionExportService.cs), verify each legacy approved Max asset or its separately approved new source type, frame count, original project rate, Rec.709 conversion, no accidental black/held frames, cut continuity, dialogue, effects and sync. Test at least one full playback with final sound. Voice-conditioned generation still requires D5.
+- If a provider repeatedly loses a hard contact, use an explicitly selected deterministic hero render through Blender or [Sequencer and Movie Render Queue](https://dev.epicgames.com/documentation/unreal-engine/movie-render-pipeline-in-unreal-engine). Start with a test plate. Pin lens, sensor, camera transforms, assets, lighting, exposure and frame handles. Validate the color transform before encoding. Native final delivery needs a new reviewed production source with equivalent integrity gates. Never mark an external render as H3 Max to bypass existing checks.
+
+### G02 · playable animation
+
+- Keep [ShippingService](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/src/StoryboardStudio.Api/Services/ShippingService.cs) and v1 shipments intact. Add an opt-in, separately versioned motion manifest and explicit consumer. Use the compiler's target-specific FBX and full-precision event/curve metadata for Unreal, with GLB for portable preview. Preserve the native authority. Do not reconstruct skeletal data from a rendered take.
+- Consumer validates the schema, package-relative paths, hashes, rig, clip identity, axes and units in a staging area. On reimport, skip identical hashes, create a versioned candidate for changes and refuse unrelated replacements. Verify the package after reload. Resolve file paths within the package. No private paths or credentials leave the workstation.
+- Locomotion starts in place with controller-owned movement. For a deliberate root-driven montage, transfer movement once to the engine, with bounded warping to an approach point. Use hand IK for final contact. Release IK and prop attachment on every exit, including cancellation. Track actual collision and capsule travel during blending. Keep audio/FX events separate and fire them once.
+- Check [RACAnimation](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/integrations/unreal/RACAnimation/README.md) only on supported ACharacter rigs with calibrated chains, probes and planted-foot curves. Compare enabled/disabled on flat ground, slopes and stairs. Track the weighted boot surface alongside ankle height. Profile a single hero and a representative crowd against the game's measured frame budget. Test reduced detail, lost targets and changing frame rate. [UE verification](https://github.com/raydeStar/reference-asset-compiler/blob/1db6b775991680ae6bba2a6949f4aead72270de4/docs/UE5_VALIDATION.md) includes a fresh reload, map check and cook.
+
+## 8. What earns approval
+
+Set an approved visual reference for each action before tuning. Watch the shot once at normal speed with sound muted. Describe the decision the character made. Watch again from the side and rear, then review the gameplay camera and the final cut with sound. Use frame stepping only after the first impression. A timing graph cannot tell whether a character looks afraid.
+
+### Provisional review thresholds
+
+These are starting alarms for the pilot. Calibrate them against a good take, the actual rig dimensions, target hardware and artistic intent. They are neither universal industry specifications nor evidence of achieved quality.
+
+| Area | Inspect | First alarm or release condition |
+| --- | --- | --- |
+| Playback | World landmarks on the known step fixture at 0, 1, 2 s and seek boundaries | More than 1 mm positional difference across evaluators after unit conversion. Reject doubled travel, incorrect endpoint or an unsupported interpolation silently changing the source. |
+| Grounding and grip | Mark support intervals. Measure palm relative to the handle and sole relative to the support surface over the full interval. Allow authored rolling or sliding explicitly. | Flag tangential drift above 10 mm or penetration above 5 mm. Measure peak and duration, then inspect wrist and knee motion. A pinned wrist with a floating palm fails. |
+| Story and performance | Silhouette, center of mass, foot pressure, shoulder lead, gaze, reaction delay, follow-through and ease into the final pose | Human review must see intention, interruption and retreat in the unlit pass. An intentional pause can be still. Add movement only for a reason. |
+| Generated picture | Compare at native and delivery sizes against the approved motion. Inspect contact, anatomy, costume, face, occlusion, camera, final hold and adjacent shots. | Flag visible events more than two frames from the approved 24 fps beat. Require exact locked editorial cues. A missing event, identity swap or changed action fails regardless of score. Occluded contact is unverified. |
+| Play | Repeated inputs, cancellation before grip, during contact and after release, slopes, frame drops, camera changes, blend and collision traces | Events fire exactly once on the right crossing or are deliberately suppressed by cancellation. Flag a missed simulation tick, stuck IK, double travel, snap, slide or unresponsive exit. Compare p95 CPU/GPU times, memory and input latency against the same level and target budget. |
+| Master | Native source, expected length, decoded timestamps and color, black or duplicate frames, clean edits, dialogue, score, ambience and effects | Review the entire delivered sequence. Preserve the dry mix. A change in grading, sound or source requires a fresh check of the affected delivery. |
+
+**Where to fix a miss**
+
+- The rough performance already feels wrong. Check the acting reference, pose and spacing. Move the weight transfer or the interruption by a few frames and compare. A cleanup pass alone cannot make an indecisive gesture read.
+- The source is good, but only the viewport slips. Inspect time mapping, bind pose, root extraction and coordinate transforms. Reproduce on the 60 cm fixture first.
+- The rendered guide is good, but the returned video opens the door. Reject that take. Try the same source with one modified instruction or profile. If exact contact is essential, route that shot to a native render or composite. Keep the approved animation.
+- The exported animation looks right until the controller takes over. Inspect the capsule, blend state, movement owner and exit policy. Keep the good source and correct runtime behavior.
+
+**Where the last quality work goes.** Budget a deliberate polish pass for hand shapes, eye focus, brows and blinks, compression before contact, costume and hair settling, and the silhouette under the final lens. Check skin deformation, lighting, materials, cloth intersections, temporal ghosting and motion blur in the target renderer. Author the sound against contact frames. Use close-up and gameplay detail levels intentionally. Better models cannot repair a missing facial rig or an unsuitable camera. Hire or schedule animator review of the first three benchmark scenes before scaling production.
+
+### Save decisions, including rejections
+
+Keep one row per revision, output and attempt. Attach the actual private evidence to project-local storage. The ledger in Git should contain sanitized identifiers and results only.
+
+| Case / revision | Output / profile / build | Evidence IDs and input hash | First bad frame or tick | Verdict, reason and reviewer | One change for the next attempt | Time, spend and retakes |
+| --- | --- | --- | --- | --- | --- | --- |
+| HALL-010 / r1 | Motion | Pending | — | Unreviewed | — | — |
+| HALL-010 / r1 | Picture / H3 | Pending | — | Unreviewed | — | — |
+| HALL-010 / r1 | Picture / Muse Video 2 | Pending | — | Unreviewed | — | — |
+| HALL-010 / r1 | Game / cooked build | Pending | — | Unreviewed | — | — |
+
+Measure accepted seconds per hour, cleanup minutes per accepted second, cost per accepted second, first-pass approvals and failure category. Keep every attempt in the denominator for approval rate. Calculate accepted duration from unique delivered seconds. If nothing passes, report the total effort and zero approved seconds. Never average motion, picture and gameplay into one passing score.
+
+### Verification for implementation
+
+Use `NOT_STARTED`, `IN_PROGRESS`, `CONTRACT_VERIFIED`, `VERIFIED` or `BLOCKED` for each milestone. Separate deterministic tests, real app and persistence, actual host, authorized live jobs, human review and packaged recovery. Record exact commits, tool versions, fixture hashes, device and reviewer. A simulated provider proves request handling only. Preserve old project fixtures and test backup, upgrade, restart, export/import, stale work, deduplication and recovery.
+
+Use isolated data and the current checkout's [verification guidance](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/AGENTS.md). Extend [adapter tests](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/tests/StoryboardStudio.Api.Tests/GenerationAdapterContractTests.cs), [job lease tests](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/tests/StoryboardStudio.Api.Tests/GenerationJobLeaseServiceTests.cs), [motion tests](https://github.com/raydeStar/framewright/blob/802883f62ed5c735fb8f67a37a0cd524c4de0f12/tests/StoryboardStudio.Api.Tests/BlockoutMotionTests.cs) and the existing browser journeys. Add a test matrix covering 3 s, 5 s, fractional seconds, wrong canvas or rotation, unavailable credentials, omitted required role, disallowed cloud use, profile drift, timeout before and after job ID persistence, duplicate return, policy failure, missing old asset, manual reimport and a project change during dispatch.
+
+**P00 runs only the relevant offline subset.** Inspect the local test names, scripts and browser test server startup first. Build with already restored packages. Use `dotnet test --no-restore` with the relevant project and filter. Use installed browser dependencies with network access disabled except the isolated local application. Skip any script that would download components, reach an external service or change production files. Record missing prerequisites and continue with other checks.
+
+The broader commands below are examples for future Windows release verification. Add the new test names to the filter. Run the full gate before claiming a release candidate.
+
+```powershell
+dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --filter "FullyQualifiedName~SceneMotionApiTests|FullyQualifiedName~SceneRenderApiTests|FullyQualifiedName~BlockoutMotionTests|FullyQualifiedName~GenerationAdapterContractTests|FullyQualifiedName~AnimationExportApiTests|FullyQualifiedName~ShippingApiTests"
+npm --prefix src/storyboard-studio-web run check
+npm --prefix src/storyboard-studio-web run build
+npm --prefix src/storyboard-studio-web run test:e2e -- scenes.spec.ts blockout-motion.spec.ts ship-to-game.spec.ts
+.\scripts\verify.ps1
+```
+
+Require ordinary keyboard, pointer and tablet workflows, Chromium and iPad WebKit evidence, manual review without an agent, and a separate actual-host check for assisted features. For rollout, enable new routes individually. Rollback disables new submissions and preserves historical reads, approved output and the original H3 path. Restore a pre-upgrade backup only into an isolated copy when verifying recovery.
+
+## 9. First implementation handoff
+
+Attach this file to a local coding session in Framewright. The prompt below also works if the checkout already has an earlier copy of the goal. Keep any local changes and existing evidence.
+
+```text
+Work in my local raydeStar/framewright checkout. Implement P00 only. Build and run the focused offline tests in this session. Give 3D playback, video and gameplay equal weight.
+
+Read AGENTS.md, CONTRIBUTING.md and docs/goals/directed-performance.md. If the goal is missing, put the attached directed-performance.md there. If it exists, keep that copy and its history. Use the attachment as context. In the existing goal, update only the section 7 ledger. Check branch guidance, local changes and current code first. Preserve unrelated work.
+
+Why this matters
+In Skychasers, the bridge camera orbits while the runners slow in midair. Near 3.2 seconds, both runners hold very similar poses in the gray guide and the finished shot. An animator suggested keeping staging precise while directing more body movement in words. Treat that as a hypothesis. The exact bridge generation settings are unknown. We need a reusable skeletal performance even if a video model improves the acting. The plan contains the relevant review notes. No tweet, clip or live generation is needed.
+
+1. 3D playback
+Use the existing 60 cm Step forward fixture. Compare actual browser and motion-sample API results for Hold and Offset at 0, 1 and 2 seconds, just before/on/after the loop seam and at an exact interior STEP key. Use a separate STEP fixture if needed. Compare instance travel, local root and world landmarks. Report the first mismatch with units and measured values.
+
+2. Video
+Freeze HALL-010 once, 120 frames at 24 fps. Exercise saved selection and current H3 guards. Keep profile expectations outside the creative brief. Use offline cases for MiniMax H3, Meta Muse Video 2 and an image-only model. Assert the same source identity. Check that H3 reads 107 of 120 guide frames and all 124 after holding the final image for four extra frames. Both deliveries stay at 120. Verify the $0.80 Muse estimate at the plan’s rate, no audio sent, explicit image-only refusal and zero attempted provider calls or uploads. Separate current behavior from proposed fixtures.
+
+3. Gameplay simulation
+Replay grip, knock, release and rear foot plant at frames 42, 48, 60 and 82. Check first crossings, repeated samples and cancellation before grip, during contact and after release. Verify each active grip is cleared once, with no duplicate events or stuck grips. Label the results as simulation.
+
+Limit edits to tests, fixtures and the goal ledger. Preserve production behavior. Stay offline. No downloads, credentials, external services, other repo changes, shipping or push. Leave the A/B/C acting experiment for later. If a dependency is missing, record the blocker and continue independent checks.
+
+Update section 7 with observed results, simulated expectations and untested cases separately. Report changed files, commands, results, first divergences and the next milestone you recommend. Stop after P00.
+```
+
+**Evidence boundary.** The original proposal combined repository inspection, decoded fixture values, published specifications and example data. The Skychasers review adds observations from the supplied edit and a hypothesis about animation direction. All P00 results start pending. Nothing here establishes a particular bridge prompt, local model identity, live comparison, approval of a generated take or successful game build.
