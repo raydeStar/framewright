@@ -5,7 +5,8 @@ import { canvasToPngBlob } from '../canvasExport'
 import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
 import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
-import { BLOCKOUT_MOTION_ADAPTER, describeBlockoutTake, videoEngines } from '../blockoutMotion'
+import { BLOCKOUT_MOTION_ADAPTER, videoEngines } from '../blockoutMotion'
+import { choiceIsSaved, describeEstimate, describeGuideTake, describeLostFrames, describePlanGuide, describeSend, initialDestination, planStatusLabel } from '../videoPlans'
 import BlockoutContract from './BlockoutContract'
 import CameraMoveEndpoints from './CameraMoveEndpoints'
 import FilmExportDialog from './FilmExportDialog'
@@ -13,7 +14,7 @@ import Artwork from './Artwork'
 import ConfirmDialog from './ConfirmDialog'
 import Dialog from './Dialog'
 import MusicCompositionWorkspace from './MusicCompositionWorkspace'
-import type { AssetPlacementSummary, BlockoutMotionPlanSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
+import type { AssetPlacementSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, VideoPlanSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
 
 const SketchWorkspace = lazy(() => import('./SketchWorkspace'))
 
@@ -1378,12 +1379,18 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
   const [pairIndex, setPairIndex] = useState(0)
   // Follow blockout motion: the take, not an end frame, decides where the shot goes.
   const [follow, setFollow] = useState(false)
-  const [motionPlan, setMotionPlan] = useState<BlockoutMotionPlanSummary>()
+  // V01: the pinned take, every destination's plan from it, and the saved choice.
+  const [videoPlans, setVideoPlans] = useState<ShotVideoPlansSummary>()
+  const [guideJobId, setGuideJobId] = useState<string>()
+  const [destinationId, setDestinationId] = useState<string>()
+  const [savedChoice, setSavedChoice] = useState<ShotVideoChoiceSummary | null>()
+  const [savingChoice, setSavingChoice] = useState(false)
+  const [planRefresh, setPlanRefresh] = useState(0)
   useEffect(() => {
     // A shot with no blockout pair, or a pair that cannot be read, simply offers none.
     void studioApi.blockoutPairs(shot.id).then(setPairs, () => setPairs([]))
-    void Promise.all([studioApi.generationAdapters(), studioApi.candidates(shot.id)])
-      .then(([items, versions]) => {
+    void Promise.all([studioApi.generationAdapters(), studioApi.candidates(shot.id), studioApi.videoChoice(shot.id).catch(() => ({ choice: null }))])
+      .then(([items, versions, saved]) => {
         const compatible = items.filter(item => item.purposes.includes('Video'))
         setAdapters(compatible)
         const ordinary = videoEngines(compatible, false)
@@ -1391,18 +1398,48 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
         const imageVersions = versions.filter(item => item.assetId && item.assetUrl && item.stage !== 'Video')
         setCandidates(imageVersions)
         setFirstFrameCandidateId(current => current ?? imageVersions.find(item => item.isCurrent)?.id ?? imageVersions.find(item => item.approval === 'Ratified')?.id)
+        // A saved choice reopens as it was left: following its pinned take, on its destination.
+        const choice = saved.choice ?? null
+        setSavedChoice(choice)
+        const motion = compatible.find(item => item.id === BLOCKOUT_MOTION_ADAPTER)
+        if (choice && motion && motion.state !== 'Protected') {
+          setFollow(true)
+          setDestinationId(choice.destinationId)
+        }
       })
       .catch(reason => setError(reason instanceof Error ? reason.message : 'Could not load the shot endpoints.'))
   }, [shot.id])
   useEffect(() => {
-    if (!follow) { setMotionPlan(undefined); return }
+    if (!follow) { setVideoPlans(undefined); return }
     let live = true
-    setMotionPlan(undefined)
-    studioApi.blockoutMotionPlan(shot.id, firstFrameCandidateId).then(
-      plan => { if (live) setMotionPlan(plan) },
+    setVideoPlans(undefined)
+    // Read only and local: no provider is asked anything, and nothing is saved.
+    studioApi.videoPlans(shot.id, { expectedShotVersion: shot.version, quality, renderJobId: guideJobId, startCandidateId: firstFrameCandidateId }).then(
+      plans => {
+        if (!live) return
+        setVideoPlans(plans)
+        setSavedChoice(plans.choice ?? null)
+        setDestinationId(current => current && plans.plans.some(plan => plan.profileId === current) ? current : initialDestination(plans.plans, plans.choice?.destinationId))
+      },
       reason => { if (live) setError(reason instanceof Error ? reason.message : 'Could not read the blockout take.') })
     return () => { live = false }
-  }, [follow, shot.id, firstFrameCandidateId])
+  }, [follow, shot.id, shot.version, quality, guideJobId, firstFrameCandidateId, planRefresh])
+  const selectedPlan = follow ? videoPlans?.plans.find(plan => plan.profileId === destinationId) : undefined
+  // While following, the destination decides the engine, and only one this build can prepare for has one.
+  const activeEngine = follow ? (selectedPlan?.canPrepare ? selectedPlan.adapterId ?? undefined : undefined) : selectedAdapter
+  const chooseDestination = (profileId: string) => { setDestinationId(profileId); setManifest(undefined); setPreflight(undefined) }
+  const chooseGuide = (renderJobId: string) => { setGuideJobId(renderJobId || undefined); setManifest(undefined); setPreflight(undefined) }
+  const saveChoice = async () => {
+    const guide = videoPlans?.guide
+    if (!guide || !selectedPlan?.followsPerformance) return
+    setSavingChoice(true); setError(undefined)
+    try {
+      const saved = await studioApi.saveVideoChoice(shot.id, { expectedRevision: savedChoice?.revision ?? 0, renderJobId: guide.renderJobId, contentHash: guide.contentHash, fromFrame: 0, toFrame: guide.frameCount, destinationId: selectedPlan.profileId })
+      setSavedChoice(saved.choice ?? null)
+      setGuideJobId(undefined)
+      setPlanRefresh(value => value + 1)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the video choice.') } finally { setSavingChoice(false) }
+  }
   const motionEngine = adapters.find(item => item.id === BLOCKOUT_MOTION_ADAPTER)
   // Offered only once the artist turns it on in Production setup.
   const offerFollow = Boolean(motionEngine && motionEngine.state !== 'Protected')
@@ -1447,24 +1484,24 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
     setManifest(undefined)
     setPreflight(undefined)
   }
-  const prepare = async () => { setBusy(true); setError(undefined); try { const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (selectedAdapter) setPreflight(await studioApi.generationPreflight(prepared.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
+  const prepare = async () => { setBusy(true); setError(undefined); try { const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId, guideRenderJobId: videoPlans?.guide?.renderJobId }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (activeEngine) setPreflight(await studioApi.generationPreflight(prepared.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
   // After a blocked check (a model file ComfyUI lacks, say) the artist fixes
   // it outside Framewright and asks again; the frozen packet is unchanged.
-  const recheck = async () => { if (!manifest || !selectedAdapter) return; setBusy(true); setError(undefined); try { setPreflight(await studioApi.generationPreflight(manifest.id, selectedAdapter)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not check the video packet again.') } finally { setBusy(false) } }
-  const dispatch = async () => { if (!manifest || !selectedAdapter) return; setBusy(true); setError(undefined); try { const proof = await studioApi.generationPreflight(manifest.id, selectedAdapter); setPreflight(proof); if (!proof.ready) throw new Error(proof.checks.filter(check => check.state === 'Block').map(check => check.detail).join(' ')); await studioApi.dispatchManifest(manifest.id, manifest.manifestHash, selectedAdapter); onQueued() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not dispatch the video packet.'); setBusy(false) } }
-  const selected = adapters.find(item => item.id === selectedAdapter)
+  const recheck = async () => { if (!manifest || !activeEngine) return; setBusy(true); setError(undefined); try { setPreflight(await studioApi.generationPreflight(manifest.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not check the video packet again.') } finally { setBusy(false) } }
+  const dispatch = async () => { if (!manifest || !activeEngine) return; setBusy(true); setError(undefined); try { const proof = await studioApi.generationPreflight(manifest.id, activeEngine); setPreflight(proof); if (!proof.ready) throw new Error(proof.checks.filter(check => check.state === 'Block').map(check => check.detail).join(' ')); await studioApi.dispatchManifest(manifest.id, manifest.manifestHash, activeEngine); onQueued() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not dispatch the video packet.'); setBusy(false) } }
+  const selected = adapters.find(item => item.id === activeEngine)
   const hasFirstFrame = Boolean(firstAssetId)
   const qualityProfile = VIDEO_QUALITY_PROFILES[quality]
   const proxyCanvas = videoProxyCanvas(project.deliveryWidth, project.deliveryHeight, quality)
   return <Dialog className="edit-dialog video-generation-dialog" onClose={onClose} labelledBy="video-generation-title">
     <header><div><p className="eyebrow">Shot endpoints to motion</p><h2 id="video-generation-title">Generate {shot.code} video</h2></div><button onClick={onClose} aria-label="Close video generator">×</button></header>
     <div className="edit-dialog-body">
-      <div className="video-endpoint-intro"><Film size={17} /><span><strong>MiniMax H3 · {qualityProfile.label} · {Math.max(1, Math.round(shot.durationFrames / project.framesPerSecond))} seconds</strong><small>{qualityProfile.detail} {follow ? 'The blockout take sets the motion, so there is no end frame.' : 'Any selected image revision can start the shot; an ending frame remains optional.'}</small></span></div>
+      <div className="video-endpoint-intro"><Film size={17} /><span><strong>{selectedPlan?.name ?? 'MiniMax H3'} · {qualityProfile.label} · {Math.max(1, Math.round(shot.durationFrames / project.framesPerSecond))} seconds</strong><small>{qualityProfile.detail} {follow ? 'The blockout take sets the motion, so there is no end frame.' : 'Any selected image revision can start the shot; an ending frame remains optional.'}</small></span></div>
       <div className="project-format-banner"><LockKeyhole size={16} /><span><strong>Project delivery · {project.deliveryWidth} × {project.deliveryHeight}</strong><small>{project.aspectRatio} · {project.framesPerSecond}fps · every Max take uses this exact canvas</small></span></div>
       <div className="video-quality-picker" role="radiogroup" aria-label="Video quality pass">{(Object.keys(VIDEO_QUALITY_PROFILES) as Exclude<VideoQuality, 'Max'>[]).map(value => { const item = VIDEO_QUALITY_PROFILES[value]; const canvas = videoProxyCanvas(project.deliveryWidth, project.deliveryHeight, value); return <button type="button" role="radio" aria-checked={quality === value} className={quality === value ? 'selected' : ''} key={value} onClick={() => { setQuality(value); setManifest(undefined) }}><span><strong>{value}</strong><small>{canvas.width} × {canvas.height}{value === 'High' ? ` → ${project.deliveryWidth} × ${project.deliveryHeight}` : ' proxy'}</small></span><em>{item.cost}</em></button> })}</div>
       {offerFollow && <div className="video-follow-motion" data-testid="video-follow-motion">
         <label className="video-follow-toggle"><input type="checkbox" checked={follow} onChange={event => chooseFollow(event.target.checked)} /><span><strong>Follow the animated blockout take (experimental)</strong><small>H3 takes the camera move, timing and blocking from the shot&apos;s blockout take, and its look from the start frame. The take decides where the shot lands, so there is no end frame.</small></span></label>
-        {follow && <FollowBlockoutPlan plan={motionPlan} />}
+        {follow && <FollowPerformancePanel plans={videoPlans} destinationId={destinationId} savedChoice={savedChoice} saving={savingChoice} onDestination={chooseDestination} onGuide={chooseGuide} onSave={() => void saveChoice()} onExplore={() => chooseFollow(false)} />}
       </div>}
       {pair && !follow && <div className="video-blockout-pair" data-testid="video-blockout-pair">
         <span><strong>Blockout pair · {describeBlockoutPair(pair)}</strong><small>A start draft and the end rendered to match it. Using it fills in both frames and a brief of what moved between their stills; you review both before anything is prepared.</small></span>
@@ -1493,26 +1530,75 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
       <p className="safety-copy"><Music2 size={15} />The frozen video prompt explicitly excludes music, dialogue, voices, narration, and sound effects. Add them later on separate timeline tracks.</p>
       {manifest && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{follow ? `v${firstCandidate?.version ?? shot.version} + the blockout take's motion` : lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
       <GenerationPacketProof summary={preflight} />
-      <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{listedEngines.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>
+      {!follow && <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{listedEngines.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
-    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest && preflight?.ready === false ? <button className="primary" onClick={() => void recheck()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button> : manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || (follow ? !motionPlan || Boolean(motionPlan.refusal) : Boolean(lastFrameCandidateId && !confirmed))}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : `Review ${quality} settings`}</button>}</footer>
+    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest && preflight?.ready === false ? <button className="primary" onClick={() => void recheck()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button> : manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || (follow ? !videoPlans?.guide || Boolean(videoPlans.refusal) || !selectedPlan?.canPrepare || !activeEngine : Boolean(lastFrameCandidateId && !confirmed))}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : `Review ${quality} settings`}</button>}</footer>
   </Dialog>
 }
 
-/** What following the blockout take would send, or why it cannot yet. */
-function FollowBlockoutPlan({ plan }: { plan?: BlockoutMotionPlanSummary }) {
-  if (!plan) return <p className="endpoint-help" role="status"><LoaderCircle size={14} />Reading the blockout take…</p>
-  const take = describeBlockoutTake(plan)
+/**
+ * V01 · the take the video follows and what every registered destination would
+ * make from it, read from the server: nothing here knows any one destination.
+ * Choosing saves only the take and destination; nothing is prepared or sent.
+ */
+function FollowPerformancePanel({ plans, destinationId, savedChoice, saving, onDestination, onGuide, onSave, onExplore }: {
+  plans?: ShotVideoPlansSummary; destinationId?: string; savedChoice?: ShotVideoChoiceSummary | null; saving: boolean
+  onDestination: (profileId: string) => void; onGuide: (renderJobId: string) => void; onSave: () => void; onExplore: () => void
+}) {
+  if (!plans) return <p className="endpoint-help" role="status"><LoaderCircle size={14} />Reading the blockout take…</p>
+  const guide = plans.guide
+  const selected = plans.plans.find(plan => plan.profileId === destinationId)
+  const saved = choiceIsSaved(savedChoice, guide, destinationId)
   return <div className="video-follow-plan" data-testid="video-follow-plan">
-    {take && <p><strong>Blockout take</strong><span>{take}</span></p>}
-    {plan.refusal
-      ? <p className="endpoint-help" role="status"><CircleAlert size={14} />{plan.refusal}</p>
-      : <>
-        <ul aria-label="Pictures H3 receives">{plan.pictures.map(picture => <li key={picture.tag}><strong>{picture.tag}</strong><span>{picture.name}{picture.role === 'Start frame' ? '' : ` · ${picture.role}`}</span></li>)}</ul>
-        {plan.textOnly.length > 0 && <small>As words only: {plan.textOnly.join(', ')}.</small>}
-        <small>H3 has no keyframe input: the start frame sets the look but is not pinned as the first frame. The take&apos;s own grey look is never copied.</small>
-      </>}
+    {plans.takes.length > 0 && <label className="video-guide-picker"><strong>Performance guide</strong><select aria-label="Performance guide" value={guide?.renderJobId ?? ''} onChange={event => onGuide(event.target.value)}>
+      {!guide && <option value="" disabled>Choose a take</option>}
+      {plans.takes.map(take => <option key={take.renderJobId} value={take.renderJobId}>{describeGuideTake(take)}</option>)}
+    </select></label>}
+    {guide && <p className="video-guide-state" data-testid="video-guide-state" data-pinned={plans.guidePinned}>
+      {plans.guidePinned
+        ? <span><LockKeyhole size={13} /> Pinned: this shot&apos;s video follows this take, whatever is rendered later.</span>
+        : <span>Not pinned yet{guide.newest ? ': the newest take is shown' : ''}. Save the choice to pin it.</span>}
+    </p>}
+    {plans.refusal && <p className="endpoint-help" role="status"><CircleAlert size={14} />{plans.refusal}</p>}
+    <div className="video-destination-picker" role="radiogroup" aria-label="Video destination">{plans.plans.map(plan => <button type="button" role="radio" key={plan.profileId} aria-checked={plan.profileId === destinationId} data-profile={plan.profileId} className={plan.profileId === destinationId ? 'selected' : ''} onClick={() => onDestination(plan.profileId)}>
+      <span><strong>{plan.name}</strong><small>{plan.locality === 'Remote' ? 'Remote service' : 'On this computer'}</small></span>
+      <em className={`plan-status ${plan.status === 'Ready' ? 'ready' : plan.status === 'NeedsDecision' ? 'decision' : 'unavailable'}`}>{planStatusLabel(plan)}</em>
+    </button>)}</div>
+    {selected && <VideoPlanDetail plan={selected} onExplore={onExplore} />}
+    {selected?.followsPerformance && guide && !plans.refusal && <div className="video-choice-save">
+      <button type="button" className="secondary compact" onClick={onSave} disabled={saving || saved}>{saving ? 'Saving…' : saved ? 'Choice saved' : 'Save choice'}</button>
+      <small role="status">{saved ? 'Reopening the shot restores this take and destination. Nothing is queued.' : 'Saves the take and destination only. Nothing is prepared, uploaded or queued.'}</small>
+    </div>}
+  </div>
+}
+
+/** One destination's plan, or why it cannot follow a performance at all. */
+function VideoPlanDetail({ plan, onExplore }: { plan: VideoPlanSummary; onExplore: () => void }) {
+  if (!plan.followsPerformance) return <div className="video-plan" data-testid="video-plan" data-profile={plan.profileId} data-status={plan.status}>
+    <p className="endpoint-help" role="status"><CircleAlert size={14} />{plan.remedy}</p>
+    <button type="button" className="secondary compact" onClick={onExplore}>Explore from a still</button>
+    <small>Turns following off and starts from the start frame with its own brief. Its result is never a follow-motion take.</small>
+  </div>
+  const guide = describePlanGuide(plan)
+  const lost = describeLostFrames(plan)
+  const estimate = describeEstimate(plan)
+  return <div className="video-plan" data-testid="video-plan" data-profile={plan.profileId} data-status={plan.status}>
+    {plan.remedy && <p className="endpoint-help" role="status"><CircleAlert size={14} />{plan.remedy}</p>}
+    {guide && <p><strong>Guide</strong><span>{guide}</span></p>}
+    {lost && <small>{lost}</small>}
+    {plan.transformation && <small>{plan.transformation}</small>}
+    {plan.sends.length > 0 && <ul aria-label={`What ${plan.shortName} receives`}>{plan.sends.map((media, index) => { const send = describeSend(media); return <li key={`${media.role}-${index}`}><strong>{send.label}</strong><span>{send.detail}</span></li> })}</ul>}
+    {plan.wordsOnly.length > 0 && <small>As words only: {plan.wordsOnly.join(', ')}.</small>}
+    <dl className="video-plan-facts">
+      <div><dt>Native</dt><dd>{plan.nativeWidth} × {plan.nativeHeight} at {plan.framesPerSecond} fps · {plan.outputFrames} frames</dd></div>
+      {plan.deliveryConversion && <div><dt>Delivery</dt><dd>{plan.deliveryConversion}</dd></div>}
+      <div><dt>Media</dt><dd>{plan.exposure}</dd></div>
+      {estimate && <div><dt>Cost</dt><dd>{estimate}</dd></div>}
+      <div><dt>Seed</dt><dd>{plan.seed ? 'Selectable' : 'None'}</dd></div>
+    </dl>
+    {plan.unsupported.length > 0 && <ul className="video-plan-unsupported" aria-label={`What ${plan.shortName} cannot do`}>{plan.unsupported.map(item => <li key={item}>{item}</li>)}</ul>}
+    {plan.approvals.length > 0 && <div className="video-plan-approvals"><strong>Decisions before it could run</strong><ul aria-label="Decisions before it could run">{plan.approvals.map(item => <li key={item}>{item}</li>)}</ul></div>}
   </div>
 }
 

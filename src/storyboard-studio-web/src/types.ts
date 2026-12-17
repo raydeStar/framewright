@@ -279,10 +279,11 @@ export interface SceneBlockoutPairSummary {
   endCandidateId: string; endVersion: number; endBindingId: string; endStillTime: number
   motionBrief: string
 }
-/** The shot's newest animated blockout take, as it was rendered. */
+/** The animated blockout take a plan follows, as it was rendered; pinned when the shot's saved choice names it. */
 export interface BlockoutMotionTakeSummary {
   jobId: string; assetId: string; bindingId: string
   framesPerSecond: number; frameCount: number; seconds: number; completedAt?: string | null
+  contentHash?: string | null; pinned?: boolean
 }
 /** One picture H3 would receive, by the tag its prompt calls it. */
 export interface BlockoutMotionPictureSummary { tag: string; name: string; role: string; referenceId?: string | null; assetId?: string | null }
@@ -296,6 +297,44 @@ export interface BlockoutMotionPlanSummary {
   enabled: boolean; take?: BlockoutMotionTakeSummary | null; reencode: boolean
   referenceFrames: number; framesRead: number
   pictures: BlockoutMotionPictureSummary[]; textOnly: string[]; refusal?: string | null
+}
+/**
+ * V01: the take a shot's video follows, pinned by the artist, and where it
+ * would be made. The range is [fromFrame, toFrame); revision guards stale saves.
+ */
+export interface ShotVideoChoiceSummary {
+  revision: number; mode: string; renderJobId: string; assetId: string; contentHash: string; bindingId: string
+  fromFrame: number; toFrame: number; destinationId: string; savedAt?: string | null
+}
+/** One finished blockout take of the shot a guide could pin. */
+export interface VideoGuideTakeSummary {
+  renderJobId: string; assetId: string; contentHash: string; bindingId: string; sceneVersion: number; bindingShotVersion: number
+  framesPerSecond: number; frameCount: number; seconds: number; completedAt?: string | null; pinned: boolean; newest: boolean
+}
+/** One file a destination would receive, in the order it receives them. */
+export interface VideoPlanMediaSummary { role: string; kind: string; name: string; tag?: string | null; contentHash?: string | null; silent: boolean }
+export type VideoPlanStatus = 'Ready' | 'NeedsDecision' | 'Unavailable'
+/**
+ * What one destination would make from the pinned performance, from local
+ * data only. Nothing is uploaded, queued or spent; canPrepare says whether
+ * this build can prepare a packet for it at all.
+ */
+export interface VideoPlanSummary {
+  profileId: string; name: string; shortName: string; model: string; locality: 'Local' | 'Remote'; status: VideoPlanStatus; remedy?: string | null
+  followsPerformance: boolean; canPrepare: boolean; prepareNote?: string | null
+  intentDigest: string; profileDigest: string; planDigest: string
+  guideHash?: string | null; guideFrames: number; guideFramesRead: number; unreadGuideFrames: number; transformation?: string | null
+  nativeWidth: number; nativeHeight: number; framesPerSecond: number; outputFrames: number; outputSeconds: number; deliveryFrames: number
+  deliveryWidth: number; deliveryHeight: number; deliveryConversion: string
+  sends: VideoPlanMediaSummary[]; wordsOnly: string[]; unsupported: string[]; exposure: string; approvals: string[]
+  seed: boolean; estimatedUsdCents?: number | null; pricingDate?: string | null; retention?: string | null
+  /** The engine that would make it, when this build has one. */
+  adapterId?: string | null
+}
+/** The plans for every registered destination from one guide, the takes to choose from, and the saved choice. */
+export interface ShotVideoPlansSummary {
+  shotId: string; shotVersion: number; intentDigest: string; guide?: VideoGuideTakeSummary | null; guidePinned: boolean
+  takes: VideoGuideTakeSummary[]; choice?: ShotVideoChoiceSummary | null; plans: VideoPlanSummary[]; refusal?: string | null
 }
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {

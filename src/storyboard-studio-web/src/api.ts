@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -218,8 +218,19 @@ export const studioApi = {
   blockoutMotionPlan: (shotId: string, startCandidateId?: string) =>
     request<BlockoutMotionPlanSummary>(`/api/shots/${shotId}/blockout-motion${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
   // Freezes a video packet that follows the blockout take; nothing is sent until dispatch.
-  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string }) =>
+  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string; guideRenderJobId?: string }) =>
     request<GenerationManifestSummary>(`/api/shots/${shotId}/blockout-motion`, { method: 'POST', body: JSON.stringify(body) }),
+  // V01: every registered destination's plan from one guide, from local data only. Reading it saves and sends nothing.
+  videoPlans: (shotId: string, query: { expectedShotVersion: number; quality: 'Low' | 'Medium' | 'High'; renderJobId?: string; startCandidateId?: string }) => {
+    const params = new URLSearchParams({ expectedShotVersion: String(query.expectedShotVersion), quality: query.quality })
+    if (query.renderJobId) params.set('renderJobId', query.renderJobId)
+    if (query.startCandidateId) params.set('startCandidateId', query.startCandidateId)
+    return request<ShotVideoPlansSummary>(`/api/shots/${shotId}/video-plans?${params.toString()}`)
+  },
+  videoChoice: (shotId: string) => request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`),
+  // Saves which take the video follows and where it would be made; nothing is prepared or sent.
+  saveVideoChoice: (shotId: string, body: { expectedRevision: number; renderJobId: string; contentHash: string; fromFrame: number; toFrame: number; destinationId: string }) =>
+    request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`, { method: 'PUT', body: JSON.stringify({ ...body, mode: 'FollowPerformance' }) }),
   // Freezes a manifest only; dispatchManifest is what starts the engine.
   renderFromBlockout: (bindingId: string, body: { expectedShotVersion: number; adapterId: string; startCandidateId?: string }) =>
     request<GenerationManifestSummary>(`/api/scene-stills/${bindingId}/render-from-blockout`, { method: 'POST', body: JSON.stringify(body) }),

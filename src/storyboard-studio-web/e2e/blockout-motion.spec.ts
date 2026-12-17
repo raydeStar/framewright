@@ -5,10 +5,11 @@ import { expect, test, type Page } from '@playwright/test'
  * pins ComfyUI off, so Generate video first offers no such choice and lists
  * no such engine. The engine's readiness and the server's plan are then stood
  * in at the route, so the choice, what it says H3 would receive, and the one
- * packet it prepares can be seen without a GPU or a rendered take. B10: a
- * reviewed take, stood in the same way, is promoted to Max on the engine that
- * made it. The backend tests prove the plan, the frozen packet, the Max
- * packet, and what ComfyUI is sent.
+ * packet it prepares can be seen without a GPU or a rendered take. Since V01
+ * the plan is the server's destination plans, stood in the same way; V01's
+ * own journey reads them from a real take. B10: a reviewed take, stood in the
+ * same way, is promoted to Max on the engine that made it. The backend tests
+ * prove the plan, the frozen packet, the Max packet, and what ComfyUI is sent.
  */
 type ProjectRow = { id: string; name: string; isActive: boolean }
 const engineId = 'comfyui-h3-blockout-motion'
@@ -62,7 +63,7 @@ test('generate video offers to follow the blockout take only once it is on, says
   const original = before.find(project => project.isActive)!
   const name = `Follow motion ${testInfo.project.name} ${Date.now()}`
   try {
-    const { shot, imageId } = await createShotProject(page, name)
+    const { shot } = await createShotProject(page, name)
     await page.reload()
     await page.getByRole('button', { name: /Open SH-090,/ }).click()
     const generate = page.getByRole('button', { name: 'Generate video from this image' })
@@ -83,22 +84,33 @@ test('generate video offers to follow the blockout take only once it is on, says
     expect(listed.map(engine => engine.id)).toContain(engineId)
     await page.route('**/api/generation/adapters', route => route.fulfill({ json: listed.map(engine => engine.id === engineId
       ? { ...engine, state: 'Ready', canDispatch: true, detail: 'H3 follows the blockout take.' } : engine) }))
-    const plan = {
-      enabled: true,
-      take: { jobId: crypto.randomUUID(), assetId: crypto.randomUUID(), bindingId: crypto.randomUUID(), framesPerSecond: 24, frameCount: 48, seconds: 2 },
-      reencode: false, referenceFrames: 48, framesRead: 39,
-      pictures: [
-        { tag: '<Picture 1>', name: 'Start frame', role: 'Start frame', assetId: imageId },
-        { tag: '<Picture 2>', name: 'Pilot', role: 'Character', referenceId: 'pilot' },
-        { tag: '<Picture 3>', name: 'Flight jacket', role: 'Wardrobe', referenceId: 'jacket' },
-      ],
-      textOnly: ['Painterly look'], refusal: null as string | null,
+    const takeJobId = crypto.randomUUID()
+    const h3Plan = {
+      profileId: engineId, name: 'MiniMax H3 · follow this performance', shortName: 'H3', model: 'H3', locality: 'Local', status: 'Ready', remedy: null as string | null,
+      followsPerformance: true, canPrepare: true, prepareNote: null, intentDigest: 'i'.repeat(64), profileDigest: 'p'.repeat(64), planDigest: 'd'.repeat(64),
+      guideHash: 'a'.repeat(64), guideFrames: 48, guideFramesRead: 39, unreadGuideFrames: 9, transformation: null,
+      nativeWidth: 864, nativeHeight: 480, framesPerSecond: 24, outputFrames: 56, outputSeconds: 2.333, deliveryFrames: 48, deliveryWidth: 1920, deliveryHeight: 1080,
+      deliveryConversion: 'A Low proxy at 864 × 480.', exposure: 'Stays on this computer: the local ComfyUI reads the guide and pictures.', approvals: [],
+      sends: [
+        { role: 'start', kind: 'image', name: 'Start frame', tag: '<Picture 1>', contentHash: 'b'.repeat(64), silent: false },
+        { role: 'cast', kind: 'image', name: 'Pilot', tag: '<Picture 2>', contentHash: 'c'.repeat(64), silent: false },
+        { role: 'cast', kind: 'image', name: 'Flight jacket', tag: '<Picture 3>', contentHash: 'e'.repeat(64), silent: false },
+        { role: 'guide', kind: 'video', name: 'Blockout take · 48 frames at 24 fps', tag: '<Video 1>', contentHash: 'a'.repeat(64), silent: true },
+      ] as unknown[],
+      wordsOnly: ['Painterly look'], unsupported: ['No end frame: the take decides where the shot lands.'], seed: true, estimatedUsdCents: 0, pricingDate: null, retention: null, adapterId: engineId,
     }
+    const plans = {
+      shotId: shot.id, shotVersion: shot.version, intentDigest: 'i'.repeat(64), guidePinned: false, choice: null, refusal: null as string | null,
+      guide: { renderJobId: takeJobId, assetId: crypto.randomUUID(), contentHash: 'a'.repeat(64), bindingId: crypto.randomUUID(), sceneVersion: 2, bindingShotVersion: 2, framesPerSecond: 24, frameCount: 48, seconds: 2, pinned: false, newest: true },
+      takes: [] as unknown[],
+      plans: [h3Plan, { ...h3Plan, profileId: 'comfyui-h3-video', name: 'MiniMax H3 · from stills', shortName: 'H3 from stills', status: 'Unavailable', followsPerformance: false, canPrepare: false,
+        remedy: 'This destination accepts still images only, so it cannot follow a performance. Explore from a still is a separate action with its own brief.', sends: [], wordsOnly: [], adapterId: 'comfyui-h3-video' }],
+    }
+    plans.takes = [plans.guide]
     const asked: string[] = []
-    await page.route(`**/api/shots/${shot.id}/blockout-motion*`, async route => {
-      if (route.request().method() !== 'GET') return route.fallback()
+    await page.route(`**/api/shots/${shot.id}/video-plans*`, async route => {
       asked.push(route.request().url())
-      await route.fulfill({ json: plan })
+      await route.fulfill({ json: plans })
     })
     const writes: string[] = []
     page.on('request', request => { if (request.method() !== 'GET') writes.push(`${request.method()} ${new URL(request.url()).pathname}`) })
@@ -116,13 +128,15 @@ test('generate video offers to follow the blockout take only once it is on, says
     await expect(dialog.getByRole('combobox', { name: 'End frame' })).toHaveCount(0)
     const told = follow.getByTestId('video-follow-plan')
     await expect(told).toContainText('48 frames at 24 fps · 2 s · H3 follows its first 39 frames (1.63 s)')
-    await expect(told.getByRole('list', { name: 'Pictures H3 receives' }).getByRole('listitem')).toHaveText([
-      '<Picture 1>Start frame', '<Picture 2>Pilot · Character', '<Picture 3>Flight jacket · Wardrobe',
+    await expect(told.getByRole('list', { name: 'What H3 receives' }).getByRole('listitem')).toHaveText([
+      '<Picture 1>Start frame', '<Picture 2>Pilot', '<Picture 3>Flight jacket', '<Video 1>Blockout take · 48 frames at 24 fps · silent',
     ])
     await expect(told).toContainText('As words only: Painterly look.')
-    // Only the follow-motion engine is listed while following, and it is chosen.
-    await expect(engines.getByRole('radio')).toHaveCount(1)
-    await expect(engines.getByRole('radio', { name: /follow blockout motion/ })).toHaveAttribute('aria-checked', 'true')
+    // While following, the destinations replace the engine list, and the follow-motion engine is chosen.
+    await expect(engines).toHaveCount(0)
+    const destinations = told.getByRole('radiogroup', { name: 'Video destination' })
+    await expect(destinations.getByRole('radio')).toHaveCount(2)
+    await expect(destinations.getByRole('radio', { name: /follow this performance/ })).toHaveAttribute('aria-checked', 'true')
     // The plan is read for the start frame the dialog will prepare from: the shot's current version.
     const versions = await (await page.request.get(`/api/shots/${shot.id}/candidates`)).json() as { id: string; isCurrent: boolean }[]
     const startCandidate = versions.find(item => item.isCurrent)!.id
@@ -154,19 +168,19 @@ test('generate video offers to follow the blockout take only once it is on, says
     })
     await dialog.getByRole('button', { name: 'Review Low settings' }).click()
     await expect(dialog.locator('.video-manifest-proof')).toContainText("+ the blockout take's motion")
-    expect(prepared).toEqual([{ expectedShotVersion: shot.version, motionBrief: expect.any(String), quality: 'Low', takeId: expect.any(String), firstFrameCandidateId: startCandidate }])
+    expect(prepared).toEqual([{ expectedShotVersion: shot.version, motionBrief: expect.any(String), quality: 'Low', takeId: expect.any(String), firstFrameCandidateId: startCandidate, guideRenderJobId: takeJobId }])
     expect(writes).toEqual([`POST /api/shots/${shot.id}/blockout-motion`])
     await dialog.getByRole('button', { name: 'Generate Low pass' }).click()
     await expect(dialog).toHaveCount(0)
     expect(dispatched).toEqual([{ expectedManifestHash: manifest.manifestHash, adapterId: engineId }])
 
     // A take H3 cannot follow says why, and nothing can be prepared.
-    plan.refusal = 'The blockout take runs 1 seconds. H3 follows a reference video of 2 to 15 seconds; change the shot\'s length and render a new take.'
-    plan.framesRead = 0
+    plans.refusal = 'The blockout take runs 1 seconds. H3 follows a reference video of 2 to 15 seconds; change the shot\'s length and render a new take.'
+    Object.assign(h3Plan, { status: 'Unavailable', remedy: plans.refusal, canPrepare: false, guideFrames: 0, guideFramesRead: 0, unreadGuideFrames: 0, sends: [] })
     await generate.click()
     await follow.getByRole('checkbox', { name: /Follow the animated blockout take/ }).check()
     await expect(follow.getByTestId('video-follow-plan')).toContainText('H3 follows a reference video of 2 to 15 seconds')
-    await expect(follow.getByRole('list', { name: 'Pictures H3 receives' })).toHaveCount(0)
+    await expect(follow.getByRole('list', { name: 'What H3 receives' })).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: 'Review Low settings' })).toBeDisabled()
     // Turning it off brings the end frame and the ordinary engines back.
     await follow.getByRole('checkbox', { name: /Follow the animated blockout take/ }).uncheck()
