@@ -504,6 +504,8 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
       clip: {
         clipAssetId: clipSourceId, clipName: clip.name, clipAssetName: null,
         start: 0, end: clip.duration, speed: 1, time: 0, loop: false, rootMotion: 'Hold',
+        // A new binding plays under scene motion; only one saved before it keeps the legacy rules.
+        motionVersion: 2,
       },
     }))
   }
@@ -960,6 +962,10 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
                     <option value="Hold">Hold · the character stays where you put it</option>
                     <option value="Offset">Offset · the clip moves the object once</option>
                   </select></label>
+                  {(selected.clip.motionVersion ?? 1) < 2 && <p className="model-note" data-testid="scene-clip-legacy">
+                    Saved before scene motion, so it plays exactly as it was drawn: the clip's travel stays in the pose and Root motion does not move the object.{' '}
+                    <button type="button" onClick={() => editClip({ motionVersion: 2 })}>Use scene motion</button>
+                  </p>}
                   <button type="button" onClick={() => editInstance(selected.id, instance => ({ ...instance, clip: null }))}>Clear clip</button>
                 </div>}
               </>}

@@ -447,6 +447,13 @@ export interface SceneClipBindingSummary {
   clipAssetId: string; clipName: string; clipAssetName: string | null
   start: number; end: number; speed: number; time: number; loop: boolean
   rootMotion: 'Hold' | 'Offset'
+  /**
+   * The scene-motion rules the binding plays under (sceneMotion.ts): 1 for a
+   * binding saved before scene motion, which keeps its root travel inside the
+   * pose as it was drawn; 2 for scene motion. A scene always reports it; a
+   * snapshot written before it existed has none and is version 1.
+   */
+  motionVersion?: 1 | 2
 }
 /** A rigid part turning about a pivot declared in its own space. No skeleton. */
 export interface SceneRigidMotionSummary {
@@ -457,9 +464,16 @@ export interface SceneRigidMotionSummary {
 export interface SceneMotionSampleSummary {
   sceneId: string; instanceId: string; instanceName: string; time: number
   kind: 'Character' | 'RigidPart' | 'Static'
-  joints: { bone: string; parent: string | null; position: number[]; restPosition: number[] }[]
+  joints: { bone: string; parent: string | null; position: number[]; restPosition: number[]; worldPosition?: number[] | null }[]
   rootOffset: number[]; rootMotion: 'Hold' | 'Offset'
   position: number[]; rotation: number[]; angle: number
+  scale?: number[] | null; clipTime?: number | null; cycle?: number | null
+  phase?: 'Playing' | 'Looping' | 'Holding' | null; motionVersion?: 1 | 2 | null
+}
+
+/** Every object in one scene version at one scene time, as the viewport draws it. */
+export interface SceneMotionEvaluationSummary {
+  sceneId: string; sceneVersion: number; time: number; instances: SceneMotionSampleSummary[]
 }
 /** What the artist reads about a stored model, measured from the stored bytes. */
 export interface ModelProfileSummary {
