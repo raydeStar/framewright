@@ -376,7 +376,7 @@ public sealed class DirectedPerformanceP01PlaybackTests(ITestOutputHelper output
         new(instance.Id, instance.AssetId, instance.Name, instance.Position, instance.Rotation, instance.Scale,
             instance.Placeholder, instance.Clip, instance.Motion);
 
-    private static byte[] RewriteManifest(byte[] package, Action<JsonObject> change)
+    internal static byte[] RewriteManifest(byte[] package, Action<JsonObject> change)
     {
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         using (var source = new ZipArchive(new MemoryStream(package), ZipArchiveMode.Read))

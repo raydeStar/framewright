@@ -261,11 +261,14 @@ public enum NewAngleZoom { Wide, Medium, Close }
 /// node. The take is &lt;Video 1&gt;, the start frame &lt;Picture 1&gt;, and
 /// the cast follows. Preparing sends nothing. Since B10 its takes promote to
 /// Max like any video take.
+/// TakeId is a take label that varies the seed; it never selects a take. V01:
+/// GuideRenderJobId names the blockout take to follow. Without it the shot's
+/// pinned take is used, and a shot with no pin falls back to its newest take.
 /// </summary>
-public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null);
+public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null, Guid? GuideRenderJobId = null);
 
-/// <summary>The shot's newest animated blockout take: its rate and length as rendered.</summary>
-public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt);
+/// <summary>The animated blockout take a plan follows: its rate and length as rendered.</summary>
+public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt, string? ContentHash = null, bool Pinned = false);
 
 /// <summary>One picture H3 would receive, by the tag the prompt calls it.</summary>
 public sealed record BlockoutMotionPictureSummary(string Tag, string Name, string Role, string? ReferenceId = null, Guid? AssetId = null);
@@ -279,6 +282,66 @@ public sealed record BlockoutMotionPictureSummary(string Tag, string Name, strin
 public sealed record BlockoutMotionPlanSummary(
     bool Enabled, BlockoutMotionTakeSummary? Take, bool Reencode, int ReferenceFrames, int FramesRead,
     BlockoutMotionPictureSummary[] Pictures, string[] TextOnly, string? Refusal);
+
+/// <summary>
+/// V01 · the performance a shot's video follows, pinned by the artist: the
+/// finished blockout take (its render job, asset, content hash and binding)
+/// and the frame range followed, [FromFrame, ToFrame). Where it would be made
+/// is a destination profile id. Revision guards a stale save.
+/// </summary>
+public sealed record ShotVideoChoiceSummary(
+    int Revision, string Mode, Guid RenderJobId, Guid AssetId, string ContentHash, Guid BindingId,
+    int FromFrame, int ToFrame, string DestinationId, DateTimeOffset? SavedAt);
+
+/// <summary>The saved choice, or none.</summary>
+public sealed record ShotVideoChoiceState(ShotVideoChoiceSummary? Choice);
+
+/// <summary>
+/// Saves which take a shot's video follows and where it would be made. Mode is
+/// FollowPerformance, the only mode V01 saves. The range must be the whole take.
+/// </summary>
+public sealed record SaveShotVideoChoiceRequest(
+    int ExpectedRevision, Guid RenderJobId, string ContentHash, int FromFrame, int ToFrame, string DestinationId,
+    string Mode = ShotVideoModes.FollowPerformance);
+
+public static class ShotVideoModes
+{
+    public const string FollowPerformance = "FollowPerformance";
+}
+
+/// <summary>One finished blockout take of the shot, as a guide could pin it.</summary>
+public sealed record VideoGuideTakeSummary(
+    Guid RenderJobId, Guid AssetId, string ContentHash, Guid BindingId, int SceneVersion, int BindingShotVersion,
+    int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt, bool Pinned, bool Newest);
+
+/// <summary>One file a destination would receive, in the order it receives them.</summary>
+public sealed record VideoPlanMediaSummary(string Role, string Kind, string Name, string? Tag, string? ContentHash, bool Silent);
+
+/// <summary>
+/// V01 · VideoPlanV1: what one destination would make from the shot's pinned
+/// performance, worked out from local data only. Status is Ready, NeedsDecision
+/// or Unavailable, with a direct remedy. Nothing is uploaded, queued or spent;
+/// CanPrepare says whether this build can prepare a packet for it at all.
+/// </summary>
+public sealed record VideoPlanSummary(
+    string ProfileId, string Name, string ShortName, string Model, string Locality, string Status, string? Remedy,
+    bool FollowsPerformance, bool CanPrepare, string? PrepareNote,
+    string IntentDigest, string ProfileDigest, string PlanDigest,
+    string? GuideHash, int GuideFrames, int GuideFramesRead, int UnreadGuideFrames, string? Transformation,
+    int NativeWidth, int NativeHeight, int FramesPerSecond, int OutputFrames, double OutputSeconds, int DeliveryFrames,
+    int DeliveryWidth, int DeliveryHeight, string DeliveryConversion,
+    VideoPlanMediaSummary[] Sends, string[] WordsOnly, string[] Unsupported, string Exposure, string[] Approvals,
+    bool Seed, int? EstimatedUsdCents, string? PricingDate, string? Retention, string? AdapterId = null);
+
+/// <summary>
+/// The plans for every registered video destination from one guide: the take
+/// they follow (pinned, named in the request, or the newest), the shot's
+/// takes to choose from, and the saved choice. Refusal says why there is no
+/// guide to plan from.
+/// </summary>
+public sealed record ShotVideoPlansSummary(
+    Guid ShotId, int ShotVersion, string IntentDigest, VideoGuideTakeSummary? Guide, bool GuidePinned,
+    VideoGuideTakeSummary[] Takes, ShotVideoChoiceSummary? Choice, VideoPlanSummary[] Plans, string? Refusal);
 
 /// <summary>
 /// A finished draft of this shot rendered from another still of the same

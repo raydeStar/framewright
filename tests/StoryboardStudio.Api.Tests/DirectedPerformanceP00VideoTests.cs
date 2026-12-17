@@ -411,9 +411,9 @@ public sealed class DirectedPerformanceP00VideoTests(ITestOutputHelper output)
     // ---------------------------------------------------------------------
     // HALL-010 through the production path, with no generator involved.
 
-    private sealed record Hall(Guid ShotId, int DurationFrames, int FramesPerSecond, Guid SceneId, Guid BindingId, Guid TakeJobId, Guid StartCandidateId);
+    internal sealed record Hall(Guid ShotId, int DurationFrames, int FramesPerSecond, Guid SceneId, Guid BindingId, Guid TakeJobId, Guid StartCandidateId);
 
-    private static async Task<Hall> SetUpHallAsync(HttpClient client)
+    internal static async Task<Hall> SetUpHallAsync(HttpClient client)
     {
         var project = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!.Project;
         Assert.Equal(24, project.FramesPerSecond);
@@ -451,7 +451,7 @@ public sealed class DirectedPerformanceP00VideoTests(ITestOutputHelper output)
     }
 
     /// <summary>The artist renders the shot's blockout still, approves it, then renders its animated take frame by frame.</summary>
-    private static async Task<(Guid BindingId, Guid TakeJobId)> RenderTakeAsync(HttpClient client, Guid sceneId, int sceneVersion, Guid shotId)
+    internal static async Task<(Guid BindingId, Guid TakeJobId)> RenderTakeAsync(HttpClient client, Guid sceneId, int sceneVersion, Guid shotId)
     {
         var project = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!.Project;
         var shot = await RenderFromBlockoutTests.ShotAsync(client, shotId);
@@ -487,7 +487,7 @@ public sealed class DirectedPerformanceP00VideoTests(ITestOutputHelper output)
         return (binding.Id, completed.JobId);
     }
 
-    private static async Task TurnOnAsync(HttpClient client)
+    internal static async Task TurnOnAsync(HttpClient client)
     {
         using var request = new HttpRequestMessage(HttpMethod.Put, "/api/setup/generation")
         {
@@ -504,13 +504,14 @@ public sealed class DirectedPerformanceP00VideoTests(ITestOutputHelper output)
     private static async Task<GenerationPreflightSummary> PreflightAsync(HttpClient client, Guid manifestId, string adapterId)
         => (await client.GetFromJsonAsync<GenerationPreflightSummary>($"/api/manifests/{manifestId}/preflight?adapterId={adapterId}", RenderFromBlockoutTests.WebJson))!;
 
-    private static StudioApiFactory Factory(string dataRoot, ProviderAttempts attempts) =>
+    internal static StudioApiFactory Factory(string dataRoot, ProviderAttempts attempts, Action<IServiceCollection>? more = null) =>
         new(dataRoot, deleteDataRoot: false, startGenerationWorker: false, configureServices: services =>
         {
             // Every HTTP client the application builds counts the attempt and is refused.
             services.ConfigureHttpClientDefaults(builder => builder.ConfigurePrimaryHttpMessageHandler(() => new RefuseAndCount(attempts)));
             services.RemoveAll<ISceneVideoEncoder>();
             services.AddSingleton<ISceneVideoEncoder>(new SyntheticTakeEncoder());
+            more?.Invoke(services);
         });
 
     private void Evidence(string step, object value) =>
@@ -518,7 +519,7 @@ public sealed class DirectedPerformanceP00VideoTests(ITestOutputHelper output)
 
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    private sealed class ProviderAttempts
+    internal sealed class ProviderAttempts
     {
         private readonly ConcurrentQueue<string> requests = new();
         public int Count => requests.Count;
@@ -526,7 +527,7 @@ public sealed class DirectedPerformanceP00VideoTests(ITestOutputHelper output)
         public void Add(HttpRequestMessage request) => requests.Enqueue($"{request.Method} {request.RequestUri}");
     }
 
-    private sealed class RefuseAndCount(ProviderAttempts attempts) : HttpMessageHandler
+    internal sealed class RefuseAndCount(ProviderAttempts attempts) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -536,7 +537,7 @@ public sealed class DirectedPerformanceP00VideoTests(ITestOutputHelper output)
     }
 
     /// <summary>Stands in for FFmpeg's scene encoder: one small, distinct movie per take.</summary>
-    private sealed class SyntheticTakeEncoder : ISceneVideoEncoder
+    internal sealed class SyntheticTakeEncoder : ISceneVideoEncoder
     {
         private int takes;
 

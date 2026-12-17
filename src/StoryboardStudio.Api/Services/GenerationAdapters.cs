@@ -1078,8 +1078,10 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
     private static string Bound(string value) => value.Length <= 800 ? value : value[..800] + "…";
 }
 
-public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter
+public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter, IVideoProfileSource
 {
+    public VideoProfileV1 DestinationProfile => VideoProfiles.H3FromStills;
+
     public const string AdapterId = "comfyui-h3-video";
     private bool Enabled => settings?.ComfyUiVideoEnabled ?? configuration.GetValue("Integrations:ComfyUi:VideoSubmissionEnabled", false);
     private string? WorkflowPath => ComfyUi.ResolveWorkflowPath(configuration["Integrations:ComfyUi:ExternalVideoWorkflowPath"]);

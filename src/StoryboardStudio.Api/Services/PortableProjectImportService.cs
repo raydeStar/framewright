@@ -181,6 +181,10 @@ public sealed class PortableProjectImportService(
             row.VideoLastFrameCandidateId = Optional(candidateIds, row.VideoLastFrameCandidateId, "last-frame candidate");
             row.ProductionVideoJobId = Optional(jobIds, row.ProductionVideoJobId, "video job");
             row.ProductionVideoAssetId = Optional(assetIds, row.ProductionVideoAssetId, "video asset");
+            // V01: the pinned guide follows its take into the new project; its content hash travels unchanged.
+            row.VideoGuideJobId = Optional(jobIds, row.VideoGuideJobId, "pinned guide take");
+            row.VideoGuideAssetId = Optional(assetIds, row.VideoGuideAssetId, "pinned guide video");
+            row.VideoGuideBindingId = Optional(bindingIds, row.VideoGuideBindingId, "pinned guide binding");
         }
         foreach (var row in package.ShotVersions)
         {

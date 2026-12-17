@@ -40,6 +40,7 @@ public static class StudioDatabaseInitializer
     private const string BlockoutCastMigration = "20261210-blockout-plan-cast-v29";
     private const string StandInJointsMigration = "20261210-stand-in-joint-pose-v30";
     private const string SceneMotionVersionMigration = "20261217-scene-motion-version-v31";
+    private const string ShotVideoChoiceMigration = "20261217-shot-video-choice-v32";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -461,6 +462,31 @@ public static class StudioDatabaseInitializer
             }, cancellationToken);
         }
 
+        // V32 pins the take a shot's video follows and where it would be made.
+        // Every shot already saved has no choice: its video keeps working as
+        // before, and a follow-motion take still falls back to the newest one.
+        if (!await HasMigrationAsync(db, ShotVideoChoiceMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, ShotVideoChoiceMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, ShotVideoChoiceMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "Shots", "VideoChoiceMode", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideJobId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideAssetId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideContentHash", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideBindingId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideFromFrame", "INTEGER NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideToFrame", "INTEGER NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoDestinationId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoChoiceRevision", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoChoiceSavedAt", "TEXT NULL", cancellationToken);
+            }, cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -620,6 +646,7 @@ public static class StudioDatabaseInitializer
             BlockoutCastMigration => "blockout-plan-person-items-carry-identity-character-and-appearance-authorities",
             StandInJointsMigration => "person-stand-ins-store-a-custom-pose-as-a-turn-at-every-joint",
             SceneMotionVersionMigration => "scene-instance-clip-bindings-record-their-scene-motion-version-existing-rows-are-legacy-version-1",
+            ShotVideoChoiceMigration => "shot-pins-the-blockout-take-its-video-follows-and-a-destination-profile-existing-shots-have-no-choice",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")

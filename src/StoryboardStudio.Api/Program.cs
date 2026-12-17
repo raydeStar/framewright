@@ -119,6 +119,9 @@ builder.Services.AddScoped<AssetImageGenerationService>();
 builder.Services.AddScoped<ImageCutoutService>();
 builder.Services.AddScoped<NewAngleService>();
 builder.Services.AddScoped<BlockoutMotionService>();
+// V01: video destinations with no adapter yet register a profile on their own.
+builder.Services.AddSingleton<IVideoProfileSource, MuseVideo2Profile>();
+builder.Services.AddScoped<VideoPlanningService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -774,8 +777,20 @@ app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Tas
 // video packet. Preparing may add a 24 fps copy of the take to the library;
 // neither sends anything to a provider.
 app.MapGet("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
-    Guid shotId, Guid? startCandidateId, BlockoutMotionService motion, CancellationToken cancellationToken)
-    => ToHttpResult(await motion.PlanAsync(shotId, startCandidateId, cancellationToken)));
+    Guid shotId, Guid? startCandidateId, Guid? takeJobId, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PlanAsync(shotId, startCandidateId, cancellationToken, takeJobId)));
+// V01: plans for every registered video destination from the shot's pinned
+// performance, from local data only, and the saved take and destination.
+// Neither reading nor saving sends, uploads or queues anything.
+app.MapGet("/api/shots/{shotId:guid}/video-plans", async Task<IResult> (
+    Guid shotId, int expectedShotVersion, Guid? renderJobId, Guid? startCandidateId, VideoQuality? quality, VideoPlanningService planning, CancellationToken cancellationToken)
+    => ToHttpResult(await planning.PlanAsync(shotId, expectedShotVersion, renderJobId, startCandidateId, quality ?? VideoQuality.Low, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/video-choice", async Task<IResult> (
+    Guid shotId, VideoPlanningService planning, CancellationToken cancellationToken)
+    => ToHttpResult(await planning.ChoiceAsync(shotId, cancellationToken)));
+app.MapPut("/api/shots/{shotId:guid}/video-choice", async Task<IResult> (
+    Guid shotId, SaveShotVideoChoiceRequest request, VideoPlanningService planning, CancellationToken cancellationToken)
+    => ToHttpResult(await planning.SaveChoiceAsync(shotId, request, cancellationToken)));
 app.MapPost("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
     Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, CancellationToken cancellationToken)
     => ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken)));

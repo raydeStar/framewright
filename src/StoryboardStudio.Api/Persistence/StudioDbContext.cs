@@ -317,6 +317,18 @@ public sealed class ShotRecord
     public Guid? VideoLastFrameCandidateId { get; set; }
     public Guid? ProductionVideoJobId { get; set; }
     public Guid? ProductionVideoAssetId { get; set; }
+    // V01: the performance the shot's video follows, pinned, and where it would
+    // be made. Null until the artist saves a choice; Revision guards stale saves.
+    public string? VideoChoiceMode { get; set; }
+    public Guid? VideoGuideJobId { get; set; }
+    public Guid? VideoGuideAssetId { get; set; }
+    public string? VideoGuideContentHash { get; set; }
+    public Guid? VideoGuideBindingId { get; set; }
+    public int? VideoGuideFromFrame { get; set; }
+    public int? VideoGuideToFrame { get; set; }
+    public string? VideoDestinationId { get; set; }
+    public int VideoChoiceRevision { get; set; }
+    public DateTimeOffset? VideoChoiceSavedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
