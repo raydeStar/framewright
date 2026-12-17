@@ -1,21 +1,52 @@
 # Framewright implementation handoff
 
+## A pinned guide and read-only video destinations (V01, 2026-12-17)
+
+- A shot can pin the blockout take its video follows: **Save choice** in the
+  follow panel stores the take's job, video asset, content hash, binding, the
+  whole frame range and a destination on the shot (migration
+  `20261217-shot-video-choice-v32`, own revision, never the shot's version).
+  `GET`/`PUT /api/shots/{shotId}/video-choice`; a stale revision is 409, an
+  image-only or unregistered destination, a part of a take or another mode is
+  400, a different video than the one reviewed is 409. Working packages carry
+  the choice and import remaps its IDs.
+- `GET /api/shots/{shotId}/video-plans?expectedShotVersion=&renderJobId=&startCandidateId=&quality=`
+  plans every registered destination from one take, from local data only: it
+  asks no provider anything and saves nothing. Each plan is Ready, Needs
+  decision or Unavailable with a remedy, and says what it sends, what goes as
+  words, native size, delivery conversion, lost frames, exposure, cost and
+  seed. Destinations are `VideoProfileV1`s from adapters implementing
+  `IVideoProfileSource` or registered on their own (`VideoProfiles.cs`): H3
+  follow-motion (local, ready), Meta Muse Video 2 (planning only, no adapter,
+  figures from the goal dated 2026-12-17) and H3 from stills (image-only,
+  refused for follow motion).
+- Which take a plan or a prepared packet follows: the one named, else the
+  pinned one, else (no pin) the newest. A pinned take that is gone or whose
+  video changed is refused, never swapped. Prepare is sent the take on screen
+  (`guideRenderJobId`).
+- In Generate video, following replaces the engine list with a guide picker
+  and destination radios built from the plans. An image-only destination shows
+  its remedy and **Explore from a still**, which turns following off. Preflight
+  still asks the local ComfyUI read-only questions only on Review, Check again
+  and Generate.
+
 ## Follow blockout motion (2026-12-10), and its Max pass (2026-12-11)
 
 - **Follow the animated blockout take (experimental)** in Generate video
   appears only once Production setup's **Follow blockout motion with ComfyUI
   H3 (experimental)** switch is on (off by default, kept when a caller leaves
   it out, locked by an environment setting). Ticked, the dialog reads
-  `GET /api/shots/{shotId}/blockout-motion?startCandidateId=` and says what H3
+  `GET /api/shots/{shotId}/blockout-motion?startCandidateId=` (since V01, the
+  video plans) and says what H3
   would receive: the take (frames, rate, seconds, any 24 fps copy, and how many
   frames H3 actually follows), `<Picture 1>` the start frame, the cast after
   it, and what goes as words only. The end frame, the blockout pair, and the
   fixed-ending confirmation are hidden (the take decides where the shot
-  lands), only the follow-motion engine is listed, and a take H3 cannot follow
+  lands), only the follow-motion engine is listed (since V01, the destinations), and a take H3 cannot follow
   says why and leaves Prepare disabled. Unticking restores everything.
 - `POST /api/shots/{shotId}/blockout-motion` (`BlockoutMotionService`)
   prepares one frozen video packet and sends nothing. It uses the shot's newest
-  finished animated take (M17), refused outside 2-15 s, and a finished start
+  finished animated take (M17; since V01 the named or pinned take comes first), refused outside 2-15 s, and a finished start
   draft as `<Picture 1>`; the grey still is refused. The cast is each framed
   figure's character, then what it wears, then the shot's own references; at
   most three people or wardrobe pictures go as pictures, and every other

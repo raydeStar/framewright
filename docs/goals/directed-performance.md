@@ -391,7 +391,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | --- | --- | --- | --- | --- |
 | P00 · Framewright | Existing fixtures | Record playback parity, provider plan fixtures, available H3 graph evidence and a simulated game replay in the [P00 results](#p00-results-to-fill-in-the-local-checkout). | Failing or passing reproducer for each offline hypothesis. Record live gaps explicitly. | `CONTRACT_VERIFIED` 2026-12-17 · offline baseline recorded; first divergences in [P00 results](#p00-results-to-fill-in-the-local-checkout). No live or human evidence by design. |
 | P01 · Framewright | P00 | Align root, seam, STEP and time sampling. Compute moving actor placement for blocking. Check skeleton identity for new cross-model bindings. | Browser, server and exact-frame capture agree on transforms. Reopen a legacy scene. | `CONTRACT_VERIFIED` 2026-12-17 · versioned scene motion, shared golden vectors and a scene evaluation path; browser, server and still capture agree at 0 mm; legacy scenes reopen as drawn. See [P01 results](#p01-results--one-character-moves-the-same-way-everywhere). No human or live evidence. |
-| V01 · Framewright | P00 | Select a pinned existing guide. Show read-only plans for H3, Muse and an incompatible profile in the same video panel. | No uploads. Change destination, save, reopen and preserve source identity. Direct API rejects incompatible modes. | NOT_STARTED |
+| V01 · Framewright | P00 | Select a pinned existing guide. Show read-only plans for H3, Muse and an incompatible profile in the same video panel. | No uploads. Change destination, save, reopen and preserve source identity. Direct API rejects incompatible modes. | `CONTRACT_VERIFIED` 2026-12-17 · a shot pins its guide take; H3, Muse (planning only) and an image-only route are planned from one source with no provider call; the choice survives reopen, restart, upgrade and packages; incompatible modes are refused. See [V01 results](#v01-results--a-pinned-guide-and-read-only-destination-plans). No human or live evidence. |
 | V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | NOT_STARTED |
 | V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | NOT_STARTED |
 | G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | NOT_STARTED |
@@ -631,6 +631,150 @@ Recorded on 17 December 2026. P00's tables above are kept as the baseline they r
 **Checkpoint.** Local commits on `feat/directed-performance-p01`: `1c40e89` (server), `c42161f` (viewport) and this ledger. The checks above ran on exactly that code, before it was committed. The branch is fetched into the checkout as a ref only. Nothing is pushed or merged.
 
 **Recommendation (2026-12-17): V01.** P01's exit evidence holds offline in both browsers. The goal's order is to rotate through P01, V01 and G01 before the larger P02 UI. V01 is dependency-ready and carries P00's two video findings: the selector follows the newest take, and H3 preflight queries ComfyUI. G01 still needs its rig and an isolated Unreal sandbox. P02 now has the motion version and the scene evaluation path it needs.
+
+### V01 results · a pinned guide and read-only destination plans
+
+Recorded on 17 December 2026.
+
+**Run record (2026-12-17).**
+- **Code tested:** branch `feat/directed-performance-v01`, cut from `feat/directed-performance-p01` (`c151eec`) in the same plain clone. The artist's checkout and its uncommitted edits on `feat/blockout-to-frame` were not touched. The commits are named in the checkpoint below.
+- **Tools, packages and isolation:** as for P01 (.NET 10.0.203, Node 22.15.0, Playwright 1.64.1). The browser journey encodes its takes through the ordinary scene-render route with the workstation's FFmpeg (`N-118380-gca3550948c-20250129`). The backend tests use P00's stand-in encoder. Nothing was downloaded. No credential, provider, GPU or ComfyUI queue was touched, and every outbound proxy pointed at a closed port.
+- **Fixtures:** no new committed fixtures.
+  - The backend tests use P00's HALL-010 (120 frames at 24 fps, an Actor wearing a Coat, a Hall look reference, delivery 2304 × 960).
+  - The browser journey builds its own HALL-010 through the ordinary routes: a drawn start draft, an Actor with a picture, a swinging knocker, an approved still and two takes whose 120 frames the page draws (delivery 1920 × 1080). The second take, the decoy, is drawn differently so that it is a different video.
+
+**Decisions.** The plan left these open. They were made in this session without the artist and can be revisited.
+
+1. **A shot pins the take its video follows.**
+   - The choice is stored on the shot: mode, render job, video asset, content hash, binding, frame range and destination, plus its own revision and the time it was saved.
+   - Migration `20261217-shot-video-choice-v32` adds the ten `Shots` columns after the usual pre-migration backup. Existing shots have no choice.
+   - The choice travels with the shot in working packages. Package import remaps its job, asset and binding IDs and keeps the hash. A package made before V01 imports with no choice.
+   - Saving the choice has its own revision, `VideoChoiceRevision`, and leaves the shot's version and `UpdatedAt` alone, so choosing a destination never makes a frozen packet or a review stale. A stale revision is refused with 409. Saving the same choice again changes nothing.
+   - A guide follows its whole take: the range must be `[0, FrameCount)`. Trimming a guide is later work.
+2. **Which take a plan or a prepared packet follows.** In this order:
+   - a take named in the request;
+   - else the pinned take;
+   - else the newest finished take, but only for a shot with no pin. This keeps B09's behaviour for existing shots.
+
+   A pinned take that is no longer a finished take, or whose video hash no longer matches, is refused with a direct remedy. The newest take is never put in its place.
+3. **Destinations come from one registry.** A destination is a `VideoProfileV1`. It is either described by a generation adapter that implements `IVideoProfileSource`, or registered on its own. The plans, the panel and the save check read only that registry. No scene, shot or panel code names a destination.
+   - **MiniMax H3 · follow this performance** is the profile of the existing `comfyui-h3-blockout-motion` adapter. It is local, takes four tagged pictures with the video last, and reads its guide on H3's 17k+5 grid.
+   - **Meta Muse Video 2 · edit this performance** is a profile only: it plans, has no adapter, and cannot be prepared or dispatched. That is V01b. Its figures are planning assumptions taken from this goal and not checked with Meta in this offline session:
+     - 1280 × 720 at 24 fps;
+     - 4–30 s for the guide and for the output;
+     - no seed;
+     - 8 ¢ a second each way, as of 2026-12-17;
+     - results kept 30 days, outside zero data retention.
+   - **MiniMax H3 · from stills** is the real image-only route, `comfyui-h3-video`. For follow motion it is Unavailable, with the remedy "This destination accepts still images only, so it cannot follow a performance. Explore from a still is a separate action with its own brief."
+4. **Planning is pure and local.**
+   - `GET /api/shots/{id}/video-plans` reads the project database and the adapters' configuration only. It asks no provider anything and saves nothing.
+   - It is scoped to the active project, the shot, the expected shot version and an owned render ID.
+   - For each destination it returns Ready, Needs decision or Unavailable with a remedy.
+   - Each plan carries the intent digest, which is the same for every destination, plus its own profile digest and plan digest.
+5. **Preflight keeps its local check behind an explicit action.** P00 asked whether preflight may query a local provider. It may, but only as it does now:
+   - H3's preflight asks the local ComfyUI read-only questions (`object_info`, `system_stats`) on the explicit Review, Check again and Generate actions, and only when the route is enabled.
+   - It never contacts a remote service.
+   - Opening the panel, reading plans, switching destinations and saving the choice ask nothing.
+   - Preflight code is unchanged.
+6. **The panel.** Following the performance replaces the engine list with a guide picker and a destination radiogroup, built entirely from the plans response.
+   - A follow-capable destination shows what it receives, what goes as words, its native size, delivery conversion, exposure, cost, seed, unsupported controls, lost frames, and the decisions it would need.
+   - An image-only destination shows its remedy and a separate **Explore from a still** action, which turns following off.
+   - **Save choice** is explicit and saves only the take and the destination.
+   - Prepare sends the take on screen (`guideRenderJobId`), so it never resolves to a different take.
+   - Following is offered only when the follow-motion engine is enabled, as in B09.
+7. **Existing packets and guards are unchanged.** Version 4 packets keep their readers. The follow-motion dispatch guard still refuses every other engine, including a destination registered only in a test.
+
+**Tests.**
+- `DirectedPerformanceV01VideoTests` (4):
+  - One pinned take plans H3, Muse and the image-only destination, and the choice survives a decoy take, a restart, a working package and a legacy package.
+  - A shot saved before V01 opens after the upgrade with no choice, and can pin one.
+  - Two destinations registered only in the test appear in the plans; the image-only one is refused for follow motion.
+  - A pinned take whose video changed, or that is no longer a finished take, is refused and never swapped for the newest.
+- `DirectedPerformanceP00VideoTests` and `DirectedPerformanceP01PlaybackTests`: helpers made `internal` for reuse. No assertion changed.
+- `unit/videoPlans.test.ts` (7): the panel's wording, the first destination shown, and when a choice counts as saved.
+- `e2e/directed-performance-v01.spec.ts`, on desktop Chromium and iPad Pro 11 WebKit.
+- `e2e/blockout-motion.spec.ts` (B09, B10): the follow-motion journey now stands in the `video-plans` response rather than B09's plan. It checks the destination radiogroup where it checked the single engine radio, and that the prepared request names the take. Its other assertions are unchanged.
+
+**Commands** (from the repository root unless noted):
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore --filter "FullyQualifiedName~DirectedPerformanceV01"`
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore`
+- `npm --prefix src/storyboard-studio-web run check`
+- `npx playwright test directed-performance-v01.spec.ts blockout-motion.spec.ts`, from `src/storyboard-studio-web`
+- `npx playwright test`, from `src/storyboard-studio-web`
+- `.\scripts\public-release-audit.ps1`
+
+**Results:**
+- V01 backend tests: 4 of 4.
+- Full backend project: 660 of 660 (P01's 656 plus V01's 4).
+- `npm run check`: typecheck, lint, format and 204 of 204 unit tests.
+- V01 and B09/B10 journeys: 8 of 8 (4 tests in each browser). The V01 journey took about 30 s per browser.
+- Full browser suite (`npx playwright test`, both browsers): 292 passed and 8 skipped by design, the same eight as P01 (six desktop-only proofs on tablet, and model generation on both, which needs a test Python). None failed. That is P01's 298 tests plus the V01 journey in each browser.
+- `scripts/public-release-audit.ps1`: passed, for tracked and untracked candidate files.
+- Apart from Node type definitions, both changed specs type-check cleanly. The build adds no warning: `VideoPlanning.cs` had one (CA1826), fixed. The remaining CA1861 is in P01's test file.
+
+| Check | Observed | Evidence and status |
+| --- | --- | --- |
+| One source, three plans | **H3:** Ready and local. Reads 107 of the 120 guide frames and renders 124, delivered as 120. Sends 4 tagged pictures with `<Video 1>` last; the Hall look goes as words. No charge.<br>**Muse:** Needs decision, planning only. 1280 × 720, follows all 120 frames, 120 out (5 s). Sends the guide first, then the look and one cast picture; Coat and Hall look go as words. 80 ¢. Its three decisions are to send the guide and 2 pictures to Meta, to fit 16:9 into 2304 × 960, and to spend $0.80.<br>**Image-only:** Unavailable, with its remedy.<br>All three share one intent digest, and both video plans carry the same guide hash. The profile and plan digests are all different. | D, with A in both browsers (at 1920 × 1080, Muse scales 1.5× with no aspect decision, so two decisions). Matches. |
+| Switching destinations | Switching from H3 to Muse and back leaves the intent and each plan's digest unchanged. High quality changes only H3's plan. In the browser, every plans response read from the reviewed take had one intent digest, the reviewed hash on both video plans and three different plan digests, and reading wrote nothing. | D + A, both browsers. Only the destination's own plan changes. |
+| Save and reopen | **Save choice** on Muse sent exactly one request, `PUT …/video-choice`. Closing and reopening the dialog, and reloading the page, both reopened following the pinned take on Muse, marked "Choice saved". The server holds revision 1: FollowPerformance, the reviewed take and hash, frames 0–120, Muse. On the server the choice also survives a restart. | A, both browsers; D with a real restart. Matches. |
+| Pinned against newest | With no pin, the panel shows the newest take, the decoy, and says it is not pinned. The artist chose the older reviewed take and pinned it, and the decoy is a different video in both browsers. On the server, after a decoy take:<br>- plans still follow the pinned take, and the take list is newest first with its marks;<br>- B09's plan reports the pinned take;<br>- prepare without a named take freezes the pinned take;<br>- prepare naming the decoy freezes the decoy;<br>- an unknown take is refused with 400. | D + A. P00's finding is resolved. |
+| Pinned take changed or gone | The pinned take's video hash is changed in the database: refused ("is not the one chosen for HALL-010"). The guide stays the pinned take, every plan is Unavailable and prepare is refused with 409. The pinned job is marked failed: refused ("no longer a finished blockout take"), with no guide and only the decoy listed, and prepare is refused. Naming the decoy still plans. Restoring the job restores the pin. | D. Matches; nothing is swapped. |
+| Direct API refusals | Seven PUTs are refused:<br>- image-only destination: 400 "cannot follow a performance";<br>- Explore-from-a-still mode: 400;<br>- unregistered destination: 400;<br>- stale revision: 409;<br>- a video other than the one reviewed: 409;<br>- frames 0–107 only: 400;<br>- a take of another shot: 400.<br>A stale plan version gets 409 and a foreign render ID 404. A follow packet sent to the image-only route or to GPT Image is refused with 400 by the existing guard. In the browser, a PUT for the image-only route gets 400. | D + A. Matches. |
+| Registry extensibility | Registered only in the test: a fictional image-only adapter and an offline profile at 30 fps on an 8k+1 grid, whole seconds and no seed. Both appear in order: H3, Muse, odd grid, H3 from stills, fictional. The odd grid plans 150 frames out and reads 145 of 150. It notes the re-encode from 24 to 30 fps and the conversion back to 24. The fictional destination is refused for follow motion in the API and in dispatch. In the browser, a fifth destination added to the server's answer renders, offers no Save choice and keeps Review disabled. Explore from a still turns following off and brings back the end frame and the engine list. No panel code changed for either. Neither is approved for submission. | D + A. Matches. |
+| No uploads, no provider | Every HTTP client the server builds counted 0 attempts across the four tests; an attempt would have been refused and counted. In the browser, no request left the page's origin, the only write was the choice PUT, and the shot's jobs and manifests were unchanged. | D + A, both browsers. |
+| Upgrade from before V01 | The database was put back to the pre-V01 schema: the ten columns dropped and the migration row removed. On reopen, one backup was written with its `.sha256`. The backup has no `Video%` columns and holds HALL-010. The shot reopens with no choice, its plans follow the newest take, and saving gives revision 1. | D + real persistence. Matches. |
+| Packages | A working package exported and imported as a new project carries the choice with remapped job, asset and binding IDs and the same hash and destination, still pinned. A package stripped of the ten fields imports with no choice and follows the newest take. | D. Matches. |
+| Keyboard and layout | Muse was chosen with focus and Enter. The panel does not scroll sideways in either browser. On tablet the destinations stack, with the remedy and Explore from a still readable. | A, both browsers. Screenshots were AI-read, not human-reviewed. |
+
+**P00's findings, now.**
+- The selector no longer follows the newest take when a take is pinned. The newest take is used only for a shot with no pin.
+- H3 preflight still asks the local ComfyUI read-only questions, but only on explicit Review, Check again and Generate; planning asks nothing.
+
+**Detection check.** Each defect below was introduced in the clone and the matching tests were run. The file was then restored and touched, so the next build saw the restore. Afterwards the focused backend run (V01, P00 video and B09; 41 tests), the unit file and both journeys passed.
+
+| Defect introduced | Caught by |
+| --- | --- |
+| The pin is ignored, so the newest take is followed | The source test and the pinned-take test (2 of 41) |
+| A pinned take whose video changed is followed anyway | The pinned-take test (1 of 41) |
+| A pinned take that is gone falls back to the newest | The pinned-take test (1 of 41) |
+| Prepare ignores the take it is sent and freezes the pinned one | The source test: preparing the decoy by name (1 of 41) |
+| An image-only destination is saved for follow motion | The source test and the registry test (2 of 41). The first attempt's pattern also matched the planner's own image-only line, so it was not run. It was narrowed and run alone. |
+| A stale choice overwrites a newer one | The source test (1 of 41) |
+| A video other than the one reviewed is pinned | The source test (1 of 41) |
+| Part of a take is pinned | The source test (1 of 41) |
+| H3 is said to follow every guide frame, off its grid | The source test and the registry test (2 of 41) |
+| Planning asks the local ComfyUI before answering | All four V01 tests: each counted an attempt (4 of 41) |
+| Package import keeps the old take IDs | The source test (1 of 41) |
+| The upgrade forgets the destination column | The upgrade test (1 of 41) |
+| The last unread guide frame is miscounted | Unit wording test |
+| The panel ignores the saved destination | Unit first-destination test |
+| The panel opens on an image-only destination | Unit first-destination test. The first sweep missed it: the test fed destinations only in the server's order, where an image-only one is never first. Two cases with the image-only destination first were added, and it is caught. |
+| A different take reads as the saved choice | Unit saved-choice test |
+| Reopening does not restore the saved choice | V01 journey: following is not ticked when the dialog reopens |
+| **Save choice** pins the newest take, not the one on screen | V01 journey: on reopen the guide is the decoy, not the take reviewed |
+| An image-only destination offers **Save choice** | V01 journey: Save choice appears for H3 from stills |
+| A planning-only destination can be prepared on the H3 engine | V01 journey: Review is enabled on Muse |
+| Prepare does not name the take on screen | B09 journey: the prepared request lacks `guideRenderJobId` |
+
+**Not done, and limits.**
+- Muse is planning only. There is no adapter, credential slot, upload, owned job or probe; that is V01b. Its figures are this goal's assumptions, not checked with Meta.
+- The fictional image-only adapter and the odd-grid profile exist only in tests. The image-only destination in the product is the real H3-from-stills route.
+- In the guide picker, two takes of the same scene version differ only by short hash and their newest or pinned mark. A rendered time, or the take's version number, would help the artist find the take they reviewed.
+- A guide always follows its whole take. Trimming is not built.
+- **Explore from a still** turns following off and returns to the ordinary path. That path keeps the one motion brief field, so there is no separately saved exploration brief yet.
+- H3's exposure line says the media stay on this computer. It assumes the configured ComfyUI is local and does not read the endpoint.
+- The changed-video refusal was exercised by rewriting the asset's hash in the database. The product has no path that replaces a take's video.
+- Saving a choice does not mark older frozen packets stale. Each packet names its own take, and Prepare freezes the take on screen.
+- The browser journey's takes are drawn frames sent through the ordinary render route, not viewport captures. Capture is P01's.
+- `scripts/verify.ps1` was not run: it restores and installs dependencies, which this offline session does not allow.
+- No physical stylus or human review. The screenshots of the panel were AI-read. No provider, GPU or ComfyUI work.
+
+**Checkpoint.** Local commits on `feat/directed-performance-v01`: `9495a94` (server and backend tests), `3ec2032` (panel, unit and browser tests) and this ledger with the handoff note. The checks above ran on exactly that code before it was committed. The branch is fetched into the checkout as a ref only. Nothing is pushed or merged.
+
+**Recommendation (2026-12-17): V01a, unless G01 is authorized.** V01's exit evidence holds offline in both browsers.
+- **G01** is next in the goal's rotation, but it needs the Reference Asset Compiler repository and an isolated Unreal sandbox, which need the artist's authorization.
+- **V01a** is dependency-ready and Framewright-only. It builds directly on the pinned plan: local guide export, manual result import, and isolated H3 translation behind the plan.
+- **P02** is also ready.
 
 ### P03-P04 · motion candidates
 
