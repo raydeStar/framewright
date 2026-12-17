@@ -156,6 +156,7 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
         // A clip binding is checked against the clip's own file and against the
         // rig it would drive, before any of it is written. A mismatched skeleton
         // or an out-of-range trim is refused here rather than at playback.
+        var motionVersions = new Dictionary<SaveSceneInstanceRequest, int>(ReferenceEqualityComparer.Instance);
         foreach (var instance in instances.Where(instance => instance.Clip is not null))
         {
             // Animation readiness is judged against the compiler's skeleton
@@ -163,10 +164,23 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             // immutable, so a binding this scene already holds keeps that verdict:
             // a studio without the compiler (another machine, an imported copy)
             // can still save the scene rather than having it stranded.
-            var alreadyBound = existing.Any(record => record.Id == instance.Id && record.AssetId == instance.AssetId
+            var held = existing.FirstOrDefault(record => record.Id == instance.Id && record.AssetId == instance.AssetId
                 && record.ClipAssetId == instance.Clip!.ClipAssetId && record.ClipName == instance.Clip.ClipName);
+            var alreadyBound = held is not null;
             if (await ValidateClipAsync(instance, alreadyBound, cancellationToken) is { } clipError)
                 return RepositoryResult<SceneSummary>.Invalid(clipError);
+
+            // A binding keeps the scene-motion rules it was saved under, so an
+            // approved scene is never quietly re-read under new ones. Moving an
+            // old binding to scene motion is the artist's explicit choice, and
+            // nothing new is ever bound under the legacy rules.
+            var version = instance.Clip!.MotionVersion ?? held?.ClipMotionVersion ?? SceneMotion.CurrentVersion;
+            if (version is not (SceneMotion.LegacyVersion or SceneMotion.CurrentVersion))
+                return RepositoryResult<SceneSummary>.Invalid("A clip's motion version must be 1, as saved before scene motion, or 2, scene motion.");
+            if (version == SceneMotion.LegacyVersion && held?.ClipMotionVersion != SceneMotion.LegacyVersion)
+                return RepositoryResult<SceneSummary>.Invalid(
+                    $"{instance.Name}'s clip cannot play under the legacy motion rules: only a clip bound before scene motion keeps them.");
+            motionVersions[instance] = version;
         }
 
         var now = timeProvider.GetUtcNow();
@@ -216,6 +230,7 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             record.ClipTime = instance.Clip?.Time ?? 0;
             record.ClipLoop = instance.Clip?.Loop ?? false;
             record.ClipRootMotion = instance.Clip?.RootMotion;
+            record.ClipMotionVersion = motionVersions.TryGetValue(instance, out var motionVersion) ? motionVersion : SceneMotion.CurrentVersion;
             record.MotionAxis = instance.Motion?.Axis;
             record.MotionPivotX = instance.Motion?.Pivot[0] ?? 0;
             record.MotionPivotY = instance.Motion?.Pivot[1] ?? 0;
@@ -374,7 +389,7 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
         return new SceneClipBindingSummary(
             clipAssetId, clipName, clipNames.GetValueOrDefault(clipAssetId),
             row.ClipStart, row.ClipEnd, row.ClipSpeed, row.ClipTime, row.ClipLoop,
-            row.ClipRootMotion ?? nameof(ClipRootMotion.Hold));
+            row.ClipRootMotion ?? nameof(ClipRootMotion.Hold), row.ClipMotionVersion);
     }
 
     private static SceneRigidMotionSummary? DescribeMotion(SceneInstanceRecord row) =>
@@ -415,6 +430,21 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
         var unmatched = clip.TargetBones.Where(bone => !bones.Contains(bone)).ToArray();
         if (unmatched.Length > 0)
             return $"That clip moves bones this object's skeleton does not have, starting with {unmatched[0]}.";
+
+        // A clip from another model is only honestly playable on the skeleton
+        // it was made for. Matching bone names is not enough: a skeleton with
+        // the same names and other proportions or rest turns would slide its
+        // feet or bend its limbs wrongly. Retargeting is the compiler's work, so
+        // a new binding needs the exact skeleton; one already held keeps its
+        // verdict like readiness does.
+        if (!alreadyBound && binding.ClipAssetId != assetId)
+        {
+            var source = clipSource.Value.Rig;
+            if (source.Fingerprint is null || rig.Fingerprint is null)
+                return "That clip's skeleton cannot be confirmed as this object's own, so it is not bound. Bind a clip made for this model.";
+            if (!string.Equals(source.Fingerprint, rig.Fingerprint, StringComparison.Ordinal))
+                return "That clip was made for a different skeleton from this object's, so it is not bound. Bind a clip made for this model, or have the compiler retarget it.";
+        }
 
         if (!double.IsFinite(binding.Start) || !double.IsFinite(binding.End) || binding.Start < 0 || binding.End > clip.Duration)
             return $"A clip trim must lie between 0 and {clip.Duration} seconds.";

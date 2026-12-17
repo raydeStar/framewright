@@ -864,6 +864,12 @@ public sealed class SceneInstanceRecord
     public bool ClipLoop { get; set; }
     /// <summary>How this object's clip moves its root: Hold or Offset, never both.</summary>
     public string? ClipRootMotion { get; set; }
+    /// <summary>
+    /// The scene-motion rules this clip binding plays under. A row written
+    /// before the column existed, and a project package exported before it, is
+    /// version 1 and keeps playing as it was drawn; see SceneMotion.
+    /// </summary>
+    public int ClipMotionVersion { get; set; } = 1;
     /// <summary>A rigid part's declared pivot and swing, for an object with no skeleton.</summary>
     public string? MotionAxis { get; set; }
     public double MotionPivotX { get; set; }

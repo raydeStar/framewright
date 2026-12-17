@@ -51,6 +51,9 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
         {
             // An object turning on a pivot is where its motion has it at the still's time.
             var instance = AtTime(saved, binding.StillTime);
+            // So is a character that its clip walks across the scene.
+            var travelled = await TravelledAsync(saved, binding.StillTime, cancellationToken);
+            if (travelled is not null) instance = instance with { Position = travelled };
             var placeholder = instance.Placeholder;
             // A floor is the ground the scene stands on, not a subject to render.
             if (placeholder?.Shape == "Plane") { grounds.Add(instance.Name); continue; }
@@ -85,7 +88,7 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
                 CardRole: placeholder?.Shape == "Card" ? cast.CardRole ?? SceneService.PlateCard : null,
                 MovesDuringShot: instance.Clip is not null || instance.Motion is not null,
                 PoseChanges: custom is { Changed.Length: > 0 } posed ? posed.Changed : null,
-                PlacedAt: instance.Motion is not null ? Round(binding.StillTime) : null));
+                PlacedAt: instance.Motion is not null || travelled is not null ? Round(binding.StillTime) : null));
         }
 
         var authorityNames = await db.References.AsNoTracking()
@@ -108,6 +111,30 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
             new RigidMotionSampler.Motion(motion.Pivot, motion.Axis, motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong),
             instance.Position, instance.Rotation, Math.Clamp(time, 0, motion.Seconds));
         return sampled.Ok ? instance with { Position = sampled.Position, Rotation = sampled.Rotation } : instance;
+    }
+
+    /// <summary>
+    /// Where a character advancing under scene motion stands at <paramref name="time"/>:
+    /// its saved place plus the ground its clip has covered by then, exactly as the
+    /// viewport and the capture place it. A clip played in place never leaves its
+    /// mark, and a binding saved before scene motion keeps its travel inside the
+    /// pose, so both stay at their saved placement, as before. Null when the clip
+    /// or the model cannot be read, which leaves the saved placement too.
+    /// </summary>
+    private async Task<double[]?> TravelledAsync(SceneInstanceSummary instance, double time, CancellationToken cancellationToken)
+    {
+        if (instance.Clip is not { } clip || instance.AssetId is not { } assetId) return null;
+        if ((clip.MotionVersion ?? SceneMotion.LegacyVersion) < SceneMotion.CurrentVersion) return null;
+        if (clip.RootMotion != nameof(ClipRootMotion.Offset)) return null;
+        var source = await assets.RigAndClipsAsync(clip.ClipAssetId, cancellationToken);
+        var target = await assets.RigAndClipsAsync(assetId, cancellationToken);
+        var played = source?.Clips.FirstOrDefault(candidate => candidate.Name == clip.ClipName);
+        if (played is null || target is null) return null;
+        var evaluated = SceneMotion.Evaluate(
+            target.Value.Rig, played,
+            new SceneMotion.Binding(clip.Start, clip.End > clip.Start ? clip.End : played.Duration, clip.Speed, clip.Loop, true, SceneMotion.CurrentVersion),
+            instance.Position, instance.Rotation, instance.Scale, Math.Max(0, time), SceneMotion.Mode.Scene);
+        return evaluated.Ok ? evaluated.ObjectPosition : null;
     }
 
     /// <summary>A stand-in's own box, around its origin, the way the viewport draws its shape.</summary>

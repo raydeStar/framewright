@@ -214,8 +214,9 @@ public sealed record SceneBlockingObjectSummary(
     bool MovesDuringShot = false,
     // For a custom pose: the limbs that differ from Pose, the nearest preset.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PoseChanges = null,
-    // For an object turning on a pivot: the still's time, in seconds, at which
-    // its placement was worked out. Null when the placement is the saved one.
+    // For an object turning on a pivot, or a character an advancing clip has
+    // walked (scene motion only): the still's time, in seconds, at which its
+    // placement was worked out. Null when the placement is the saved one.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PlacedAt = null);
 
 /// <summary>An object of the saved scene that the still does not show, and why.</summary>
@@ -435,7 +436,8 @@ public sealed record RigBonePoseRequest(string Bone, double[] Rotation);
 
 public sealed record RigPoseRequest(RigBonePoseRequest[] Pose);
 
-public sealed record RigJointPlacementSummary(string Bone, string? Parent, double[] Position, double[] RestPosition);
+/// <param name="WorldPosition">Where the joint is in the scene, for a sample of a placed object; absent for a pose of the model alone.</param>
+public sealed record RigJointPlacementSummary(string Bone, string? Parent, double[] Position, double[] RestPosition, double[]? WorldPosition = null);
 
 /// <summary>
 /// Where a rig's bones land under one pose. It is bound to the exact model
@@ -770,10 +772,18 @@ public sealed record ModelClipSummary(
 /// A clip bound to one scene object, with that object's own playback settings.
 /// Two objects can share one clip and still be trimmed, looped, sped, and
 /// scrubbed independently, because every one of these values lives here.
+///
+/// <paramref name="MotionVersion"/> is the version of the scene-motion rules the
+/// binding plays under: 1 for a binding saved before scene motion, which keeps
+/// the clip's root travel inside the pose as it was always drawn; 2 for scene
+/// motion. A scene always reports it. Left out when saving, a binding the scene
+/// already holds keeps its version and a new one gets scene motion; a snapshot
+/// written before it existed is version 1.
 /// </summary>
 public sealed record SceneClipBindingSummary(
     Guid ClipAssetId, string ClipName, string? ClipAssetName,
-    double Start, double End, double Speed, double Time, bool Loop, string RootMotion);
+    double Start, double End, double Speed, double Time, bool Loop, string RootMotion,
+    int? MotionVersion = null);
 
 /// <summary>
 /// A rigid part turning about a declared pivot, with no skeleton involved. The
@@ -783,11 +793,23 @@ public sealed record SceneClipBindingSummary(
 public sealed record SceneRigidMotionSummary(
     double[] Pivot, string Axis, double FromRadians, double ToRadians, double Seconds, bool PingPong);
 
-/// <summary>Where one object sits at one exact time. Calculated, never stored.</summary>
+/// <summary>
+/// Where one object sits at one exact time. Calculated, never stored.
+/// <paramref name="Position"/> is the object's place in the scene at that time;
+/// <paramref name="RootOffset"/> is how far its clip has moved it there from
+/// where it was put. For a character, <paramref name="ClipTime"/>,
+/// <paramref name="Cycle"/> and <paramref name="Phase"/> say where it is inside
+/// its clip, and each joint carries its scene position as well as its position
+/// in the skeleton's own space.
+/// </summary>
 public sealed record SceneMotionSampleSummary(
     Guid SceneId, Guid InstanceId, string InstanceName, double Time, string Kind,
     RigJointPlacementSummary[] Joints, double[] RootOffset, string RootMotion,
-    double[] Position, double[] Rotation, double Angle);
+    double[] Position, double[] Rotation, double Angle,
+    double[]? Scale = null, double? ClipTime = null, long? Cycle = null, string? Phase = null, int? MotionVersion = null);
+
+/// <summary>Every object in one scene version at one scene time, as the viewport draws and a capture renders it.</summary>
+public sealed record SceneMotionEvaluationSummary(Guid SceneId, int SceneVersion, double Time, SceneMotionSampleSummary[] Instances);
 
 public sealed record ModelProfileSummary(
     Guid AssetId, string DisplayName, string ContentHash, long Bytes, string ContentUrl,

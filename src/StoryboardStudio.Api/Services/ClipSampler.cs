@@ -3,13 +3,15 @@ using System.Numerics;
 namespace StoryboardStudio.Api.Services;
 
 /// <summary>
-/// How a clip's movement of the root bone reaches the scene.
+/// How a clip's movement of the root bone reaches the scene, under scene motion
+/// (see <see cref="SceneMotion"/>).
 ///
-/// Hold keeps the character where the artist put it: the root's translation is
-/// dropped from the pose and the object does not move. Offset takes that same
-/// translation out of the pose and reports it once, as an offset to the
-/// object's own position. Either way the movement is applied exactly once,
-/// never both in the pose and again on the object.
+/// Hold keeps the character where the artist put it: the root's ground travel
+/// is dropped from the pose and the object does not move. Offset takes that same
+/// travel out of the pose and moves the object by it, once. Either way the
+/// movement is applied exactly once, never both in the pose and again on the
+/// object. A binding saved before scene motion draws both the same way: the
+/// travel stays in the pose.
 /// </summary>
 public enum ClipRootMotion
 {
@@ -27,24 +29,26 @@ public enum ClipRootMotion
 /// </summary>
 public static class ClipSampler
 {
-    public sealed record SampleResult(
-        bool Ok, string? Error,
-        RigPoseCalculator.JointPlacement[] Joints,
-        double[] RootOffset, ClipRootMotion RootMotion);
+    public sealed record SampleResult(bool Ok, string? Error, RigPoseCalculator.JointPlacement[] Joints);
 
-    public static SampleResult Sample(GlbRigProfile rig, GlbClipSummary clip, double time, ClipRootMotion rootMotion)
+    /// <summary>
+    /// Every joint at one clip time, in the skeleton's own space. The root
+    /// bone's translation is <paramref name="rootTranslation"/>, which
+    /// <see cref="SceneMotion.RootAt"/> decides, so the root's movement reaches
+    /// the scene exactly once and only where the binding's rules put it.
+    /// </summary>
+    public static SampleResult Sample(GlbRigProfile rig, GlbClipSummary clip, double time, IReadOnlyList<double> rootTranslation)
     {
         if (!rig.HasSkeleton || rig.Bones.Length == 0)
-            return new SampleResult(false, "This model has no skeleton to animate.", [], [0, 0, 0], rootMotion);
+            return new SampleResult(false, "This model has no skeleton to animate.", []);
         if (!clip.Supported)
-            return new SampleResult(false, "This clip is not supported, so it is not sampled.", [], [0, 0, 0], rootMotion);
+            return new SampleResult(false, "This clip is not supported, so it is not sampled.", []);
         if (!double.IsFinite(time) || time < 0 || time > clip.Duration)
-            return new SampleResult(false, $"A sample time must be between 0 and {clip.Duration} seconds.", [], [0, 0, 0], rootMotion);
+            return new SampleResult(false, $"A sample time must be between 0 and {clip.Duration} seconds.", []);
 
         var rootBone = rig.Bones.OrderBy(bone => bone.Depth).First().Name;
         var world = new Dictionary<string, Matrix4x4>(StringComparer.Ordinal);
         var placements = new List<RigPoseCalculator.JointPlacement>(rig.Bones.Length);
-        double[] rootOffset = [0, 0, 0];
 
         foreach (var bone in rig.Bones.OrderBy(bone => bone.Depth))
         {
@@ -61,17 +65,10 @@ public static class ClipSampler
                 switch (channel.Path)
                 {
                     case "translation":
-                        var moved = new Vector3((float)value[0], (float)value[1], (float)value[2]);
-                        if (bone.Name == rootBone)
-                        {
-                            // The root's movement never reaches both the pose and
-                            // the object. It is taken out here, and reported once.
-                            var travel = moved - translation;
-                            if (rootMotion == ClipRootMotion.Offset)
-                                rootOffset = [Round(travel.X), Round(travel.Y), Round(travel.Z)];
-                            break;
-                        }
-                        translation = moved;
+                        // The root's translation is decided once, by the scene's
+                        // rules, and set below rather than taken from the clip.
+                        if (bone.Name == rootBone) break;
+                        translation = new Vector3((float)value[0], (float)value[1], (float)value[2]);
                         break;
                     case "rotation":
                         rotation = Quaternion.Normalize(new Quaternion(
@@ -83,35 +80,40 @@ public static class ClipSampler
                 }
             }
 
+            if (bone.Name == rootBone)
+                translation = new Vector3((float)rootTranslation[0], (float)rootTranslation[1], (float)rootTranslation[2]);
+
             var local = Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
             var placed = bone.Parent is { } parent && world.TryGetValue(parent, out var parentWorld) ? local * parentWorld : local;
             world[bone.Name] = placed;
 
             var position = placed.Translation;
             if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) || !float.IsFinite(position.Z))
-                return new SampleResult(false, "This clip puts a bone somewhere that is not a finite position.", [], [0, 0, 0], rootMotion);
+                return new SampleResult(false, "This clip puts a bone somewhere that is not a finite position.", []);
             placements.Add(new RigPoseCalculator.JointPlacement(
                 bone.Name, bone.Parent,
                 [Round(position.X), Round(position.Y), Round(position.Z)],
                 bone.RestWorldPosition));
         }
 
-        return new SampleResult(true, null, [.. placements], rootOffset, rootMotion);
+        return new SampleResult(true, null, [.. placements]);
     }
 
     /// <summary>
     /// The channel's value at one time. Before the first keyframe and after the
     /// last it holds, which is what glTF specifies, so a trimmed clip never
-    /// extrapolates into motion nobody authored.
+    /// extrapolates into motion nobody authored. Between them the interval is
+    /// the last key at or before the time, so a STEP key holds from its own
+    /// time: exactly on a key is that key, as glTF and three.js both have it.
     /// </summary>
-    private static double[]? ValueAt(GlbClipChannel channel, double time)
+    internal static double[]? ValueAt(GlbClipChannel channel, double time)
     {
         if (channel.Times.Length == 0) return null;
         if (time <= channel.Times[0]) return channel.Values[0];
         if (time >= channel.Times[^1]) return channel.Values[^1];
 
         var next = 1;
-        while (next < channel.Times.Length && channel.Times[next] < time) next++;
+        while (next < channel.Times.Length && channel.Times[next] <= time) next++;
         var previous = next - 1;
         if (channel.Interpolation == "STEP") return channel.Values[previous];
 

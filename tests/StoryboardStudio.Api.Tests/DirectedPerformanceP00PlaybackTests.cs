@@ -18,10 +18,12 @@ namespace StoryboardStudio.Api.Tests;
 /// with identity rotation and unit scale the documented basis composes them
 /// once: world = sampled object position + sampled joint position.
 ///
-/// A test named "...Diverges..." pins today's observed value and names the
-/// value the plan expects. It is a reproducer, not an approval: when P01 changes
-/// the behavior it fails, and its expectation is flipped deliberately.
-/// The browser half is e2e/directed-performance-p00.spec.ts.
+/// A test named "...Diverges..." pinned the value observed at P00 and named the
+/// value the plan expects. P01 changed that behavior, so those two tests were
+/// flipped deliberately: they now hold the seam and the STEP key to the plan
+/// and fail against the P00 service (recorded in section 7 of the goal). The
+/// bindings here are new, so they play under scene motion (version 2).
+/// The browser half is e2e/directed-performance-p01.spec.ts.
 /// </summary>
 public sealed class DirectedPerformanceP00PlaybackTests(ITestOutputHelper output)
 {
@@ -58,42 +60,47 @@ public sealed class DirectedPerformanceP00PlaybackTests(ITestOutputHelper output
             Near(held.Rest("Hips"), held.Joint("Hips"), $"Hold local root at {time} s");
             Near(moved.Rest("Hips"), moved.Joint("Hips"), $"Offset local root at {time} s");
 
-            // World landmarks, composed once.
+            // World landmarks, composed once, and the service's own scene positions agree.
             foreach (var bone in Landmarks)
             {
                 Near(Add([-1, 0, 0], held.Rest(bone)), held.World(bone), $"Hold {bone} at {time} s");
                 Near(Add([1, 0, TravelPerSecond * time], moved.Rest(bone)), moved.World(bone), $"Offset {bone} at {time} s");
+                Near(held.World(bone), held.Scene(bone), $"Hold {bone} scene position at {time} s");
+                Near(moved.World(bone), moved.Scene(bone), $"Offset {bone} scene position at {time} s");
             }
         }
     }
 
     [Fact]
-    public async Task TheLoopSeamKeepsTheEndPoseExactlyOnTheSeamAndWrapsOneFrameLaterDivergingFromAModuloClock()
+    public async Task TheLoopSeamStartsTheNextCycleAndAMovingLoopKeepsTheDistanceItHasCovered()
     {
         using var studio = await Studio.CreateAsync();
         Guid loop = Guid.NewGuid();
         await studio.SaveAsync([Instance(loop, studio.Figure, "Loop", [0, 0, 0], Clip(studio.Clips, "Step forward", loop: true, rootMotion: "Offset"))]);
 
-        // Clip time is read back from the travel the service reports: 0.30 m a second.
-        var observed = new Dictionary<double, double>();
+        var observed = new Dictionary<double, Sample>();
         foreach (var time in new[] { 2 - OneFrame, 2d, 2 + OneFrame, 1.95, 2.05 })
         {
             var sample = await studio.SampleAsync(loop, time);
             Log("loop-seam", "Loop Offset", time, sample, [0, 0, 0]);
-            observed[time] = sample.RootOffset[2] / TravelPerSecond;
+            observed[time] = sample;
         }
 
-        Assert.Equal(2 - OneFrame, observed[2 - OneFrame], 3);
-        Assert.Equal(1.95, observed[1.95], 3);
-        Assert.Equal(OneFrame, observed[2 + OneFrame], 3);
-        Assert.Equal(0.05, observed[2.05], 3);
-        // On the seam itself the service does not wrap: elapsed == trimmed is
-        // not "past the end", so it answers with the end pose (0.60 m). A clock
-        // that takes elapsed modulo the trim answers with the start (0 m), and
-        // that is what the scene viewport does (SceneViewport.clipTime).
-        const double moduloClockAnswer = 0;
-        Assert.Equal(2, observed[2d], 3);
-        Assert.NotEqual(moduloClockAnswer, observed[2d], 3);
+        // A moving loop adds one cycle's travel per cycle, so the distance read
+        // back from the object (0.30 m a second) is continuous across the seam.
+        foreach (var time in observed.Keys)
+            Assert.Equal(time, observed[time].RootOffset[2] / TravelPerSecond, 3);
+
+        // The seam belongs to the next cycle, as the viewport's clock always had
+        // it. At P00 the service answered the end pose here (clip time 2, travel
+        // 0.60 m) and the start pose one frame later: this assertion failed then.
+        Assert.Equal(0, observed[2d].ClipTime, 6);
+        Assert.Equal(1, observed[2d].Cycle);
+        Assert.Equal("Looping", observed[2d].Phase);
+        Assert.Equal(2 - OneFrame, observed[2 - OneFrame].ClipTime, 4);
+        Assert.Equal(0, observed[2 - OneFrame].Cycle);
+        Assert.Equal(OneFrame, observed[2 + OneFrame].ClipTime, 4);
+        Near(observed[2d].Rest("Hips"), observed[2d].Joint("Hips"), "the pelvis at the seam, in the skeleton's own space");
     }
 
     [Fact]
@@ -122,7 +129,7 @@ public sealed class DirectedPerformanceP00PlaybackTests(ITestOutputHelper output
     }
 
     [Fact]
-    public async Task AtAnExactInteriorStepKeyTheServiceReturnsThePreviousKeyDivergingFromGltf()
+    public async Task AtAnExactInteriorStepKeyTheServiceTakesThatKeyAsGltfDoes()
     {
         using var studio = await Studio.CreateAsync();
         var stepClips = await studio.ImportAsync(File.ReadAllBytes(ModelFixtures.Path("clip-step-keys.glb")), "clip-step-keys.glb");
@@ -151,13 +158,11 @@ public sealed class DirectedPerformanceP00PlaybackTests(ITestOutputHelper output
         Assert.Equal(0.30, travel[1.05], 4);
 
         // Exactly on the interior key glTF requires that key's value: 0.30 m,
-        // and the arm at 45 degrees. ClipSampler.ValueAt selects the previous
-        // key instead, so the service answers 0 m and the arm still at rest.
-        const double gltfTravelAtKey = 0.30;
-        Assert.Equal(0, travel[1d], 4);
-        Assert.NotEqual(gltfTravelAtKey, travel[1d], 4);
-        Assert.Equal(hand[1 - OneFrame], hand[1d]);
-        Assert.NotEqual(hand[1 + OneFrame], hand[1d]);
+        // and the arm at 45 degrees. At P00 ClipSampler.ValueAt selected the
+        // previous key (0 m, the arm at rest) and these assertions failed.
+        Assert.Equal(0.30, travel[1d], 4);
+        Assert.Equal(hand[1 + OneFrame], hand[1d]);
+        Assert.NotEqual(hand[1 - OneFrame], hand[1d]);
     }
 
     // ---------------------------------------------------------------------
@@ -192,10 +197,15 @@ public sealed class DirectedPerformanceP00PlaybackTests(ITestOutputHelper output
     private static object Instance(Guid id, Guid assetId, string name, double[] position, object clip) =>
         new { id, assetId, name, position, rotation = (double[])[0d, 0d, 0d], scale = (double[])[1d, 1d, 1d], clip };
 
-    private sealed record Sample(double[] Position, double[] RootOffset, Dictionary<string, (double[] Position, double[] RestPosition)> Joints)
+    private sealed record Sample(
+        double[] Position, double[] RootOffset,
+        Dictionary<string, (double[] Position, double[] RestPosition, double[] WorldPosition)> Joints,
+        double ClipTime, long Cycle, string Phase)
     {
         public double[] Joint(string bone) => Joints[bone].Position;
         public double[] Rest(string bone) => Joints[bone].RestPosition;
+        /// <summary>The joint's scene position as the service itself reports it.</summary>
+        public double[] Scene(string bone) => Joints[bone].WorldPosition;
         /// <summary>The documented basis for identity rotation and unit scale: object position plus model-space joint.</summary>
         public double[] World(string bone) => Add(Position, Joint(bone));
     }
@@ -254,7 +264,8 @@ public sealed class DirectedPerformanceP00PlaybackTests(ITestOutputHelper output
                 Numbers(root.GetProperty("position")), Numbers(root.GetProperty("rootOffset")),
                 root.GetProperty("joints").EnumerateArray().ToDictionary(
                     joint => joint.GetProperty("bone").GetString()!,
-                    joint => (Numbers(joint.GetProperty("position")), Numbers(joint.GetProperty("restPosition")))));
+                    joint => (Numbers(joint.GetProperty("position")), Numbers(joint.GetProperty("restPosition")), Numbers(joint.GetProperty("worldPosition")))),
+                root.GetProperty("clipTime").GetDouble(), root.GetProperty("cycle").GetInt64(), root.GetProperty("phase").GetString()!);
         }
 
         public async Task<Guid> ImportAsync(byte[] bytes, string fileName)

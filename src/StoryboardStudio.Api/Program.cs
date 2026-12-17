@@ -980,6 +980,11 @@ app.MapPost("/api/scene-blockouts/{planId:guid}/apply", async Task<IResult> (Gui
 app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-sample", async Task<IResult> (
     Guid sceneId, Guid instanceId, double? time, SceneMotionService motion, CancellationToken cancellationToken)
     => ToHttpResult(await motion.SampleAsync(sceneId, instanceId, time ?? 0, cancellationToken)));
+// Every object at one scene time as the viewport draws it: an ended clip holds
+// its end rather than being refused, which the single-object sample keeps doing.
+app.MapGet("/api/scenes/{sceneId:guid}/motion-evaluation", async Task<IResult> (
+    Guid sceneId, double? time, SceneMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.EvaluateAsync(sceneId, time ?? 0, cancellationToken)));
 app.MapGet("/api/scenes/{sceneId:guid}/blockout", async Task<IResult> (Guid sceneId, SceneBlockoutService blockouts, CancellationToken cancellationToken)
     => ToHttpResult(await blockouts.ForSceneAsync(sceneId, cancellationToken)));
 app.MapGet("/api/webmcp/director/context", async (Guid shotId, int? displayedVersion, bool? archivedPreview, bool? directorMode, string? tool, WebMcpStoryboardService service, CancellationToken cancellationToken)

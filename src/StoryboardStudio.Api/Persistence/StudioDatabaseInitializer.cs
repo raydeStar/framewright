@@ -39,6 +39,7 @@ public static class StudioDatabaseInitializer
     private const string StandInCastMigration = "20261210-stand-in-cast-v28";
     private const string BlockoutCastMigration = "20261210-blockout-plan-cast-v29";
     private const string StandInJointsMigration = "20261210-stand-in-joint-pose-v30";
+    private const string SceneMotionVersionMigration = "20261217-scene-motion-version-v31";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -443,6 +444,23 @@ public static class StudioDatabaseInitializer
             }, cancellationToken);
         }
 
+        // V31 records which scene-motion rules each clip binding plays under.
+        // Every binding already saved is version 1, so an approved scene keeps
+        // playing exactly as it was drawn; only bindings made from now on get
+        // scene motion unless the artist moves an old one over.
+        if (!await HasMigrationAsync(db, SceneMotionVersionMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, SceneMotionVersionMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, SceneMotionVersionMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneInstances", "ClipMotionVersion", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
+            }, cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -601,6 +619,7 @@ public static class StudioDatabaseInitializer
             StandInCastMigration => "person-stand-in-identity-character-and-appearance-authorities-and-card-replace-role-on-scene-instances",
             BlockoutCastMigration => "blockout-plan-person-items-carry-identity-character-and-appearance-authorities",
             StandInJointsMigration => "person-stand-ins-store-a-custom-pose-as-a-turn-at-every-joint",
+            SceneMotionVersionMigration => "scene-instance-clip-bindings-record-their-scene-motion-version-existing-rows-are-legacy-version-1",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")
