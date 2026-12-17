@@ -390,7 +390,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | ID / owner | Depends on | Smallest useful change | Exit evidence | Status |
 | --- | --- | --- | --- | --- |
 | P00 · Framewright | Existing fixtures | Record playback parity, provider plan fixtures, available H3 graph evidence and a simulated game replay in the [P00 results](#p00-results-to-fill-in-the-local-checkout). | Failing or passing reproducer for each offline hypothesis. Record live gaps explicitly. | `CONTRACT_VERIFIED` 2026-12-17 · offline baseline recorded; first divergences in [P00 results](#p00-results-to-fill-in-the-local-checkout). No live or human evidence by design. |
-| P01 · Framewright | P00 | Align root, seam, STEP and time sampling. Compute moving actor placement for blocking. Check skeleton identity for new cross-model bindings. | Browser, server and exact-frame capture agree on transforms. Reopen a legacy scene. | NOT_STARTED |
+| P01 · Framewright | P00 | Align root, seam, STEP and time sampling. Compute moving actor placement for blocking. Check skeleton identity for new cross-model bindings. | Browser, server and exact-frame capture agree on transforms. Reopen a legacy scene. | `CONTRACT_VERIFIED` 2026-12-17 · versioned scene motion, shared golden vectors and a scene evaluation path; browser, server and still capture agree at 0 mm; legacy scenes reopen as drawn. See [P01 results](#p01-results--one-character-moves-the-same-way-everywhere). No human or live evidence. |
 | V01 · Framewright | P00 | Select a pinned existing guide. Show read-only plans for H3, Muse and an incompatible profile in the same video panel. | No uploads. Change destination, save, reopen and preserve source identity. Direct API rejects incompatible modes. | NOT_STARTED |
 | V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | NOT_STARTED |
 | V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | NOT_STARTED |
@@ -519,6 +519,118 @@ Record commit, tool versions, commands, fixture hashes and isolated test setup o
 Recommend P01 first if the same source moves differently between evaluators. If parity holds and the active obstacle is selecting a guide or switching a profile, recommend V01. If native motion or interruption is the limiting factor, recommend G01 once the required rig is available. If a required baseline is missing, list the smallest remaining P00 check. Stop before starting further work.
 
 **Recommendation (2026-12-17): P01.** The same source moves differently between the two evaluators in three places: Hold (+300 mm at 1 s), the loop seam (−600 mm at exactly 2 s) and an interior STEP key (+300 mm at 1 s). The viewport also skips posing a model that loads late. P01's reproducers are the P00 tests. Carry two video findings into V01: the selector follows the newest take, and H3 preflight queries ComfyUI. Decide whether preflight may ask a local provider, or move that check behind an explicit action. G01 still needs its rig. No required P00 baseline is missing.
+
+### P01 results · one character moves the same way everywhere
+
+Recorded on 17 December 2026. P00's tables above are kept as the baseline they recorded.
+
+**Run record (2026-12-17).**
+- **Code tested:** branch `feat/directed-performance-p01`, cut from `test/directed-performance-p00` (`1252be2`) on local `main` `7362adb`, in the same plain clone. The artist's checkout and its uncommitted edits on `feat/blockout-to-frame` were not touched. The commit is named in the checkpoint below.
+- **Tools, packages and isolation:** as for P00. Nothing was downloaded. No credential, provider, GPU or ComfyUI queue was touched.
+- **Fixtures:**
+  - Unchanged: `rigged-figure.glb`, `clip-arm-raise.glb`, `asymmetric-block.glb` and P00's `clip-step-keys.glb`.
+  - New: `fixtures/glb/clip-other-proportions.glb` `a20b99a4…0546`, built by `build_proportion_clip.py`. It is the rigged figure with the left upper arm 5 cm longer (`LeftLowerArm` at 0.33 m instead of 0.28 m). It keeps the same seventeen bone names and both clips, so only its `rac-skeleton-v1` fingerprint differs. A rebuild gives identical bytes.
+  - New: `fixtures/motion/scene-motion.golden.json` `af6532a8…36cb` (committed LF content): 31 hand-worked cases on three tracks. The rules they follow are in `fixtures/motion/README.md`.
+
+**Decisions.** The plan left these open. They were made in this session without the artist and can be revisited.
+
+1. **Every clip binding records its motion rules.**
+   - **Version 1, legacy:** every binding saved before P01. The root keeps the clip's translation exactly as keyed, and the object stays at its saved transform, for Hold and Offset alike. That is how the viewport drew, captured and rendered every legacy still and take. P00's server answer for a legacy Offset (object travel, root at rest) was never stored or rendered, so the server now reports what was drawn.
+   - **Version 2, scene motion:** every new binding.
+   - Migration `20261217-scene-motion-version-v31` adds `SceneInstances.ClipMotionVersion`, with existing rows at 1, after the usual pre-migration backup. Old scene snapshots and portable packages without the field read as version 1.
+   - A save keeps the version of a binding the scene already holds. Version 1 is refused for anything else.
+   - Only the artist moves a binding to version 2, with "Use scene motion" in the clip panel. Nothing re-interprets an approved take.
+2. **Clock.** Clip time is scene time × speed, measured from the trim-in. A loop's exact seam starts the next cycle: clip time back at the trim-in, cycle + 1, phase `Looping`. A clip that does not loop plays through its end inclusive. Past the end, the strict `motion-sample` query keeps its 400. The new scene evaluation, `GET /api/scenes/{id}/motion-evaluation?time=`, holds the end (phase `Holding`). That is the gap rule for a shortened clip inside a longer shot. Rigid parts hold their end there too. Negative and non-finite times are refused.
+3. **STEP.** A time exactly on a key takes that key, as glTF requires. `ClipSampler` now compares with `<=`.
+4. **Root and travel (version 2).**
+   - The root is the shallowest joint. The pose keeps its height, so the pelvis bob stays. It loses its ground X and Z, travel and sway alike.
+   - Travel is measured from the trim-in.
+   - Hold plays in place. Offset advances the object by the travel. The object is the one owner of travel.
+   - A moving loop adds one pass's travel per cycle. A held end keeps the whole pass.
+   - The object composes its orientation and scale once: position + R(scale ⊙ travel), with R as Euler XYZ, as three.js composes it.
+5. **Skeleton identity.** A new binding to another model's clip needs the same `rac-skeleton-v1` fingerprint; matching bone names are no longer enough. A missing fingerprint is refused too. A binding the scene already holds keeps its verdict.
+6. **Blocking.** A version-2 Offset character is placed where its clip has walked it at the still's time, and the description's `placedAt` gives that time. Hold and legacy characters keep their saved placement.
+7. **One formula in two languages.** `SceneMotion.cs` and `sceneMotion.ts` implement these rules line for line, and both pass the shared golden vectors.
+   - The viewport evaluates motion locally, with no network call per frame.
+   - It publishes `data-motion` on each draw: object position, clip time, cycle, phase, and the world positions of the root and of any joint named in `data-watch-bones`. A capture keeps its own record as `data-captured`.
+   - A model that arrives after its clip is posed as soon as it is placed.
+
+**Tests.**
+- `SceneMotionGoldenVectorTests`: 31 cases plus a coverage check.
+- `unit/sceneMotion.test.ts`: the same 31 cases, a coverage check, and seam continuity at 2, 4, 6 and 600 s, each ± 1e-9 s.
+- `DirectedPerformanceP01PlaybackTests` (7).
+- `DirectedPerformanceP00PlaybackTests` (4), flipped on purpose: the seam and STEP tests now assert the P01 values, under new names.
+- `e2e/directed-performance-p01.spec.ts`, on desktop Chromium and iPad Pro 11 WebKit. It replaces `directed-performance-p00.spec.ts`, whose pins were P00's divergences. That file remains in commit `0a6e323`.
+
+**Commands** (from the repository root unless noted):
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore --filter "FullyQualifiedName~SceneMotionGolden|FullyQualifiedName~DirectedPerformanceP01|FullyQualifiedName~DirectedPerformanceP00Playback|FullyQualifiedName~SchemaMigrationTests|FullyQualifiedName~SceneMotionApiTests|FullyQualifiedName~SceneBlockingTests"`
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore`
+- `npm --prefix src/storyboard-studio-web run check`
+- `npx playwright test directed-performance-p01.spec.ts`, from `src/storyboard-studio-web`
+
+**Results:**
+- Focused backend run: 80 of 80, including `SchemaMigrationTests`, `SceneMotionApiTests` and `SceneBlockingTests`.
+- Full backend project: 656 of 656, twice.
+- `npm run check`: typecheck, lint, format and 197 of 197 unit tests.
+- Browser journey: 2 of 2 (desktop Chromium and iPad WebKit), on three separate runs as the journey grew.
+- Full browser suite (`npx playwright test`, both browsers): 289 passed, 8 skipped by design (six desktop-only proofs on tablet, and model generation on both, which needs a test Python) and 1 failed. The failure was the tablet run of `scenes.spec.ts` "removing an object while its model loads". Its page closed during the first click on the Scene rail, before any scene code ran. Run alone it passed 8 of 8 (`--repeat-each=4`, both browsers). It is recorded as a one-off that did not reproduce, and was not baselined on `main`.
+- `scripts/public-release-audit.ps1`: passed.
+- Apart from Node type definitions, the new spec type-checks cleanly.
+
+| Check | Observed | Evidence and status |
+| --- | --- | --- |
+| Hold and Offset side by side | Hold's object stays put. At 1 s its pelvis is at its own mark, 0.95 m up. Offset's object moves +0.30 m at 1 s and +0.60 m at 2 s, while its root stays at rest relative to the object (pelvis +0.60 m at 2 s). Past the end the evaluation holds 0.60 m (`Holding`), and the strict query still answers 400 at 2.05 s. | D + A, both browsers. Matches. |
+| Browser against evaluation | 8 clip objects × 9 times (0, 0.5, 0.95, 1, 1.05, 1.95, 2, 2.05 and 2.5 s) = 72 probes per browser. Object position and world Hips, LeftHand and LeftFoot: largest delta 0 mm, at the published 0.1 mm precision. Clip time, cycle and phase are identical in every probe. | A, both browsers. Matches. |
+| Loop seam | At exactly 2 s: clip time 0, cycle 1, `Looping`, object +0.60 m. At 2.5 s: +0.75 m. The golden vectors keep the distance continuous within 1e-9 s of the 2, 4, 6 and 600 s seams. | D + A. P00's −600 mm is resolved. |
+| Interior STEP key | 0.95 s → 0 m; 1 s → 0.30 m, the key's own value. The arm at 1 s equals the arm at 1.05 s and differs from 0.95 s. | D + A. P00's +300 mm is resolved. |
+| Rotated and uniformly scaled | Turned (0, π/2, 0) and scaled 2: the walk runs along scene +X at twice the length. At 1 s the object is at −0.4 m from its −1 m mark, with the pelvis 1.9 m up. The server also checks the hand and foot. | D + A. Matches. |
+| Nonzero trim | Trim-in 0.5 s: at 0 s the clip time is 0.5 and the object is on its mark. At 1 s it is +0.30 m. | D + A. Matches. |
+| Shortened clip in a longer shot | A clip ending at 1 s in a 3 s shot holds +0.30 m through 2.5 s (`Holding`). The strict query answers 400 at 1.05 s. | D + A. Matches. |
+| Exact-frame capture | A still was rendered at 1 s through "Render still for review", with the playhead left at 2.5 s. The capture's record equals the forward sweep at 1 s and the evaluation at 1 s for all 8 objects, 0 mm. | A, both browsers. Matches. Animated take frames use the same capture call but were not rendered. |
+| Blocking description | `placedAt` is 1 for the six advancing characters and absent for the two that play in place. On the server, a turned walker's frame centre moves right between 0 and 2 s, and at 2 s it is exactly where the same figure stands when saved 0.6 m along. | D + A. Matches. |
+| Backward seek and reopen | Seeking back to 1 s, and reloading the page, draw exactly the forward sweep's values. All 3 openings were fully posed within 10 s without touching the playhead (P00: 5 of 8 were not). | A, both browsers. Matches. |
+| Playback without a network call per frame | Play ran to 1.96 s (desktop) and 2.2 s (tablet). The page made 0 `motion-sample` or `motion-evaluation` requests through the sweeps and playback. | A, both browsers. |
+| Legacy scene, database | A scene was saved and its database put back to the pre-P01 schema (column dropped, migration row removed). After the upgrade every binding reopens as version 1 and plays as drawn. At 1 s Hold and Offset both stay at their saved spot, with the pelvis +0.30 m inside the pose. The loop wraps root and all, and the trim keeps the clip's own root position. A backup without the column was written first. A resave with a changed trim keeps version 1. A new version-1 binding is refused. Saving with version 2 upgrades one binding. Everything survives a restart. | D + real persistence and restart. Matches. |
+| Legacy scene, package, in the browser | The P01 project was exported, every `clipMotionVersion` stripped (9 rows), its inventory rebuilt, and the package imported as a new project. 24 probes at 0, 1 and 2 s are all version 1 at 0 mm, with Offset at its saved spot and its pelvis +0.30 m. The legacy note shows. "Use scene motion" and Save move only Offset to version 2 (object +0.30 m); Hold stays at version 1. | A, both browsers. Matches. |
+| Skeleton identity | `clip-other-proportions.glb` is refused for a new binding ("made for a different skeleton") and nothing is written. The figure's own clip binds. A binding already held, forced in the database, keeps its verdict on resave. | D. Matches. |
+
+**P00's divergences, now.** Hold no longer travels: 0 mm at 1 s, where P00 measured +300 mm. On the loop seam the viewport and server both start cycle 1, with the distance kept; P00 measured −600 mm. On the STEP key both take the key's value; P00 measured +300 mm. A model that loads late is posed at once. The two P00 video findings (the selector follows the newest take, and H3 preflight queries ComfyUI) are untouched and belong to V01.
+
+**Detection check.** Each defect below was introduced in the clone, the matching tests were run, and the file was restored and touched so the next build saw the restore. Afterwards the focused backend run passed 43 of 43, the unit file passed, and the browser journey passed.
+
+| Defect introduced | Caught by |
+| --- | --- |
+| `ClipSampler` STEP lookup back to `<` | Golden STEP case and the P00 STEP test (2 of 43 failed) |
+| `SceneMotion` loop forgets its covered distance (both axes) | 6 golden loop cases and the P00 seam test (7 of 43) |
+| Travel measured from clip time 0, not the trim-in | 3 golden trim cases and the turned-and-trimmed test (4 of 43) |
+| Legacy bindings evaluated under scene motion | 6 golden legacy cases, the legacy database reopen and the legacy package import |
+| Object travel not turned or scaled by the object | The turned-and-doubled test and the blocking test (2 of 43) |
+| Migration marks existing rows as scene motion | The legacy database reopen (1 of 43) |
+| No skeleton identity check for a new cross-model binding | The identity test (1 of 43) |
+| Blocking keeps the saved placement for an advancing character | The blocking test (1 of 43) |
+| `sceneMotion.ts` STEP lookup back to `<` | Unit golden STEP case |
+| `sceneMotion.ts` loop forgets its covered distance (both axes) | 6 unit golden loop cases and the seam-continuity test. A first attempt broke only X; the fixtures walk along Z, so it passed. That was a gap in the sabotage, not in the tests. |
+| `SceneViewport.tsx` feeds legacy bindings through scene motion | Browser journey: legacy sweep, Trimmed at 0 s (legacy keeps the clip's root 0.15 m inside the pose). The first attempt deleted the version check outright; that left an unused import, so the build failed before any test ran. It was not counted, and was redone as a change that compiles. |
+| `SceneViewport.tsx` moves the object without its turn and scale | Browser journey: Turned at 0.5 s |
+| Capture poses the playhead instead of its own frame time | Browser journey: the captured frame's clock at 1 s (it drew 2.5 s) |
+| A model that loads late is not posed when it arrives | Browser journey: 1 of 9 objects unposed 10 s after one of three openings. This depends on load order, so a run can miss it. |
+
+**Not done, and limits.**
+- The root's parents that are not joints (an armature node) are assumed to carry no transform. That holds for every fixture; it is unverified for compiled characters.
+- Root rotation stays in the pose, and no yaw is extracted. A turning walk advances along the object's facing, not along the clip's turn.
+- Only uniform scale was tested. A non-uniform scale composes per axis, untested.
+- A cross-skeleton binding held before P01 keeps working and is not flagged.
+- In the browser the legacy scene came from a stripped package. The legacy database was tested on the server, with a real restart.
+- The Playback time control moves in 0.05 s steps. One-frame (1/24 s) offsets are covered by the server tests and the golden vectors, not by the browser.
+- Animated take frames go through the same capture call as the still but were not rendered. Promotion, H3 and Max are untouched.
+- The blocking description's frame placement was compared on the server. The browser checked its `placedAt` only.
+- `data-motion` is built on every draw. Its cost was not profiled on a large scene.
+- `scripts/verify.ps1` was not run: it restores and installs dependencies, which this offline session does not allow.
+- No physical stylus or human review. The screenshots of the scene and the legacy note were AI-read. No provider, GPU or ComfyUI work.
+
+**Checkpoint.** Local commits on `feat/directed-performance-p01`: `1c40e89` (server), `c42161f` (viewport) and this ledger. The checks above ran on exactly that code, before it was committed. The branch is fetched into the checkout as a ref only. Nothing is pushed or merged.
+
+**Recommendation (2026-12-17): V01.** P01's exit evidence holds offline in both browsers. The goal's order is to rotate through P01, V01 and G01 before the larger P02 UI. V01 is dependency-ready and carries P00's two video findings: the selector follows the newest take, and H3 preflight queries ComfyUI. G01 still needs its rig and an isolated Unreal sandbox. P02 now has the motion version and the scene evaluation path it needs.
 
 ### P03-P04 · motion candidates
 
