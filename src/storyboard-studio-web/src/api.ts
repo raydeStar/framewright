@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary, ScenePerformancePayloadV1, ScenePerformanceSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary, ScenePerformancePayloadV1, ScenePerformanceProposalSummary, ScenePerformanceSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -245,6 +245,17 @@ export const studioApi = {
     request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance`, { method: 'PUT', body: JSON.stringify(body) }),
   undoScenePerformance: (sceneId: string, instanceId: string, body: { expectedSceneVersion: number; expectedRevision: number; idempotencyKey: string }) =>
     request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance/undo`, { method: 'POST', body: JSON.stringify(body) }),
+  // P05 · proposals. Staging writes no revision; apply and reject are the artist's, from the panel.
+  performanceProposals: (sceneId: string, instanceId: string) =>
+    request<ScenePerformanceProposalSummary[]>(`/api/scenes/${sceneId}/instances/${instanceId}/performance/proposals`),
+  stagePerformanceProposal: (sceneId: string, instanceId: string, body: {
+    expectedSceneVersion: number; expectedRevision: number; observedStateToken: string; rangeStart: number; rangeEnd: number
+    rationale: string; idempotencyKey: string; payload: ScenePerformancePayloadV1; observedTime?: number
+  }) => request<ScenePerformanceProposalSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance/proposals`, { method: 'POST', body: JSON.stringify(body) }),
+  applyPerformanceProposal: (proposalId: string) =>
+    request<ScenePerformanceProposalSummary>(`/api/performance-proposals/${proposalId}/apply`, { method: 'POST' }),
+  rejectPerformanceProposal: (proposalId: string) =>
+    request<ScenePerformanceProposalSummary>(`/api/performance-proposals/${proposalId}/reject`, { method: 'POST' }),
   videoChoice: (shotId: string) => request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`),
   // Saves which take the video follows and where it would be made; nothing is prepared or sent.
   saveVideoChoice: (shotId: string, body: { expectedRevision: number; renderJobId: string; contentHash: string; fromFrame: number; toFrame: number; destinationId: string }) =>
@@ -318,6 +329,10 @@ export const studioApi = {
     request<WebMcpEnvelope<SceneBlockoutPlanSummary>>('/api/webmcp/scene-blockouts', { method: 'POST', body: JSON.stringify(body), signal }),
   webMcpProposeSceneEdit: (body: Record<string, unknown>, signal?: AbortSignal) =>
     request<WebMcpEnvelope<SceneProposalSummary>>('/api/webmcp/scene-proposals', { method: 'POST', body: JSON.stringify(body), signal }),
+  webMcpPerformanceContext: (sceneId: string, instanceId: string, rangeStart: number, rangeEnd: number, time: number, signal?: AbortSignal) =>
+    request<WebMcpEnvelope<Record<string, unknown>>>(`/api/webmcp/director/performance-context?sceneId=${sceneId}&instanceId=${instanceId}&rangeStart=${rangeStart}&rangeEnd=${rangeEnd}&time=${encodeURIComponent(String(time))}`, { signal }),
+  webMcpProposePerformanceChange: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    request<WebMcpEnvelope<ScenePerformanceProposalSummary>>('/api/webmcp/performance-proposals', { method: 'POST', body: JSON.stringify(body), signal }),
   prepareManifest: (shotId: string, body: { expectedShotVersion: number; expectedSketchRevision: number; route: GenerationRoute; purpose: GenerationPurpose; compositionAssetId?: string; creativeBriefOverride?: string; markupRevision?: number; allowSketchCompositionFallback?: boolean; videoEndpointRole?: 'LastFrame'; videoEndpointSourceCandidateId?: string }) => request<GenerationManifestSummary>(`/api/shots/${shotId}/manifests/prepare`, { method: 'POST', body: JSON.stringify(body) }),
   generateDraft: (shotId: string, expectedShotVersion: number, adapterId = 'comfyui-fast-draft', options?: { compositionAssetId?: string; creativeBriefOverride?: string; markupRevision?: number; allowSketchCompositionFallback?: boolean }) => request<JobSummary>(`/api/shots/${shotId}/generate-draft`, { method: 'POST', body: JSON.stringify({ expectedShotVersion, adapterId, ...options }) }),
   prepareVideoManifest: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; firstFrameCandidateId?: string; lastFrameCandidateId?: string; confirmEndpointCompatibility: boolean; quality: 'Low' | 'Medium' | 'High'; takeId: string }) => request<GenerationManifestSummary>(`/api/shots/${shotId}/video-manifests/prepare`, { method: 'POST', body: JSON.stringify(body) }),

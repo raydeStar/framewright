@@ -161,7 +161,15 @@ export interface ShotRevisionInstructions { proposal: ShotRevisionProposalSummar
 /** What the artist currently has on screen in the Shot workspace. */
 export interface DirectorShotView { kind: 'shot'; shotId: string; displayedVersion: number; archived: boolean; directorMode?: boolean; tool?: string }
 /** What the artist has open in the Scene workspace: which object is selected, which reference is being read, and whether the view has a saved service-side counterpart. */
-export interface DirectorSceneView { kind: 'scene'; sceneId: string; instanceId?: string; referenceAssetId?: string; directorMode?: boolean; dirty: boolean; time: number }
+export interface DirectorSceneView {
+  kind: 'scene'; sceneId: string; instanceId?: string; referenceAssetId?: string; directorMode?: boolean; dirty: boolean; time: number
+  /** P05 · the selected actor's Performance panel: the revision it shows, the range it binds a proposal to, and whether it holds unsaved edits. */
+  performance?: DirectorPerformanceView
+}
+export interface DirectorPerformanceView {
+  instanceId: string; sceneVersion: number; revision: number; payloadHash: string | null
+  rangeStart: number; rangeEnd: number; dirty: boolean
+}
 /** The exact library revision on screen. Comparison views cannot yield a single-frame observation. */
 export interface DirectorAssetView { kind: 'asset'; assetId: string; contentHash: string; directorMode: boolean; comparing: boolean }
 export type DirectorViewQuery = DirectorShotView | DirectorSceneView | DirectorAssetView
@@ -573,6 +581,27 @@ export interface ScenePerformanceSummary {
   findings: string[]; history: ScenePerformanceRevisionSummary[]
   /** The revision an undo would restore; null when the head is where the performance starts. */
   undoRestores?: number | null
+}
+/** P05 · one beat, contact or span in a proposal's diff, as it reads before and after. */
+export interface PerformanceDiffItemV1 { id: string; label: string; change: 'Added' | 'Removed' | 'Changed'; before: string | null; after: string | null }
+export interface PerformanceProposalDiffV1 {
+  changes: string[]; events: PerformanceDiffItemV1[]; contacts: PerformanceDiffItemV1[]; spans: PerformanceDiffItemV1[]
+  preservedLocks: string[]; unchangedOutsideRange: boolean
+}
+export type PerformanceProposalOrigin = 'manual' | 'mcp' | 'webmcp'
+/**
+ * P05 · a staged change to one actor's performance over one frame range,
+ * bound to the scene version, revision and payload hash it was made on. It
+ * writes nothing until the artist applies it.
+ */
+export interface ScenePerformanceProposalSummary {
+  id: string; sceneId: string; instanceId: string; instanceName: string
+  baseSceneVersion: number; baseRevision: number; basePayloadHash: string
+  rangeStart: number; rangeEnd: number; observedTime: number | null; camera: SceneCameraSummary | null
+  origin: PerformanceProposalOrigin | string; rationale: string
+  state: 'Pending' | 'Applied' | 'Rejected' | 'Stale'; staleReason: string | null
+  payload: ScenePerformancePayloadV1; payloadHash: string; diff: PerformanceProposalDiffV1
+  appliedRevision: number | null; createdAt: string; decidedAt: string | null
 }
 /** What the artist reads about a stored model, measured from the stored bytes. */
 export interface ModelProfileSummary {
