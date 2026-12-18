@@ -2397,6 +2397,29 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .performance-history summary{padding:9px 0;cursor:pointer;color:var(--muted);font-size:var(--text-2xs);font-weight:650}
 .performance-history ol{margin:6px 0 0;padding-left:18px;color:var(--quiet);font-size:var(--text-2xs)}
 .performance-history li{margin-bottom:5px}
+/* P04 · motion candidates */
+.motion-candidates>details>summary{min-height:40px;padding:6px 0;cursor:pointer}
+.motion-candidates>details>summary h2{display:inline-block;margin:0}
+.motion-candidates ul,.motion-candidates ol{margin:0 0 8px;padding-left:18px;font-size:var(--text-2xs);line-height:1.45}
+.motion-actions summary{padding:9px 0;cursor:pointer;color:var(--muted);font-size:var(--text-2xs);font-weight:650}
+.motion-actions li[data-available="false"]{color:var(--quiet)}
+.motion-unavailable{color:#e8c27a}
+.motion-plan{margin:0 0 8px;padding:8px;border:1px solid var(--line);border-radius:8px}
+.motion-span{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;gap:6px;align-items:end;margin-bottom:6px}
+.motion-span input,.motion-span select{min-height:40px;width:100%}
+.motion-span .icon-button{min-width:40px;min-height:40px}
+.motion-verdict{margin:0 0 8px;padding:8px;border-radius:8px;background:var(--surface-card)}
+.motion-verdict[data-ok="false"] strong{color:#e8c27a}
+.motion-transitions li[data-ok="false"]{color:#e8c27a}
+.motion-attempts{padding-left:0;list-style:none}
+.motion-attempt{margin:0 0 10px;padding:8px;border:1px solid var(--line);border-radius:8px}
+.motion-attempt[data-decision="Approved"]{border-color:#7fbf8e}
+.motion-attempt[data-decision="Rejected"]{opacity:.85}
+.motion-compare tr[data-passed="false"] td:last-child{color:#e8c27a}
+.motion-compare tr[data-passed="true"] td:last-child{color:#7fbf8e}
+.motion-decide textarea{width:100%;min-height:52px}
+.motion-correct{margin:6px 0;padding:8px;border:1px solid var(--line);border-radius:8px}
+.motion-attempt button{min-height:40px}
 .performance-history li span{display:block}
 /* P05 · proposals: staged over a frame range, reviewed and applied or rejected here. */
 .performance-propose{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:7px}

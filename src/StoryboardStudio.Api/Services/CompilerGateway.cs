@@ -44,10 +44,16 @@ public sealed record CompilerBudgetSuggestion(
 /// (<c>asset_name</c>, <c>role</c>). What a stage accepts is the compiler's to
 /// say, so a newer behaviour is detected from its answer rather than assumed.
 /// </param>
+/// <param name="Accepts">
+/// The request schemas the stage says it reads, such as
+/// <c>reference-asset-compiler.interaction-request.v1</c>. A caller that writes
+/// a request checks its schema is listed here, so a compiler that cannot read
+/// it is reported unavailable instead of being sent something it will refuse.
+/// </param>
 public sealed record CompilerStage(
     string Stage, string Runner, string Summary, string Produces, bool Available, string[] Missing,
     CompilerSize[]? Sizes = null, string OutputSuffix = ".glb",
-    CompilerColour[]? Colours = null, string[]? Options = null);
+    CompilerColour[]? Colours = null, string[]? Options = null, string[]? Accepts = null);
 
 /// <summary>One colour a stage will accept, as the compiler describes it.</summary>
 public sealed record CompilerColour(string Colour, string Description);
@@ -223,6 +229,11 @@ public sealed class CompilerGateway(
                         ? [.. options.EnumerateArray()
                             .Where(option => option.ValueKind == JsonValueKind.String)
                             .Select(option => option.GetString() ?? "")]
+                        : null,
+                    stage.TryGetProperty("accepts", out var accepts) && accepts.ValueKind == JsonValueKind.Array
+                        ? [.. accepts.EnumerateArray()
+                            .Where(schema => schema.ValueKind == JsonValueKind.String)
+                            .Select(schema => schema.GetString() ?? "")]
                         : null)).ToArray()
                 : [];
 

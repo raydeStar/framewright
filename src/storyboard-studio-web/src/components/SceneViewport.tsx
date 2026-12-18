@@ -745,7 +745,7 @@ export default function SceneViewport({ instances, camera, environment, selected
         }
         const at = placeInScene(instance.position, instance.rotation, instance.scale, offset)
         object.position.set(at[0], at[1], at[2])
-        motion[instance.id] = motionRecord(object, { kind: 'Character', version, clipTime: Number(clock.clipTime.toFixed(6)), cycle: clock.cycle, phase: clock.phase })
+        motion[instance.id] = motionRecord(object, { kind: 'Character', version, clip: key, clipTime: Number(clock.clipTime.toFixed(6)), cycle: clock.cycle, phase: clock.phase })
 
         const bone = watched(object, instance.clip.clipName && clip.tracks.length > 0
           ? clip.tracks[0].name.split('.')[0]

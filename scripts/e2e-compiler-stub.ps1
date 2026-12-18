@@ -298,6 +298,30 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
                     options   = @('colour_size', 'data_size', 'quality', 'texture_format')
                     available = $true
                     missing   = @()
+                },
+                # P04: the two stages a motion candidate runs, named with the
+                # request versions they read, as the real --list names them.
+                [ordered]@{
+                    stage     = 'animation-recipe'
+                    runner    = 'python'
+                    summary   = 'Bind one licensed animation library into the recipe interaction-candidate reads.'
+                    produces  = 'reference-asset-compiler.animation-recipe-receipt.v1'
+                    accepts   = @('reference-asset-compiler.animation-recipe-request.v1')
+                    arguments = @('source', 'output', 'report')
+                    options   = @()
+                    available = $true
+                    missing   = @()
+                },
+                [ordered]@{
+                    stage     = 'interaction-candidate'
+                    runner    = 'python'
+                    summary   = 'Hold one effector on one anchor over a contact window, and measure it against the library clip.'
+                    produces  = 'reference-asset-compiler.interaction-receipt.v1'
+                    accepts   = @('reference-asset-compiler.interaction-request.v1')
+                    arguments = @('source', 'output', 'report')
+                    options   = @()
+                    available = $true
+                    missing   = @()
                 }
             )
         }
@@ -306,7 +330,7 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
     }
 
     $stage = $arguments[1]
-    if ($stage -notin @('geometry', 'stage-mesh', 'remesh', 'uv-unwrap', 'texture', 'glass', 'browser-payload', 'paint-head', 'paint-sections', 'compress-textures', 'review-views', 'rig')) {
+    if ($stage -notin @('geometry', 'stage-mesh', 'remesh', 'uv-unwrap', 'texture', 'glass', 'browser-payload', 'paint-head', 'paint-sections', 'compress-textures', 'review-views', 'rig', 'animation-recipe', 'interaction-candidate')) {
         Write-Error "RAC_ERROR unknown stage: $stage"
         exit 2
     }
@@ -322,6 +346,177 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
     if (-not $source -or -not $output -or -not $receipt) {
         Write-Error 'RAC_ERROR run-stage needs --source, --output and --report'
         exit 2
+    }
+
+    if ($stage -in @('animation-recipe', 'interaction-candidate')) {
+        # P04 · a motion candidate's two stages, in the shapes the real ones
+        # answer: a refusal is ok=false with the compiler's own reason and exit
+        # 1; a run writes its receipt beside its output and answers with it.
+        # The numbers are fixed (P03's HALL-010 baseline and candidate), not a
+        # solve: the journey proves what the studio does with them.
+        $report = $receipt
+        $utf8 = New-Object Text.UTF8Encoding $false
+        $invariant = [Globalization.CultureInfo]::InvariantCulture
+        function Write-JsonFile([string] $Path, $Value) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+            [IO.File]::WriteAllText($Path, ($Value | ConvertTo-Json -Depth 14), $utf8)
+        }
+        function Read-GlbDocument([string] $Path) {
+            $bytes = [IO.File]::ReadAllBytes($Path)
+            $jsonLength = [int][BitConverter]::ToUInt32($bytes, 12)
+            return @{ Bytes = $bytes; Length = $jsonLength; Document = ([Text.Encoding]::UTF8.GetString($bytes, 20, $jsonLength) | ConvertFrom-Json) }
+        }
+        function Stop-Refused([string] $Reason) {
+            Write-Output ([ordered]@{ ok = $false; schema = 'reference-asset-compiler.stage-run.v1'; stage = $stage; runner = 'python'
+                blender = 'e2e-stand-in'; exit_code = 1; seconds = 0.1; error = $Reason } | ConvertTo-Json -Depth 4)
+            exit 1
+        }
+        $request = [IO.File]::ReadAllText($source) | ConvertFrom-Json
+
+        if ($stage -eq 'animation-recipe') {
+            if ($request.schema -ne 'reference-asset-compiler.animation-recipe-request.v1') { Stop-Refused "expected an animation-recipe-request.v1, not $($request.schema)" }
+            $libraryPath = [string]$request.library.path
+            if (-not (Test-Path -LiteralPath $libraryPath)) { Stop-Refused "library $libraryPath was not found" }
+            if ((Get-Sha256 $libraryPath) -ne ([string]$request.library.sha256).ToLowerInvariant()) { Stop-Refused 'library hash does not match the request' }
+            $evidencePath = [string]$request.license.evidence.path
+            if (-not (Test-Path -LiteralPath $evidencePath) -or (Get-Sha256 $evidencePath) -ne ([string]$request.license.evidence.sha256).ToLowerInvariant()) {
+                Stop-Refused 'license evidence does not match the request'
+            }
+            $document = (Read-GlbDocument $libraryPath).Document
+            $held = @($document.animations | ForEach-Object { [string]$_.name })
+            $numerator = [int]$request.rate.numerator
+            $denominator = [int]$request.rate.denominator
+            $clips = [ordered]@{}
+            foreach ($clip in @($request.clips)) {
+                $animation = @($document.animations | Where-Object { $_.name -eq $clip }) | Select-Object -First 1
+                if (-not $animation) { Stop-Refused "clip $clip is not in $(Split-Path -Leaf $libraryPath); it holds $($held -join ', ')" }
+                $duration = 0.0
+                foreach ($sampler in @($animation.samplers)) {
+                    $last = [double]$document.accessors[[int]$sampler.input].max[0]
+                    if ($last -gt $duration) { $duration = $last }
+                }
+                $declared = @()
+                if ($request.events -and $request.events.PSObject.Properties[$clip]) { $declared = @($request.events.$clip) }
+                $clips[$clip] = [ordered]@{
+                    duration_s = [Math]::Round($duration, 6)
+                    frame_count = [int][Math]::Round($duration * $numerator / $denominator) + 1
+                    rate = [ordered]@{ numerator = $numerator; denominator = $denominator }
+                    root_motion = $false; in_place = $true; loop = $false; events = $declared
+                }
+            }
+            $joints = @($document.skins[0].joints | ForEach-Object { [int]$_ })
+            $parentOf = @{}
+            for ($node = 0; $node -lt $document.nodes.Count; $node++) {
+                foreach ($child in @($document.nodes[$node].children)) { if ($null -ne $child) { $parentOf[[int]$child] = $node } }
+            }
+            $bones = @($joints | ForEach-Object { [string]$document.nodes[$_].name })
+            $parents = @($joints | ForEach-Object { if ($parentOf.ContainsKey($_) -and ($joints -contains $parentOf[$_])) { [Array]::IndexOf($joints, $parentOf[$_]) } else { -1 } })
+            Write-JsonFile $output ([ordered]@{
+                schema = 'reference-asset-compiler.animation-recipe.v1'; stand_in = 'e2e'
+                library = [ordered]@{ path = $libraryPath; sha256 = (Get-Sha256 $libraryPath) }; clips = $clips; bones = $bones
+            })
+            $answer = [ordered]@{
+                schema = 'reference-asset-compiler.animation-recipe-receipt.v1'; operation = 'animation-recipe'; contract_version = 1
+                request_id = [string]$request.request_id
+                request = [ordered]@{ path = $source; sha256 = (Get-Sha256 $source) }
+                inputs = [ordered]@{
+                    library = [ordered]@{ path = $libraryPath; sha256 = (Get-Sha256 $libraryPath) }
+                    license = [ordered]@{ id = [string]$request.license.id; evidence = [ordered]@{ path = $evidencePath; sha256 = (Get-Sha256 $evidencePath) } }
+                }
+                recipe = [ordered]@{ path = 'recipe.json'; sha256 = (Get-Sha256 $output) }
+                skeleton = [ordered]@{
+                    bone_count = $bones.Count; bones = $bones; parents = $parents; units = 'cm'; up_axis = 'Z'; rotation = 'xyzw'
+                    coordinates = [ordered]@{ units = 'cm'; up = 'Z'; rotation = 'xyzw'; space = 'UE-local' }
+                }
+                clips = $clips; asset = [string]$request.asset
+                human_approved = $false; production_ready = $false
+            }
+        }
+        else {
+            if ($request.schema -ne 'reference-asset-compiler.interaction-request.v1') { Stop-Refused "expected an interaction-request.v1, not $($request.schema)" }
+            $recipePath = [string]$request.recipe.path
+            if (-not (Test-Path -LiteralPath $recipePath) -or (Get-Sha256 $recipePath) -ne ([string]$request.recipe.sha256).ToLowerInvariant()) {
+                Stop-Refused 'the recipe does not match the hash the request names'
+            }
+            $recipe = [IO.File]::ReadAllText($recipePath) | ConvertFrom-Json
+            $clip = [string]$request.clip
+            if (-not $recipe.clips.PSObject.Properties[$clip]) { Stop-Refused "clip $clip is not in the recipe" }
+            $position = @($request.anchor.calibration.position_cm | ForEach-Object { [double]$_ })
+            # The stand-in's reach: a shoulder 110 cm up at the actor's origin
+            # and a 75 cm limb. The real compiler measures the posed chain.
+            $shoulder = [Math]::Sqrt($position[0] * $position[0] + $position[1] * $position[1] + ($position[2] - 110) * ($position[2] - 110))
+            if ($shoulder -gt 75) {
+                Stop-Refused ([string]::Format($invariant, 'anchor {0} is out of reach of {1}: unreachable contact; the shoulder end of the chain is {2:0.0} cm from the anchor during the contact; the limb reaches 75.0 cm. Move the anchor, the actor or the pose first.',
+                    [string]$request.anchor.id, [string]$request.effector.name, $shoulder))
+            }
+            $opens = @($request.events | Where-Object { $_.name -eq $request.contact.opens }) | Select-Object -First 1
+            $closes = @($request.events | Where-Object { $_.name -eq $request.contact.closes }) | Select-Object -First 1
+            if (-not $opens -or -not $closes) { Stop-Refused 'the contact opens or closes on an event the request does not name' }
+            $placementRate = [double]$request.placement.rate.numerator / [double]$request.placement.rate.denominator
+            $start = [int]$request.placement.clip_start_frame
+            $events = @()
+            foreach ($beat in @($request.events)) {
+                $frame = $start + [double]$beat.source_s * $placementRate
+                $events += [ordered]@{ name = [string]$beat.name; source_s = [double]$beat.source_s; output_s = $frame / $placementRate
+                    output_frame = $frame; on_frame = ([Math]::Abs($frame - [Math]::Round($frame)) -lt 1e-9) }
+            }
+            $driftLimit = [double]$request.tolerances.drift_mm
+            $depthLimit = [double]$request.tolerances.penetration_mm
+            $interval = @([double]$opens.source_s, [double]$closes.source_s)
+            function Measure-StandInContact([double] $Drift, [double] $Depth, [double] $Separation) {
+                return [ordered]@{ interval_s = $interval; samples = 46; tangential_drift_mm = $Drift; worst_drift_at_s = $interval[1]
+                    penetration_mm = $Depth; separation_mm = $Separation; tolerances = [ordered]@{ drift_mm = $driftLimit; penetration_mm = $depthLimit }
+                    passed = ($Drift -le $driftLimit -and $Depth -le $depthLimit); scope = 'e2e stand-in: fixed numbers, not a solve' }
+            }
+
+            # The candidate is the library with only this clip, named for this
+            # request so every attempt is its own file.
+            $glb = Read-GlbDocument ([string]$recipe.library.path)
+            $document = $glb.Document
+            $document.animations = @($document.animations | Where-Object { $_.name -eq $clip })
+            $document.scenes[0].name = "$($document.scenes[0].name) $($request.request_id)"
+            $json = [Text.Encoding]::UTF8.GetBytes(($document | ConvertTo-Json -Depth 100 -Compress))
+            $padding = (4 - ($json.Length % 4)) % 4
+            $remainderStart = 20 + $glb.Length
+            $bytes = $glb.Bytes
+            $result = New-Object byte[] (20 + $json.Length + $padding + $bytes.Length - $remainderStart)
+            [BitConverter]::GetBytes([uint32]0x46546c67).CopyTo($result, 0)
+            [BitConverter]::GetBytes([uint32]2).CopyTo($result, 4)
+            [BitConverter]::GetBytes([uint32]$result.Length).CopyTo($result, 8)
+            [BitConverter]::GetBytes([uint32]($json.Length + $padding)).CopyTo($result, 12)
+            [BitConverter]::GetBytes([uint32]0x4e4f534a).CopyTo($result, 16)
+            $json.CopyTo($result, 20)
+            for ($index = 0; $index -lt $padding; $index++) { $result[20 + $json.Length + $index] = 32 }
+            [Array]::Copy($bytes, $remainderStart, $result, 20 + $json.Length + $padding, $bytes.Length - $remainderStart)
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
+            [IO.File]::WriteAllBytes($output, $result)
+
+            $answer = [ordered]@{
+                schema = 'reference-asset-compiler.interaction-receipt.v1'; operation = 'interaction-candidate'; contract_version = 1
+                request_id = [string]$request.request_id
+                request = [ordered]@{ path = $source; sha256 = (Get-Sha256 $source) }
+                recipe = [ordered]@{ path = $recipePath; sha256 = (Get-Sha256 $recipePath) }
+                skeleton_bones = @($recipe.bones).Count
+                units = [ordered]@{ packet = 'UE-local centimetres, Z up, quaternions xyzw'; glb = 'glTF: metres, +Y up; converted once by the export route' }
+                motion = [ordered]@{ clip = $clip; source_fps = [int]$recipe.clips.$clip.rate.numerator; retimed = $false }
+                clip = $clip
+                anchor = [ordered]@{ id = [string]$request.anchor.id; position_cm = $position }
+                effector = [ordered]@{ name = [string]$request.effector.name; chain = @($request.effector.chain) }
+                contact = [ordered]@{ opens = [string]$opens.name; closes = [string]$closes.name; interval_s = $interval; blend_s = [double]$request.contact.blend_s }
+                events = $events; events_not_covered = @()
+                baseline_contact = (Measure-StandInContact 311.476 19.469 176.22)
+                candidate_contact = (Measure-StandInContact 0.039 0.042 0.0)
+                untouched_bones = [ordered]@{ only_chain_changed = $true; other_bones_changed = @() }
+                retimed = $false
+                model_comparison = [ordered]@{ model_preserved = $true }
+                output = [ordered]@{ path = $output; sha256 = (Get-Sha256 $output) }
+                human_approved = $false; production_ready = $false
+            }
+        }
+        Write-JsonFile $report $answer
+        Write-Output ([ordered]@{ ok = $true; schema = 'reference-asset-compiler.stage-run.v1'; stage = $stage; runner = 'python'
+            blender = 'e2e-stand-in'; exit_code = 0; seconds = 0.2; report = $report; receipt = $answer } | ConvertTo-Json -Depth 16)
+        exit 0
     }
 
     # A 1x1 PNG, so evidence images are real pictures a browser can decode.

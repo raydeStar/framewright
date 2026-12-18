@@ -79,6 +79,12 @@ builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
 builder.Services.AddScoped<ScenePerformanceService>();
 builder.Services.AddScoped<ScenePerformanceProposalService>();
+// P04: owned motion-candidate attempts. Off until a cleared library is
+// configured and the compiler route is commissioned; the runner reconciles
+// what a previous run left and never resubmits anything by itself.
+builder.Services.AddScoped<MotionCandidateService>();
+builder.Services.AddSingleton<MotionCandidateSignal>();
+builder.Services.AddHostedService<MotionCandidateRunner>();
 builder.Services.AddScoped<SceneShotService>();
 builder.Services.AddScoped<SceneBlockingService>();
 builder.Services.AddScoped<SceneBlockoutRenderService>();
@@ -1132,6 +1138,28 @@ app.MapPost("/api/performance-proposals/{proposalId:guid}/apply", async Task<IRe
 app.MapPost("/api/performance-proposals/{proposalId:guid}/reject", async Task<IResult> (
     Guid proposalId, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
     => ToHttpResult(await proposals.RejectAsync(proposalId, cancellationToken)));
+// P04: motion candidates. The browser sends ids and checked numbers; the
+// libraries, request files and receipts stay on this machine.
+app.MapGet("/api/motion-library", async Task<IResult> (MotionCandidateService candidates, CancellationToken cancellationToken)
+    => Results.Ok(await candidates.OverviewAsync(cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-plan/check", async Task<IResult> (
+    Guid sceneId, Guid instanceId, CheckMotionPlanRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.CheckAsync(sceneId, instanceId, request, cancellationToken)));
+app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-candidates", async Task<IResult> (
+    Guid sceneId, Guid instanceId, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.ListAsync(sceneId, instanceId, cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-candidates", async Task<IResult> (
+    Guid sceneId, Guid instanceId, CreateMotionCandidateRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.CreateAsync(sceneId, instanceId, request, cancellationToken)));
+app.MapGet("/api/motion-candidates/{attemptId:guid}", async Task<IResult> (
+    Guid attemptId, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.GetAsync(attemptId, cancellationToken)));
+app.MapPost("/api/motion-candidates/{attemptId:guid}/decision", async Task<IResult> (
+    Guid attemptId, DecideMotionCandidateRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.DecideAsync(attemptId, request, cancellationToken)));
+app.MapPost("/api/motion-candidates/{attemptId:guid}/use", async Task<IResult> (
+    Guid attemptId, UseMotionCandidateRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.UseAsync(attemptId, request, cancellationToken)));
 app.MapGet("/api/scenes/{sceneId:guid}/blockout", async Task<IResult> (Guid sceneId, SceneBlockoutService blockouts, CancellationToken cancellationToken)
     => ToHttpResult(await blockouts.ForSceneAsync(sceneId, cancellationToken)));
 app.MapGet("/api/webmcp/director/context", async (Guid shotId, int? displayedVersion, bool? archivedPreview, bool? directorMode, string? tool, WebMcpStoryboardService service, CancellationToken cancellationToken)

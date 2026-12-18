@@ -1108,6 +1108,123 @@ public sealed record ScenePerformanceProposalSummary(
     ScenePerformancePayloadV1 Payload, string PayloadHash, PerformanceProposalDiffV1 Diff,
     int? AppliedRevision, DateTimeOffset CreatedAt, DateTimeOffset? DecidedAt);
 
+// P04 · motion candidates (docs/goals/directed-performance.md, "P03-P04 · motion candidates").
+
+/// <summary>
+/// Where one cleared library covers one action: the clip, the stretch of it
+/// the action plays, and what the library declares about it. Feet, speed and
+/// events are the library's declarations, not measurements.
+/// </summary>
+public sealed record MotionActionSourceSummary(
+    string LibraryId, string Clip, double SourceIn, double SourceOut,
+    string EntryFoot, string ExitFoot, double DeclaredSpeedCmPerSecond,
+    MotionDeclaredEventSummary[] DeclaredEvents, bool Available, string? Unavailable);
+
+/// <summary>An event a library declares in a clip's own seconds.</summary>
+public sealed record MotionDeclaredEventSummary(string Name, double SourceSeconds);
+
+/// <summary>
+/// One parameterized action: what it aims at (None, Point or Anchor), what the
+/// artist may vary, and which libraries cover it. An action no cleared library
+/// covers is unavailable, with the reason.
+/// </summary>
+public sealed record MotionActionSummary(
+    string Id, string Label, string TargetKind, string[] Variations,
+    MotionActionSourceSummary[] Sources, bool Available, string? Unavailable);
+
+/// <summary>A cleared motion library as the browser sees it: names and licence, never a path.</summary>
+public sealed record MotionLibrarySummary(
+    string Id, string Name, string LicenseId, int SampleRate, string Rig,
+    bool Available, string[] Problems, string[] Effectors);
+
+/// <summary>Whether the compiler can make a candidate here, and if not, why.</summary>
+public sealed record MotionCompilerSummary(bool Available, string? Unavailable, string? Version);
+
+public sealed record MotionLibraryOverview(
+    MotionCompilerSummary Compiler, MotionLibrarySummary[] Libraries, MotionActionSummary[] Actions,
+    int MaxSpans, int MaxOverlapFrames, string AssemblyNote);
+
+/// <summary>One span of a plan as the browser sends it: an action and two frames, nothing else.</summary>
+public sealed record MotionPlanSpanRequest(string ActionId, int StartFrame, int EndFrame);
+
+public sealed record CheckMotionPlanRequest(string LibraryId, string ContactId, MotionPlanSpanRequest[] Spans);
+
+/// <summary>One span of a checked plan, with the source the library gives it.</summary>
+public sealed record MotionPlanSpanSummary(
+    int Index, string ActionId, string ActionLabel, int StartFrame, int EndFrame,
+    string Clip, double SourceIn, double SourceOut, string EntryFoot, string ExitFoot,
+    bool HoldsContact, bool Compiled);
+
+/// <summary>How one span hands over to the next: the overlap and the feet, and the verdict.</summary>
+public sealed record MotionTransitionSummary(int From, int To, string Label, int OverlapFrames, bool Ok, string Verdict);
+
+/// <summary>
+/// The server's verdict on a plan. <paramref name="Problems"/> refuse it;
+/// <paramref name="Notes"/> are worth knowing but refuse nothing.
+/// </summary>
+public sealed record MotionPlanVerdict(
+    bool Ok, MotionPlanSpanSummary[] Spans, MotionTransitionSummary[] Transitions,
+    int? ContactSpan, string[] Problems, string[] Notes, string AssemblyNote);
+
+/// <summary>
+/// Asks for one owned compiler attempt. Only identifiers and checked numbers:
+/// the service resolves every file itself. <paramref name="CorrectionOf"/>
+/// names a rejected or refused attempt this one corrects, with the anchor
+/// nudged by <paramref name="AdjustCm"/> (actor space, centimetres) or a new
+/// drift tolerance.
+/// </summary>
+public sealed record CreateMotionCandidateRequest(
+    int ExpectedSceneVersion, int ExpectedPerformanceRevision, string ContactId, string LibraryId,
+    MotionPlanSpanRequest[] Spans, string IdempotencyKey,
+    Guid? CorrectionOf = null, double[]? AdjustCm = null, double? DriftToleranceMm = null);
+
+/// <summary>The compiler's measurement of one clip against the anchor, as its receipt states it.</summary>
+public sealed record MotionContactMeasureSummary(
+    double TangentialDriftMm, double PenetrationMm, double SeparationMm, double WorstDriftAtSeconds,
+    int Samples, bool Passed, double DriftToleranceMm, double PenetrationToleranceMm);
+
+/// <summary>
+/// One beat and where the compiler's receipt put it. <paramref name="Id"/> is
+/// the name the compiler was given: the performance event's id, or a made-up
+/// edge of the contact when no beat marks it.
+/// </summary>
+public sealed record MotionCandidateEventSummary(
+    string Id, string Name, int Frame, double SourceSeconds, double? OutputFrame, bool Covered, string? Note);
+
+/// <summary>The frozen numbers an attempt was made from, in the compiler's actor space.</summary>
+public sealed record MotionCandidateInputsSummary(
+    string Effector, string EffectorName, string AnchorId, double[] AnchorCm, double[] AdjustCm, double[] SurfaceNormal,
+    string Clip, int ClipStartFrame, int SampleRate, int FramesPerSecond, double BlendSeconds,
+    double DriftToleranceMm, double PenetrationToleranceMm, string Coordinates);
+
+/// <summary>
+/// One owned compiler attempt, as the artist reviews it. Paths stay on the
+/// server; the summary carries identifiers, numbers and the compiler's words.
+/// <paramref name="State"/> is Queued, Running, Completed, Refused, Failed or
+/// Interrupted; <paramref name="Decision"/> is Pending, Approved or Rejected.
+/// </summary>
+public sealed record MotionCandidateSummary(
+    Guid Id, Guid SceneId, Guid InstanceId, int Number, Guid? CorrectionOf,
+    string State, string Progress, string? Refusal, string? Failure,
+    int SceneVersion, int PerformanceRevision, string ContactId, string LibraryId, string LibraryName,
+    MotionPlanSpanSummary[] Plan, MotionTransitionSummary[] Transitions, string AssemblyNote,
+    MotionCandidateInputsSummary Inputs,
+    MotionContactMeasureSummary? Baseline, MotionContactMeasureSummary? Candidate,
+    MotionCandidateEventSummary[] Events,
+    bool? OnlyChainChanged, bool? ModelPreserved, int? SkeletonBones,
+    Guid? ClipAssetId, string? ClipName, string? ClipContentHash, string? ReceiptSha256,
+    bool Adopted, string Decision, string? DecisionNote, DateTimeOffset? DecidedAt,
+    bool Stale, string? StaleReason, int? UsedInRevision,
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+
+/// <summary>Approve or reject a completed attempt, once. A decision is final.</summary>
+public sealed record DecideMotionCandidateRequest(string Decision, string? Note);
+
+/// <summary>Puts an approved clip into the actor's performance as a new revision, against the versions read.</summary>
+public sealed record UseMotionCandidateRequest(int ExpectedSceneVersion, int ExpectedPerformanceRevision, string IdempotencyKey);
+
+public sealed record UsedMotionCandidateSummary(MotionCandidateSummary Attempt, SceneSummary Scene, ScenePerformanceSummary Performance);
+
 public sealed record ModelProfileSummary(
     Guid AssetId, string DisplayName, string ContentHash, long Bytes, string ContentUrl,
     string Container, string SpecificationVersion, string Generator,

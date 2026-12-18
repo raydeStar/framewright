@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary, ScenePerformancePayloadV1, ScenePerformanceSummary, HostedVideoConsentSummary, ShotHostedVideoTakesSummary, ScenePerformanceProposalSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary, ScenePerformancePayloadV1, ScenePerformanceSummary, HostedVideoConsentSummary, ShotHostedVideoTakesSummary, ScenePerformanceProposalSummary, MotionLibraryOverview, MotionPlanSpanRequest, MotionPlanVerdict, MotionCandidateSummary, UsedMotionCandidateSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -269,6 +269,20 @@ export const studioApi = {
     request<ScenePerformanceProposalSummary>(`/api/performance-proposals/${proposalId}/apply`, { method: 'POST' }),
   rejectPerformanceProposal: (proposalId: string) =>
     request<ScenePerformanceProposalSummary>(`/api/performance-proposals/${proposalId}/reject`, { method: 'POST' }),
+  // P04: motion candidates. The browser sends IDs and numbers; the server builds the compiler requests.
+  motionLibrary: () => request<MotionLibraryOverview>('/api/motion-library'),
+  checkMotionPlan: (sceneId: string, instanceId: string, body: { libraryId: string; contactId: string; spans: MotionPlanSpanRequest[] }) =>
+    request<MotionPlanVerdict>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-plan/check`, { method: 'POST', body: JSON.stringify(body) }),
+  motionCandidates: (sceneId: string, instanceId: string) =>
+    request<MotionCandidateSummary[]>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-candidates`),
+  createMotionCandidate: (sceneId: string, instanceId: string, body: {
+    expectedSceneVersion: number; expectedPerformanceRevision: number; contactId: string; libraryId: string
+    spans: MotionPlanSpanRequest[]; idempotencyKey: string; correctionOf?: string | null; adjustCm?: number[] | null; driftToleranceMm?: number | null
+  }) => request<MotionCandidateSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-candidates`, { method: 'POST', body: JSON.stringify(body) }),
+  decideMotionCandidate: (attemptId: string, body: { decision: 'Approved' | 'Rejected'; note: string }) =>
+    request<MotionCandidateSummary>(`/api/motion-candidates/${attemptId}/decision`, { method: 'POST', body: JSON.stringify(body) }),
+  useMotionCandidate: (attemptId: string, body: { expectedSceneVersion: number; expectedPerformanceRevision: number; idempotencyKey: string }) =>
+    request<UsedMotionCandidateSummary>(`/api/motion-candidates/${attemptId}/use`, { method: 'POST', body: JSON.stringify(body) }),
   videoChoice: (shotId: string) => request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`),
   // Saves which take the video follows and where it would be made; nothing is prepared or sent.
   saveVideoChoice: (shotId: string, body: { expectedRevision: number; renderJobId: string; contentHash: string; fromFrame: number; toFrame: number; destinationId: string }) =>

@@ -44,6 +44,7 @@ public static class StudioDatabaseInitializer
     private const string ScenePerformanceMigration = "20261217-scene-performance-v33";
     private const string VideoGuideExportMigration = "20261217-video-guide-exports-v34";
     private const string HostedVideoJobsMigration = "20261217-hosted-video-jobs-v35";
+    private const string MotionCandidateMigration = "20261217-motion-candidates-v36";
     // v35 and v36 are taken by other directed-performance branches; P05 uses v37.
     private const string PerformanceProposalMigration = "20261217-performance-proposals-v37";
 
@@ -527,6 +528,18 @@ public static class StudioDatabaseInitializer
             await RunMigrationAsync(db, HostedVideoJobsMigration, () => EnsureHostedVideoTablesAsync(db, cancellationToken), cancellationToken);
         }
 
+        // V36 adds owned motion-candidate attempts. A performance saved before it
+        // has none, and plays exactly as it did.
+        if (!await HasMigrationAsync(db, MotionCandidateMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, MotionCandidateMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, MotionCandidateMigration, () => EnsureMotionCandidateTablesAsync(db, cancellationToken), cancellationToken);
+        }
+
         // V37 adds performance proposals: staged, actor- and range-bound changes
         // that write a revision only when the artist applies one. Existing
         // performances have none and are untouched.
@@ -705,6 +718,7 @@ public static class StudioDatabaseInitializer
             VideoGuideExportMigration => "guide-exports-with-return-ids-and-manually-imported-takes-existing-shots-have-none",
             HostedVideoJobsMigration => "hosted-video-approvals-provider-files-and-runs-existing-jobs-have-none",
             PerformanceProposalMigration => "project-scoped-actor-and-range-bound-performance-proposals-with-base-state-token-applied-only-through-the-performance-save",
+            MotionCandidateMigration => "owned-motion-candidate-attempts-with-frozen-requests-receipts-and-final-decisions-existing-performances-have-none",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")
@@ -1800,6 +1814,61 @@ public static class StudioDatabaseInitializer
                 ON "SceneShotBindings" ("SceneId", "CreatedAt");
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_SceneShotBindings_ShotId_ShotVersion"
                 ON "SceneShotBindings" ("ShotId", "ShotVersion");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsureMotionCandidateTablesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "MotionCandidates" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_MotionCandidates" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "Number" INTEGER NOT NULL,
+                "CorrectionOfId" TEXT NULL,
+                "ContactId" TEXT NOT NULL,
+                "State" TEXT NOT NULL,
+                "Progress" TEXT NOT NULL,
+                "Version" INTEGER NOT NULL,
+                "RecipeRequestId" TEXT NOT NULL,
+                "InteractionRequestId" TEXT NOT NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "RequestHash" TEXT NOT NULL,
+                "SceneVersion" INTEGER NOT NULL,
+                "PerformanceRevision" INTEGER NOT NULL,
+                "InputsHash" TEXT NOT NULL,
+                "LibraryId" TEXT NOT NULL,
+                "LibraryName" TEXT NOT NULL,
+                "LibrarySha256" TEXT NOT NULL,
+                "PlanJson" TEXT NOT NULL,
+                "InputsJson" TEXT NOT NULL,
+                "FrozenJson" TEXT NOT NULL,
+                "RecipeReceiptJson" TEXT NULL,
+                "ReceiptJson" TEXT NULL,
+                "ReceiptSha256" TEXT NULL,
+                "ResultJson" TEXT NULL,
+                "Refusal" TEXT NULL,
+                "Failure" TEXT NULL,
+                "ClipAssetId" TEXT NULL,
+                "ClipName" TEXT NULL,
+                "ClipContentHash" TEXT NULL,
+                "Adopted" INTEGER NOT NULL,
+                "Decision" TEXT NOT NULL,
+                "DecisionNote" TEXT NULL,
+                "DecidedAt" TEXT NULL,
+                "UsedInRevision" INTEGER NULL,
+                "UseIdempotencyKey" TEXT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                "CompletedAt" TEXT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionCandidates_ProjectId_IdempotencyKey"
+                ON "MotionCandidates" ("ProjectId", "IdempotencyKey");
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionCandidates_SceneId_InstanceId_Number"
+                ON "MotionCandidates" ("SceneId", "InstanceId", "Number");
+            CREATE INDEX IF NOT EXISTS "IX_MotionCandidates_State"
+                ON "MotionCandidates" ("State");
             """, cancellationToken);
     }
 

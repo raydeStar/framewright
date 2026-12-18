@@ -3,6 +3,7 @@ import { Box, Check, Copy, Image, LoaderCircle, Maximize2, MessageCirclePlus, Mi
 import { studioApi } from '../api'
 import SceneLightingControls from './SceneLightingControls'
 import ScenePerformancePanel, { type PerformanceDraft } from './ScenePerformancePanel'
+import MotionCandidatePanel from './MotionCandidatePanel'
 import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
 import { JOINT_LABELS, PERSON_JOINTS, PERSON_POSES, poseWords, resolveTurns, turnJoint, type PersonJoint } from '../scenePoses'
@@ -1043,6 +1044,11 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
                   <h2>Performance</h2>
                   <p className="model-note" data-testid="performance-status" role="status">Save the scene first: a performance follows {selected.name}'s clip as the scene saved it.</p>
                 </section>)}
+
+            {selected?.clip && savedActor?.clip && savedScene &&
+              <MotionCandidatePanel key={`motion:${scene.id}:${selected.id}`} sceneId={scene.id} sceneVersion={savedScene.version}
+                sceneDirty={dirty || performanceDirty} actor={savedActor} instances={savedScene.instances} onToast={onToast}
+                onUsed={used => { setScene(used); setSavedScene(used); setDirty(false); void refreshList() }} />}
 
             <section data-testid="scene-shot">
               <h2>Shot setup</h2>
