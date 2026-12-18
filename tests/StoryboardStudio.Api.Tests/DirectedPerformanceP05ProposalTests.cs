@@ -29,6 +29,8 @@ public sealed class DirectedPerformanceP05ProposalTests(ITestOutputHelper output
     private static readonly double[] Handle = [-0.35, 1.0, 0.03];
     private static readonly string[] KnockMoved = ["Knock: frame 48 → 50."];
     private static readonly string[] CameraAndCasting = ["camera", "casting"];
+    private static readonly string[] ApplyAudits = ["ScenePerformanceProposalApplied", "ScenePerformanceSaved"];
+    private static readonly string[] PendingAndRejected = ["Pending", "Rejected"];
     private static readonly string[] McpTools =
     [
         "get_authority", "get_image_generation_packet", "get_performance_context", "get_revision_packet", "get_shot",
@@ -176,7 +178,7 @@ public sealed class DirectedPerformanceP05ProposalTests(ITestOutputHelper output
         // It wrote the revision and nothing else: no job, no approval, no render, the scene as it was.
         Assert.Equal(jobs, await hall.JobRowsAsync());
         Assert.Equal(studio, await hall.WorkAsync());
-        Assert.Equal(new[] { "ScenePerformanceProposalApplied", "ScenePerformanceSaved" }, (await hall.AuditTypesAsync()).Skip(audits.Length).Order());
+        Assert.Equal(ApplyAudits, (await hall.AuditTypesAsync()).Skip(audits.Length).Order());
         Assert.Equal(sceneVersion, (await hall.SceneAsync()).Version);
         Assert.Equal(playback, await hall.EvaluationsAsync());
 
@@ -340,7 +342,7 @@ public sealed class DirectedPerformanceP05ProposalTests(ITestOutputHelper output
                 var door = scene.Instances.Single(x => x.Name == "Door");
                 var copies = (await hall.Client.GetFromJsonAsync<ScenePerformanceProposalSummary[]>(
                     $"/api/scenes/{copyScene}/instances/{actor.Id}/performance/proposals"))!;
-                Assert.Equal(new[] { "Pending", "Rejected" }, copies.Select(x => x.State).Order());
+                Assert.Equal(PendingAndRejected, copies.Select(x => x.State).Order());
                 var copy = copies.Single(x => x.State == "Pending");
                 Assert.NotEqual(pendingId, copy.Id);
                 Assert.Equal(door.Id, copy.Payload.Contacts[0].PropInstanceId);
@@ -534,6 +536,7 @@ public sealed class DirectedPerformanceP05ProposalTests(ITestOutputHelper output
     private sealed class Hall : IDisposable
     {
         private readonly StudioApiFactory factory;
+        private static readonly string[] StudioSections = ["shots", "references", "comments", "jobs"];
         private static readonly object DefaultCamera = new { yaw = 0.9, pitch = 0.4, distance = 8d, target = (double[])[0d, 1d, 0d], fieldOfView = 38d };
         public HttpClient Client { get; }
         public IServiceProvider Services => factory.Services;
@@ -741,7 +744,7 @@ public sealed class DirectedPerformanceP05ProposalTests(ITestOutputHelper output
         public async Task<string> WorkAsync()
         {
             var studio = await Client.GetFromJsonAsync<JsonElement>("/api/studio");
-            return string.Join("\n", new[] { "shots", "references", "comments", "jobs" }.Select(name => studio.GetProperty(name).GetRawText()));
+            return string.Join("\n", StudioSections.Select(name => studio.GetProperty(name).GetRawText()));
         }
 
         public async Task<int> RevisionRowsAsync()

@@ -33,6 +33,7 @@ public sealed class DirectedPerformanceP01PlaybackTests(ITestOutputHelper output
     private static readonly double[] HipsRest = [0, 0.95, 0];
     private static readonly double[] HandRest = [0.71, 1.49, 0];
     private static readonly double[] FootRest = [0.10, 0.07, 0.06];
+    private static readonly double[] DoubledScale = [2, 2, 2];
 
     [Fact]
     public async Task HoldAndOffsetSideBySideAgreeEverywhereAndHoldTheirEndPastIt()
@@ -103,7 +104,7 @@ public sealed class DirectedPerformanceP01PlaybackTests(ITestOutputHelper output
         Near([2.6, 1.9, 0], turn.World("Hips"), "turned pelvis");
         Near([2.6, 2.98, -1.42], turn.World("LeftHand"), "turned hand");
         Near([2.72, 0.14, -0.2], turn.World("LeftFoot"), "turned foot");
-        Assert.Equal(new[] { 2d, 2d, 2d }, turn.Scale);
+        Assert.Equal(DoubledScale, turn.Scale);
 
         // A trim at 0.5 s starts on the mark with no travel, and measures travel from the trim.
         var atZero = (await studio.EvaluateAsync(0)).Object("Trimmed");
