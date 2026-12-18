@@ -397,9 +397,9 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-g01`): one CC0 clip set traced through native authoring, reopened GLB and FBX, and an isolated Unreal 5.8.4 sandbox after a fresh reload; every pose within 1 mm (worst 0.263 mm). Captured failures: no root motion in Unreal (fixed on the P04 RAC branch), a reference pose taken from Idle_Loop frame 0 (open), events only as sync markers, a takeoff marker one tick late. Turn and cancel are a labelled simulation. See [G01 results](#g01-results--consumer-baseline). No cooked, rendered or human evidence. |
 | P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | `CONTRACT_VERIFIED` 2026-12-17 · an actor's clip becomes a performance (`framewright.performance/1`, migration v33): one clip span, named beats, a held handle contact pinned to a prop and its model, an independent cast and five locks, written only by Save as immutable revisions. A beat change and its undo are new revisions. A stale write is refused, and a replayed one is answered once. Locks guard both the performance and the scene. It survives restart, upgrade and a working package, and works by hand in both browsers. All 53 deliberate defects were caught. See [P02 results](#p02-results--an-actors-performance-saved-as-revisions). No human or live evidence. |
 | P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-p03`): stage `interaction-candidate` holds HALL-010's left palm on the door handle from grip to release; drift 311.5 mm and penetration 19.5 mm (baseline, fails) fall to 0.039 mm and 0.042 mm, about the same in the reopened GLB and FBX; only the arm chain changes and mesh and bind are unchanged; an unreachable anchor is refused with distances. See [P03 results](#p03-results--one-interaction-candidate). No human evidence. |
-| P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | `CONTRACT_VERIFIED` 2026-12-18 · RAC (`feat/directed-performance-p04`): stage `animation-recipe` makes an inspected recipe from a licensed library and chains into `interaction-candidate`, reproducing P03's numbers. Framewright (migration v36): a nine-action library from cleared sources; one to four spans whose transitions are checked and named; owned compiler attempts frozen before dispatch and reconciled after a restart without resubmitting; receipts validated and compared; final approve or reject; one local correction; and Use in performance as one transaction. Through Framewright's own gateway, the real compiler (Blender on the CPU) turns the library clip's 311.5 mm drift / 19.5 mm penetration (fails) into 0.039 / 0.042 mm (holds), and refuses an anchor 150 cm out in its own words. The manual journey passes on desktop and tablet with a stand-in compiler; 21 of 21 server and 4 of 4 browser defects caught. **Use of a real candidate: BLOCKED on RAC.** The scene's binding rules refuse its clip, which keys the armature node `Rig` and whose rest pose drifts by 2.3e-6; RAC owns the fix. A used clip plays from frame 0, not from its compiled offset. See [P04 results, RAC side](#p04-results-rac-side--an-inspected-recipe-from-a-licensed-library) and [Framewright side](#p04-results-framewright-side--motion-candidates-from-a-cleared-library). No human evidence. |
+| P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | `CONTRACT_VERIFIED` 2026-12-18 · RAC (`feat/directed-performance-p04`): stage `animation-recipe` makes an inspected recipe from a licensed library and chains into `interaction-candidate`, reproducing P03's numbers. Framewright (migration v36): a nine-action library from cleared sources; one to four spans whose transitions are checked and named; owned compiler attempts frozen before dispatch and reconciled after a restart without resubmitting; receipts validated and compared; final approve or reject; one local correction; and Use in performance as one transaction. Through Framewright's own gateway, the real compiler (Blender on the CPU) turns the library clip's 311.5 mm drift / 19.5 mm penetration (fails) into 0.039 / 0.042 mm (holds), and refuses an anchor 150 cm out in its own words. The manual journey passes on desktop and tablet with a stand-in compiler; 21 of 21 server and 4 of 4 browser defects caught. **Use of a real candidate:** the scene's binding rules refused RAC's clip, which keyed the armature node `Rig` and whose rest pose drifted by 2.3e-6. RAC fixed this in `2a9e9cc` (on RAC's G02 branch): the candidate now keeps the source skeleton exactly. Framewright's Use with a real candidate has not been run again yet. A used clip plays from frame 0, not from its compiled offset. See [P04 results, RAC side](#p04-results-rac-side--an-inspected-recipe-from-a-licensed-library) and [Framewright side](#p04-results-framewright-side--motion-candidates-from-a-cleared-library). No human evidence. |
 | V02 · Framewright | P04, V01a, V01b | Compare H3 and Muse on the same guide. Verify reviewed production sources, preserve Max and cut LOOK-030 with the wide shot. | Event and appearance comparisons at source and final resolution. Human picture and sound review, then final export. | `BLOCKED` 2026-12-18 · not started. By the artist's decision of 2026-12-18 the comparison is provider-neutral: any two destinations on one pinned guide, for example local H3 and any other tool's take returned through V01a's export and import (LTX, Veo, Muse or another). No paid provider is required. Each exit item still needs something only a safe GPU or the artist can give. In order: (1) an approved candidate in use, which waits on RAC's candidate export fix (P04); (2) generated takes on the pinned guide, not run while the NVIDIA driver is 610.88, which bluescreened this workstation twice (H3 and LTX both run on this GPU); (3) the artist's picture and sound review before the final export. It builds on V01's pinned guide and plans, V01a's export, import and H3 diagnostics, and V01b's mocked hosted route. The event and appearance comparison is left until two real takes exist: section 7 does not advance a dependent live path on a fixture result. |
-| G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | NOT_STARTED |
+| G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | `IN_PROGRESS` 2026-12-18 · The game side is proven in one Unreal sandbox. A versioned motion package (`framewright.motion-package/1`) round-trips into Unreal 5.8.4 after a fresh reload with an exact skeleton. The reference pose is within 0.018 mm of the authored rest. Roll_RM's 499.143 cm is extracted as root motion, with 0 left in the pose. Events and curves are exact. Headless engine tests pass at 30, 60 and 120 Hz for controlled movement, warping, hand IK on the contact, interruption and release, and events firing once. A CPU-only cook succeeds. P04 blocker 1 is fixed in RAC (`2a9e9cc`). **Not done:** a cooked playtest (the cooked game is never launched, by the no-render limit), a performance trace and a human verdict. G02 is therefore not CONTRACT_VERIFIED or VERIFIED as a whole. |
 | P05 · Framewright | P04 | Add context-bound proposals for a selected actor and range. Show preserved locks and changed spans. | Real host and manual paths produce equivalent saved state. Reject and reconnect without losing work. | `CONTRACT_VERIFIED` 2026-12-17 · context-bound proposals for one actor and one frame range (migration v37): staged by hand, by server MCP or by browser WebMCP through one service, bound to the scene version, revision and payload hash they read, refused by name when they reach outside their range, touch a lock or come from a stale context. The diff shows changed beats, contacts and spans, before and after, and the locks kept. Only the artist applies (one revision through the ordinary save, idempotent, stale → 409 and marked stale) or rejects (nothing written). Manual and assisted applies of the same change store the same hash. Proposals survive reload, restart, upgrade and a working package, and a page without WebMCP reviews and applies them. 26 of 26 deliberate defects caught. See [P05 results](#p05-results--proposals-for-one-actor-and-range). **Actual-host check: not run** (no real MCP or WebMCP host; only an in-process JSON-RPC test client and a labelled `document.modelContext` shim), so the exit criterion's "real host" half stays open. No human or live evidence. |
 | P06 · All owners | V02, G02, P05 | Repeat TURN-020 and LOOK-030 across the three outputs. Add a second proportionally different compatible rig. | Independent decisions in every applicable column. Recovery and packaging checks pass. List blocked capabilities. | `BLOCKED` 2026-12-18 · depends on V02 (blocked), G02 (cooked playtest and human verdict blocked) and P05 (actual-host check not run). TURN-020 and LOOK-030 need the artist's decision in every column, which no agent can record. The second, proportionally different compatible rig is not started: it needs a cleared rig on disk and RAC's skeleton fixes from G02 first. Blocked capabilities so far: generated takes on this GPU (driver 610.88), using a real RAC candidate (RAC export), a cooked playtest (GPU), an actual MCP or WebMCP host (none configured), and human picture, sound and motion review. |
 
@@ -2301,6 +2301,268 @@ Notes on the sweep, so the totals are not overstated:
 - `npx playwright test e2e/directed-performance-p05.spec.ts e2e/directed-performance-p02.spec.ts e2e/directed-performance-v01a.spec.ts e2e/webmcp.spec.ts`, from `src/storyboard-studio-web`, with `STUDIO_E2E_PORT=5186` (and `P05_EVIDENCE_DIR` to copy screenshots)
 - `.\scripts\public-release-audit.ps1`
 - `python -I sabotage.py <clone> server|web|e2e|e2e-retry`
+
+### G02 results, game side · a motion package in an Unreal sandbox
+
+**Contract-verified parts:** the package format and its refusals; the skeleton, reference pose, root motion, curve and event round trip after a fresh reload; the reimport rules; the firing rule; and in-engine movement, warping, contact IK, exits, crossover and repeat at 30, 60 and 120 Hz, headless. **Run for real:** one CPU-only cook with `-nullrhi`. **Not started:** a cooked playtest, a performance trace, a human verdict.
+
+#### P04 blocker 1 · the interaction candidate keeps the source skeleton
+
+Framewright refused the P03/P04 interaction candidate because RAC keyed the armature node `Rig` and the candidate's rest transforms drifted from the library GLB. The fix is in RAC only and does not loosen Framewright. It is commit `2a9e9cc` (`glb_rest_pose.py`, `animation_packet.armature_carries_root`, `--rest-source`, `animation_workflow.skeleton_source`, `interaction_candidate.kept_skeleton`).
+
+| Check (HALL-010 contact, chain 3) | Before (P04 candidate c3) | After (`2a9e9cc`) |
+| --- | --- | --- |
+| Joints, names and order equal to the source | 53, equal | 53, equal |
+| Parents equal | yes | yes |
+| Joints whose rest values differ from the source (exact comparison) | **52** | **0** |
+| Animation channels that target a non-joint | **1** (`Rig` translation, rotation, scale) | **0** |
+| Channels compared with c3 | 159 in common, 3 only in c3 (`Rig`) | worst value difference 0.0, no timing or count difference |
+| Skeleton check | failed | **passed** |
+
+The source is UAL1 `AnimationLibrary_Godot_Standard.glb` (sha256 `1b7bf678…`). The candidate is `557dd5ed…`. The receipt's `skeleton_identity.equal` is true, and `animated_non_joints` is empty. Evidence: `scratchpad/g02-evidence/p04-blocker1/` (`run1/skeleton-check.json`, `run1/channels-vs-c3.json`, `c3-before-skeleton-check.json`). RAC tests: `tests/test_glb_rest_pose.py`, `tests/test_animation_interaction.py`, `tests/test_animation_workflow.py`. This run also adds `test_identity_names_a_reparented_joint`, which closes sabotage row B06.
+
+#### The package
+
+`framewright.motion-package/1` is a JSON manifest with its own version, opt-in. It is documented in `docs/MOTION_PACKAGE.md` with a schema in `schemas/motion-package.schema.json`. Paths are package-relative and it carries no private data. It holds:
+- a rest-only rig FBX (no animation stack) and one animation-only FBX per clip;
+- the skeleton with full-precision rest transforms;
+- per-clip frames and fps as integers, root travel, and events whose times are exact fractions, with kinds `gameplay`, `audio`, `fx`, `contact_open` and `contact_close`;
+- curves, and contacts (chain, effector offset, anchor, weight curve).
+
+The fixture is built from licensed bytes only: UAL1 (CC0) and the HALL-010 contact candidate. Package A has `idle-loop`, `walk-loop`, `roll-rm` and `interact` r1. Package B changes only `interact` (r2: the grip and release become `contact_open` and `contact_close`, plus the `LeftHandIKAlpha` curve and the contact).
+
+#### Round trip into Unreal after a fresh reload
+
+The verify runs in a second `UnrealEditor-Cmd` process that loads only assets already on disk (`engine/verify/verify-after-refactor.json`, engine 5.8.4-58902052).
+
+| Item | Package | Unreal after a fresh reload | Result |
+| --- | --- | --- | --- |
+| Skeleton | 53 bones, root `root` | 53 bones; 49 names renamed dots to underscores by Interchange, mapped explicitly; parents checked | exact |
+| Reference pose | authored rest | worst **0.018 mm** (DEF-f_middle_03_L); tolerance 1 mm | pass |
+| Roll_RM root motion | 499.143 cm along +Y | root motion enabled; 499.143 cm stored; **0.0 cm left in the pose** | pass |
+| Frames | idle 75, walk 40, roll 44, interact 60 intervals | the same | pass |
+| roll-rm events | takeoff 1/5, land 9/10, dust 19/20 s | float triggers 0.2000000030, 0.8999999762, 0.9499999881; the exact fraction carried in each notify | exact |
+| interact events | grip 5/8, knock 7/8, release 11/8 s | the same, exact in float | exact |
+| `LeftHandIKAlpha` (r2) | 61 keys | 61 keys; worst value error 2.45e-8; worst time error 5.6e-8 s | pass |
+
+| Reimport | Plan | Result |
+| --- | --- | --- |
+| Package A into an empty sandbox | rig established, 4 clips new | imported |
+| Package B over A | rig same; roll, walk and idle skipped as identical; interact r2 a **candidate beside r1** | imported; all 6 asset hashes from A unchanged; only `Clips/interact/r2/Interact.uasset` added |
+
+| Refusal package | Named error | Left behind |
+| --- | --- | --- |
+| absolute path | `private` | nothing in memory; registry unchanged; staging removed |
+| escaping path | `path.escape` | same |
+| tampered hash | `file.hash` | same |
+| lying FBX (75 frames against 60) | `clip.frames` | same; content unchanged |
+| different rig | `reimport.rig` | same |
+| renamed clip | `reimport.name` | same |
+| reused revision | `reimport.revision` | same |
+
+#### Engine tests, headless, at 30, 60 and 120 Hz
+
+Each test ticks a `UWorld` game world through `FTestWorldWrapper` with `CharacterMovementComponent`, under `UnrealEditor-Cmd -nullrhi -unattended -nosplash -nosound`. The final reference run is `engine/tests/run13`: all 8 tests succeed, and the trace check replays 51 playbacks with 0 mismatches.
+
+| Test | 30 Hz | 60 Hz | 120 Hz |
+| --- | --- | --- | --- |
+| Locomotion: capsule travel over 2 s at 150 cm/s (controller-owned) | 300.0 cm | 300.0 cm | 300.0 cm |
+| Locomotion: root drift from the capsule | 0 | 0 | 0 |
+| RootDriven: capsule travel, blend 0 (authored 499.143 cm) | 499.1447 | 499.1445 | 499.1444 |
+| RootDriven: root bone offset from the capsule | 0 | 0 | 0 |
+| RootDriven: worst hips jump per tick, blend 0 / 0.15 s | 7.86 / 7.86 cm | 8.14 / 3.93 cm | 9.00 / 1.96 cm |
+| Warp inside the 60 cm bound (target 50 cm off): end from target | 0.0 cm | 0.0001 cm | 0.0002 cm |
+| Warp outside (target 150 cm off): refused, end from the natural end | 0.0 cm | 0.0001 cm | 0.0002 cm |
+| Contact reachable (−4, 3, −2) cm: IK error | 0.0 | 0.0 | 0.0 |
+| Contact beyond reach (4, −3, 2) cm: short by / error against the reach limit | 2.035 / 0.0 cm | 2.035 / 0.0 cm | 2.035 / 0.0 cm |
+| Contact: palm to anchor; prop slip | 0.0065 cm; 0 | 0.0088 cm; 0 | 0.0088 cm; 0 |
+| Contact: ticks held / prop attached | 25 / 23 | 49 / 45 | 97 / 90 |
+| Crossover: hand difference, walk base against reference-pose base | 0 cm | 0 cm | 0 cm |
+
+The 0.15 s blend hips jump at 30 Hz equals blend 0 because it is set by the roll's own speed, not by the hand-over.
+
+| Exit case (interact, prop held, IK on) | Fired before the exit | Exits | Contact released | Worst hand step from the exit / allowed share (30 · 60 · 120 Hz) |
+| --- | --- | --- | --- | --- |
+| cancel before the grip (0.5 s) | none | 1 | 0 | 33% · 16% · 8% / allowed 35% · 22.5% · 16.3% |
+| cancel during the contact (1.0 s) | grip, knock | 1 | 1 | 27% · 14% · 7% |
+| cancel on the knock's own tick (0.875 s) | grip only; the cancel wins | 1 | 1 | 27% · 14% · 7% |
+| cancel after the release (1.6 s) | grip, knock, release | 1 | 0 (already closed) | 23% · 12% · 6% |
+| interrupted by another montage (1.0 s, 0.1 s blend) | grip, knock | 1 | 1 | 53% · 27% · 14% / allowed 60% · 35% · 22.5% |
+
+In every case, nothing fires after the exit, the prop is detached, and the IK weight is 0 from the tick after the exit. The allowed share is 1.5 ÷ blend ticks + 0.1, the steepest slope of the engine's eased blend plus a tenth for the clips' own motion.
+
+| Repeat: native engine notify, ticks late against the rule | 30 Hz | 60 Hz | 120 Hz |
+| --- | --- | --- | --- |
+| takeoff 1/5 s | 0 | 0 | 0 |
+| land 9/10 s | 0 | **1** | **1** |
+| dust 19/20 s | 0 | **1** | **1** |
+| grip 5/8 s, knock 7/8 s, release 11/8 s | 0 | 0 | **1** |
+
+The performer's rule-driven dispatch fires every event exactly once, on the rule's tick, at every rate; the trace check requires that. The engine's own float-time notifies are reported, not required: they are the original "events arrived late" defect.
+
+#### Cook
+
+`UnrealEditor-Cmd <project> -run=cook -targetplatform=Windows -nullrhi -unattended -nosplash -nosound`, CPU only (`engine/cook/cook-2.log`). The cooked game was not launched.
+
+| Item | Result |
+| --- | --- |
+| Outcome | `Success - 0 error(s), 0 warning(s)`; 585 packages cooked, 7 skipped by platform, 592 in total |
+| Time | cook by the book 21.9 s in total; the whole process ran 40 s |
+| `/Game/RACMotion` assets in `Metadata/ReferencedSet.txt` | all 7: the rig, its skeleton, and `idle_loop` r1, `walk_loop` r1, `roll_rm` r1, `interact` r1 and `interact` r2 |
+| Built from | the final source (`build-final.log`), the same binaries as run13 |
+
+#### Run record
+
+| Step | What ran | Evidence | Result |
+| --- | --- | --- | --- |
+| P04 blocker 1 | interaction-candidate stage, Blender 5.3 `-b` CPU, HALL-010 request 3 | `p04-blocker1/run1/` | skeleton equal to the source; committed `2a9e9cc` |
+| Fixture | recipe and HALL-010 candidate from UAL1, Blender CPU | `fixture/` | licensed bytes only |
+| Packages | `motion_package.py build` for A and B, plus 7 refusal packages | `packages/` | built and self-verified |
+| Sandbox | `motion_sandbox.py` writes `scratchpad/ue-sandbox/RACMotionSandbox` (marker, plugin copy, `DefaultGame.ini` with `DirectoriesToAlwaysCook=/Game/RACMotion`) | `tools/ue_build.sh` | built with `Build.bat`, Development Editor |
+| Import A, then B | `motion_package_import.py`, in `UnrealEditor-Cmd -nullrhi` | `engine/import/` | imported; B's interact r2 a candidate beside r1 |
+| Fresh-process verify | second process, assets from disk only | `engine/verify/verify-after-refactor.json` | passed |
+| Refusals | 7 packages, each in its own process | `engine/refusals/`, `engine/refusals-after-refactor/` | each refused by name; nothing left behind |
+| Engine tests | `Automation RunTests RAC.Motion`, `-nullrhi` | `engine/tests/run1` … `run13` | run13 (final source): 8 of 8 succeed |
+| Trace check | `scripts/ue5/motion_trace_check.py` | `engine/tests/run13/trace-check.json` | 51 playbacks, 0 mismatches |
+| Cook | `-run=cook -targetplatform=Windows -nullrhi` | `engine/cook/cook-2.log`, `cook-2-ReferencedSet.txt` | see the cook table |
+| Sabotage | `tools/sabotage.py` | `sabotage/results.json` | see the sabotage table |
+
+Engine runs, in order:
+- **run1:** crashed, because the test world had no game instance. Fixed by moving to `FTestWorldWrapper`.
+- **run2:** Contact failed: the target lay 2.035 cm beyond the arm's reach (see the findings).
+- **run3:** passed, but the engine's own notifies never fired.
+- **run4:** the first run with native notifies, after the `UpdateCounter` fix.
+- **run5:** the earlier reference run.
+- **run6 to run12:** this session's blend-out, crossover and exit-test work.
+- **run13:** the final reference run, built from clean source after the sabotage rows.
+
+All processes were `UnrealEditor-Cmd.exe` with `-nullrhi -unattended -nosplash -nosound`, or Blender `-b --factory-startup`. No editor UI, PIE, cooked game or GPU work was run.
+
+#### Decisions made without the artist
+
+- **The `dust` fx event at 19/20 s on Roll_RM.** It gives the roll an fx event late in the clip, at a time that is not exact in float.
+- **The contact geometry from HALL-010.** The chain (upper arm, forearm, hand L), the effector offset, the anchor and the `LeftHandIKAlpha` weight curve are taken from the HALL-010 contact receipt.
+- **The contact displacements.** The test moves the anchor by (−4, 3, −2) cm, which the arm can reach, and by (4, −3, 2) cm, which it cannot. The HALL-010 contact pose holds the arm fully extended, so the second target is 2.035 cm beyond reach. The test requires the hand to stop at the reach limit within 0.1 cm, not to reach the target. The IK has no stretch.
+- **The warp numbers.** The bound is 60 cm. The target inside is 50 cm off the natural end and the target outside is 150 cm off.
+- **Locomotion acceleration.** MaxAcceleration and braking are 1e6, so the commanded speed is exact from the first tick. Acceleration curves are not tested.
+- **The cook setting.** `DirectoriesToAlwaysCook=/Game/RACMotion` in the sandbox's generated `DefaultGame.ini`, so content no map references is cooked.
+- **Blend-out and crossover behaviour.** A montage that is blending out is evaluated until its weight is zero. Montages crossing over share the slot by normalised weights, as the engine's slot node does. The no-pop bound is 1.5 ÷ blend ticks + 0.1 of the settle distance.
+- **The IK is released on the exit tick, with no fade.** That is what "released on every exit" requires. The hand moves by up to the contact displacement on that tick (a limit, below).
+
+#### Findings
+
+- **The original "events arrived late" defect.** Unreal's own float-time notifies fire up to one tick late at 60 and 120 Hz when an event falls exactly on a tick. For example, land at 9/10 s is due on tick 54 at 60 Hz, but the engine fires it on 55. The performer's integer rule fires on the exact tick at every rate.
+- **A custom `FAnimInstanceProxy` with no graph never counts its updates.** The mesh then re-ticks it at zero time every frame, which clears the notify queue before dispatch, so the engine's own notifies never fire. The fix is to override `UpdateAnimationNode` to increment `UpdateCounter`, as `FAnimSingleNodeInstanceProxy` does. Slot notifies also need the slot registered and weighted.
+- **Found by the sabotage sweep: a stop or interruption popped the pose.** The anim instance skipped montages that were blending out, so the whole pose jumped to the base on the exit tick. Fixed: they are evaluated until their weight is zero. A related bug was that montages crossing over were blended one after another, unnormalised. The base pose then leaked in during an interruption by up to 13.05 cm at the hand (30 Hz). Fixed with normalised weights. This also unmasked E08.
+- **The HALL-010 contact pose holds the arm fully extended.** Any displacement that lengthens the reach cannot be met without stretch.
+
+#### Tests and checks
+
+| Check | Result |
+| --- | --- |
+| Focused RAC tests (`test_motion_package`, `test_motion_trace_check`, `test_glb_rest_pose`, and the three test files of `2a9e9cc`) | 195 passed, 0 failed (JUnit `focused.xml`) |
+| Full RAC suite, once at the end on `8008ec0` | 1999 tests, 0 failures, 0 errors, 62 skipped, 422 s (JUnit `full-suite-final.xml`) |
+| `ruff check src tests scripts` | all checks passed |
+| `scripts/check_stage_syntax.py` | 467 stage files parsed, 0 failed |
+| Engine `RAC.Motion` (run13) | 8 of 8 succeed |
+| Trace check (run13) | 51 playbacks, 0 mismatches |
+
+#### Sabotage sweep
+
+`tools/sabotage.py` applies one mutation at a time to a guard. It runs the guard's checks, then restores the file and confirms it by sha256. Each row records an original-bytes backup and a pending marker until the restore is confirmed. Engine rows rebuild the sandbox plugin and run `RAC.Motion.*` plus the trace check. U01 runs the real import against a lying FBX and restores the sandbox byte-exact from a snapshot. A compile error would count as INVALID; none occurred.
+
+**Result: 46 rows, 46 CAUGHT, 0 MISSED, 0 INVALID. Every row was restored byte-exact.**
+
+The first pass MISSED these rows, and each was fixed with a test (`sabotage/first-pass-missed.txt`):
+
+| Row | Why it was missed | Fix |
+| --- | --- | --- |
+| M03 | The file resolver's own check was only reached through the manifest check. | A test of the resolver by itself. |
+| M15 | No test closed a contact that was never opened. | A dispatch case where the close fires without its open. |
+| B06 | The identity's parent check was masked by the overall flag. | `test_identity_names_a_reparented_joint`. |
+| E08 | The first pass checked only the performer's IK flag. On the second pass the anim instance skipped montages that were blending out: a real pop on every stop or interruption, which also hid the curve. | The Exit test requires zero IK weight after the exit. Blending-out montages are now evaluated (guarded by E09). The Exit test bounds the hand step by the blend. |
+| E10 | Unnormalised crossover stayed inside the step bound. | The new `RAC.Motion.Crossover` test: 13.05 cm caught at 30 Hz. |
+
+Resume check. The previous session ended during E01 and left E01's mutation in `RACMotionFiringRule.cpp` and in the sandbox's plugin copy. It was found by checking every row's original text against the current file, then restored. All 46 guards were confirmed in place before and after each later run, and the sandbox was rebuilt from clean source. E01 to E07 were then rerun on the final source. The `tests/test_glb_rest_pose.py` edit is the intended B06 test, committed as `6f070d5`.
+
+| Row | Guard | File | Verdict | Restored byte-exact | What failed |
+| --- | --- | --- | --- | --- | --- |
+| M01 | manifest: an absolute path is refused | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_malformed_manifest_is_refused_with_a_named_rule[change-path.absolute-not package-relative0] |
+| M02 | manifest: an escaping (..) path is refused | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_malformed_manifest_is_refused_with_a_named_rule[change-path.escape-".."] |
+| M03 | verify: a resolved path must stay inside the package | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_the_file_resolver_refuses_a_path_outside_the_package_by_itself |
+| M04 | manifest: no local or private path anywhere | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_malformed_manifest_is_refused_with_a_named_rule[change-private-looks like a local path0] |
+| M05 | verify: every file matches its sha256 | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_missing_resized_or_changed_file_is_refused[<lambda>-file.hash] |
+| M06 | verify: every file matches its byte count | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_missing_resized_or_changed_file_is_refused[<lambda>-file.size] |
+| M07 | verify: rest component_cm chains from the local rest (1e-3 cm) | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_the_skeleton_rest_pose_and_curves_must_be_what_the_rig_identity_says |
+| M08 | verify: a contact chain is one parent-to-child limb of the rig | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_contact_chain_must_be_one_limb_of_the_rig |
+| M09 | manifest: a contact chain names three distinct bones | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_malformed_manifest_is_refused_with_a_named_rule[change-contact.chain-three distinct bones] |
+| M10 | manifest: a contact weight curve is one of the clip curves | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_malformed_manifest_is_refused_with_a_named_rule[change-contact.curve-weight_curve] |
+| M11 | manifest: an event frame agrees with its exact time | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_malformed_manifest_is_refused_with_a_named_rule[change-event.frame-time x fps] |
+| M12 | rule: fire on ceil(t*Hz), so an exact tick is not late | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_an_event_fires_on_the_first_tick_at_or_after_its_exact_time[time0-30-6] |
+| M13 | rule: a cancellation wins over an event on its tick | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_each_event_fires_once_and_a_cancellation_releases_the_contact_once[30] |
+| M14 | rule: a cancellation after the end cancels nothing | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_each_event_fires_once_and_a_cancellation_releases_the_contact_once[30] |
+| M15 | rule: a contact is released once, only if it opened | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_each_event_fires_once_and_a_cancellation_releases_the_contact_once[30] |
+| M16 | reimport: contacts are part of clip content | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_reimport_skips_identical_clips_and_imports_a_changed_one_beside_the_old |
+| M17 | reimport: the same revision with new content is refused | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_an_unrelated_replacement_is_refused_whole[<lambda>-reimport.revision] |
+| M18 | reimport: a different rig is refused | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_an_unrelated_replacement_is_refused_whole[<lambda>-reimport.rig0] |
+| M19 | reimport: a clip id keeps its name | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_an_unrelated_replacement_is_refused_whole[<lambda>-reimport.name1] |
+| M20 | manifest: the licence is open data | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_a_malformed_manifest_is_refused_with_a_named_rule[change-license-not admitted] |
+| M21 | engine skeleton: same parents through the name map | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_bone_names_map_to_unreal_explicitly_and_the_hierarchy_is_checked |
+| M22 | engine skeleton: renamed bones may not collide | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_bone_names_map_to_unreal_explicitly_and_the_hierarchy_is_checked |
+| M23 | engine rest: reference pose within 1 mm of the package rest | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_the_engine_reference_pose_must_be_the_package_rest_within_a_millimetre |
+| M24 | engine events: exact time and kind kept | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_the_engine_must_store_every_event_once_with_its_exact_time_and_kind[<lambda>-exact time] |
+| M25 | engine events: the engine trigger time is the exact time | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_the_engine_must_store_every_event_once_with_its_exact_time_and_kind[<lambda>-sits at] |
+| M26 | engine frames: the engine counts frames - 1 intervals | `motion_package.py` | CAUGHT | yes | FAILED tests/test_motion_package.py::test_an_engine_counts_frame_intervals_and_must_agree_on_length |
+| M27 | trace check: fired events must match the rule | `motion_trace_check.py` | CAUGHT | yes | FAILED tests/test_motion_trace_check.py::test_a_playback_that_departs_from_the_rule_is_reported[<lambda>-fired0] |
+| M28 | trace check: the exit must match the rule | `motion_trace_check.py` | CAUGHT | yes | FAILED tests/test_motion_trace_check.py::test_a_playback_that_departs_from_the_rule_is_reported[<lambda>-exits0] |
+| M29 | trace check: the release must match the rule | `motion_trace_check.py` | CAUGHT | yes | FAILED tests/test_motion_trace_check.py::test_a_playback_that_departs_from_the_rule_is_reported[<lambda>-released0] |
+| B01 | P04 blocker 1: the candidate GLB keeps the source skeleton | `interaction_candidate.py` | CAUGHT | yes | FAILED tests/test_animation_interaction.py::test_the_stage_hands_over_only_a_glb_on_the_source_skeleton_keying_only_its_joints |
+| B02 | P04 blocker 1: rest restore refuses more than float drift | `glb_rest_pose.py` | CAUGHT | yes | FAILED tests/test_glb_rest_pose.py::test_a_real_skeleton_change_is_refused_and_the_file_is_left_alone[<lambda>-translation of calf] |
+| B03 | P04 blocker 1: identity refuses animated non-joints | `glb_rest_pose.py` | CAUGHT | yes | FAILED tests/test_glb_rest_pose.py::test_a_clip_that_keys_the_armature_node_is_not_the_source_skeleton |
+| B04 | P04 blocker 1: the armature is keyed only without a root bone | `animation_packet.py` | CAUGHT | yes | FAILED tests/test_motion_trace.py::test_the_armature_object_is_keyed_only_when_it_stands_in_for_a_root_bone |
+| B05 | P04 blocker 1: the skeleton source is the library GLB the recipe binds | `animation_workflow.py` | CAUGHT | yes | FAILED tests/test_animation_workflow.py::test_a_native_route_export_restores_its_rest_pose_from_the_library_glb_the_recipe_binds |
+| B06 | P04 blocker 1: identity compares joint parents | `glb_rest_pose.py` | CAUGHT | yes | FAILED tests/test_glb_rest_pose.py::test_identity_names_a_reparented_joint - ... |
+| U01 | Unreal consumer: imported frames are compared with the package | `motion_package_import.py` | CAUGHT | yes | the lying FBX was no longer refused as clip.frames (outcome imported, refusal None) |
+| E01 | engine rule: FireTick = start + ceil(N*Hz/D) | `RACMotionFiringRule.cpp` | CAUGHT | yes | engine tests failed: Exit, FiringRule, Repeat (Expected '120 Hz, cancel-on-knock-tick: the cancellation lands on the knock's tick' to be 136, but i... |
+| E02 | performer: the cancellation is applied before events on its tick | `RACMotionPerformer.cpp` | CAUGHT | yes | engine tests failed: Exit (Expected '30 Hz, cancel-on-knock-tick: nothing fires on or after the exit tick' to be true. |
+| E03 | performer: every exit releases prop and contact | `RACMotionPerformer.cpp` | CAUGHT | yes | engine tests failed: Exit (Expected '30 Hz, cancel-during-contact: the contact is released once if it opened' to be 1, but it was 0. |
+| E04 | performer: a warp target outside the bound is refused | `RACMotionPerformer.cpp` | CAUGHT | yes | engine tests failed: Warp (Expected '30 Hz, outside: a target beyond the bound is not warped to' to be false. |
+| E05 | performer: the end tick is (frames - 1) / fps after the start | `RACMotionPerformer.cpp` | CAUGHT | yes | trace check: {"playbacks": 51, "mismatches": 51} |
+| E06 | anim instance: counts its updates so engine notifies dispatch | `RACMotionAnimInstance.cpp` | CAUGHT | yes | engine tests failed: Repeat (Expected '30 Hz, roll-rm: the engine dispatches takeoff once' to be 1, but it was 0. |
+| E07 | anim instance: a montage is sampled with its root motion extracted | `RACMotionAnimInstance.cpp` | CAUGHT | yes | engine tests failed: RootDriven (Expected '30 Hz, blend 0.00 s: the root bone never leaves the capsule (worst 499.1447 cm)' to be true. |
+| E08 | anim instance: the hand IK is off unless the performer enables it | `RACMotionAnimInstance.cpp` | CAUGHT | yes | engine tests failed: Exit (Expected '30 Hz, cancel-before-grip: no IK weight after the exit' to be 0.000000, but it was 0.548265 and outside tolera... |
+| E09 | anim instance: a montage blending out is still evaluated (no pop) | `RACMotionAnimInstance.cpp` | CAUGHT | yes | engine tests failed: Exit (Expected '30 Hz, cancel-before-grip: the clip blends out (worst step 58.27 of 53.67 cm, at most 35%)' to be true. |
+| E10 | anim instance: montages crossing over share the slot (weights normalised) | `RACMotionAnimInstance.cpp` | CAUGHT | yes | engine tests failed: Crossover (Expected '30 Hz: the base pose has no say under a full slot (worst 13.0484 cm, tick 16)' to be true. |
+
+#### Limits
+
+- **No cooked playtest.** The cook is proven by its log and `ReferencedSet.txt`. The cooked game is never launched, because launching it would render (the GPU limit). The headless engine tests run in the editor binary, not in a cooked build.
+- **No performance trace, and no human verdict.** The engine tests prove timing, travel, release and pose numbers only. Nobody has looked at the motion.
+- **One engine and one rig.** Unreal 5.8.4 with Interchange, and the UAL1 53-bone rig. Other engines and rig profiles are untested.
+- **Some import checks are swept only through their pure functions.** In the Unreal import script, the rest and event wiring is swept through the functions in `motion_package.py`. Only the frames wiring (U01) has its own engine-level sabotage row. The real verify and refusal runs do exercise all of them.
+- **The IK release.** It happens on the exit tick with no fade, so the hand moves by up to the contact displacement on that tick. The IK is two-bone with no stretch.
+- **Locomotion uses instant acceleration.** Acceleration curves, slopes, stairs and network replication are untested.
+- **Not run:** the G01 trace script against this sandbox, and anything in Framewright (the Framewright half was not started; the goal file was not edited). The G01 sandbox `RACTraceSandbox` was not touched.
+
+#### Checkpoint
+
+RAC clone `scratchpad/rac-g02`, branch `feat/directed-performance-g02`, on `a9d4717`. Nothing was pushed.
+
+| Commit | What |
+| --- | --- |
+| `2a9e9cc` | fix: keep the library skeleton exactly in exported clip GLBs (P04 blocker 1) |
+| `6f070d5` | test: name a reparented joint in the skeleton identity check |
+| `c48bbda` | feat: build and check a versioned motion package for game engines |
+| `c693d23` | feat: import a motion package into Unreal and play it under test |
+| `8008ec0` | docs: describe the motion package and its Unreal consumer |
+
+Sandbox: `scratchpad/ue-sandbox/RACMotionSandbox`, holding packages A and B and the build from the final source. Evidence: `scratchpad/g02-evidence/`. No Unreal or Blender process of this run is left running.
+
+**Next:**
+1. Land the branch in RAC after the artist's review, then pin it in Framewright.
+2. Framewright half: export a motion package from a reviewed clip, using the same rules.
+3. A human verdict on the motion in a lit, interactive session on a machine with a safe GPU driver.
+4. A cooked playtest with a performance trace, once rendering is allowed again.
 
 ### P03-P04 · motion candidates
 
