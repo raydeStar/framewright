@@ -157,6 +157,16 @@ test('generate video offers to follow the blockout take only once it is on, says
       prepared.push(route.request().postDataJSON())
       await route.fulfill({ json: manifest })
     })
+    // V01a: after Review the dialog reads the frozen packet's H3 diagnostics, offline and read-only.
+    const diagnosed: string[] = []
+    await page.route(`**/api/shots/${shot.id}/video-manifests/${manifest.id}/h3-diagnostics`, async route => {
+      diagnosed.push(route.request().method())
+      await route.fulfill({ json: {
+        manifestId: manifest.id, schemaVersion: 4, adapterId: engineId, framesRead: 107, unreadFrames: 13, referenceFrames: 120, outputFrames: 124, holdFramesForFullRead: 4,
+        coverage: 'H3 reads guide frames 0 to 106 (4.458 s) and never sees the last 13, from 4.458 s on.', promptTags: ['<Video 1>', '<Picture 1>'], media: [],
+        workflowSha256: null, checks: [{ name: 'Packet hash', passed: true, detail: 'Matches.' }, { name: 'Frames read', passed: true, detail: '107 of 120.' }], providerCallMade: false,
+      } })
+    })
     await page.route(`**/api/manifests/${manifest.id}/preflight*`, route => route.fulfill({ json: {
       manifestId: manifest.id, manifestHash: manifest.manifestHash, adapterId: engineId, ready: true, references: [], constraints: [],
       checks: [{ state: 'Pass', title: 'Prepared for this engine', detail: 'This video follows the blockout take.' }],
@@ -168,7 +178,9 @@ test('generate video offers to follow the blockout take only once it is on, says
     })
     await dialog.getByRole('button', { name: 'Review Low settings' }).click()
     await expect(dialog.locator('.video-manifest-proof')).toContainText("+ the blockout take's motion")
-    expect(prepared).toEqual([{ expectedShotVersion: shot.version, motionBrief: expect.any(String), quality: 'Low', takeId: expect.any(String), firstFrameCandidateId: startCandidate, guideRenderJobId: takeJobId }])
+    await expect(dialog.getByTestId('h3-diagnostics')).toContainText('H3 reads 107 of 120 guide frames · every check passed')
+    expect(diagnosed).toEqual(['GET'])
+    expect(prepared).toEqual([{ expectedShotVersion: shot.version, motionBrief: expect.any(String), quality: 'Low', takeId: expect.any(String), firstFrameCandidateId: startCandidate, guideRenderJobId: takeJobId, planDigest: 'd'.repeat(64) }])
     expect(writes).toEqual([`POST /api/shots/${shot.id}/blockout-motion`])
     await dialog.getByRole('button', { name: 'Generate Low pass' }).click()
     await expect(dialog).toHaveCount(0)
