@@ -5,21 +5,45 @@ import {
   isLocked, LOCKS, normalizePerformance, nudgeBeat, performanceStatus, pinPosition, pinRow, removeBeat, removeContact,
   samePerformance, startPerformance, withClipSpan,
 } from '../performance'
+import {
+  changedRange, changesLocks, preservedLocksLine, proposalHeadline, proposalOriginLabel, proposalsInReviewOrder, proposalStateLabel, rangeProblem,
+} from '../performanceProposals'
 import { castAppearances, castCharacters, IDENTITY_MODES } from '../sceneCast'
-import type { PerformanceEffector, PerformanceLocksV1, ReferenceSummary, SceneInstanceSummary, ScenePerformancePayloadV1, ScenePerformanceSummary } from '../types'
+import type {
+  DirectorPerformanceView, PerformanceDiffItemV1, PerformanceEffector, PerformanceLocksV1, ReferenceSummary, SceneInstanceSummary,
+  ScenePerformancePayloadV1, ScenePerformanceProposalSummary, ScenePerformanceSummary,
+} from '../types'
 
 const axes = ['X', 'Y', 'Z'] as const
 
 /** An unsaved draft and the revision it was made on, kept by the scene while other objects are selected. */
 export type PerformanceDraft = { performanceId: string | null; revision: number; draft: ScenePerformancePayloadV1 }
 
+/** One beat, contact or span in a proposal, before and after. */
+function DiffRows({ title, items }: { title: string; items: PerformanceDiffItemV1[] }) {
+  if (items.length === 0) return null
+  return <div className="performance-proposal-diff" role="group" aria-label={title}>
+    <span>{title}</span>
+    <ul>{items.map(item => <li key={item.id} data-change={item.change}>
+      <strong>{item.label} · {item.change.toLowerCase()}</strong>
+      <span><small>Before</small> {item.before ?? '—'}</span>
+      <span><small>After</small> {item.after ?? '—'}</span>
+    </li>)}</ul>
+  </div>
+}
+
 /**
  * P02 · the selected actor's performance: one clip track with beat pins, a
  * timing sheet, a held contact, the cast and the locks. Nothing is written
  * until Save or Undo, and each writes one revision against the scene version
  * and revision this panel read.
+ *
+ * P05 · the same panel reviews proposals: the artist's own edit staged over a
+ * frame range instead of saved, or a change an agent staged through server
+ * MCP or WebMCP. Applying one writes one revision through the same save;
+ * rejecting one writes none. Agents can stage but never apply.
  */
-export default function ScenePerformancePanel({ sceneId, sceneVersion, sceneDirty, actor, instances, references, onToast, kept: keptDraft, onKeep }: {
+export default function ScenePerformancePanel({ sceneId, sceneVersion, sceneDirty, actor, instances, references, onToast, kept: keptDraft, onKeep, proposalSignal, onView }: {
   sceneId: string
   sceneVersion: number
   sceneDirty: boolean
@@ -31,6 +55,10 @@ export default function ScenePerformancePanel({ sceneId, sceneVersion, sceneDirt
   kept?: PerformanceDraft
   /** Hands the unsaved draft to the scene, or clears it once nothing is unsaved. */
   onKeep?: (instanceId: string, entry?: PerformanceDraft) => void
+  /** Changes when an agent staged a proposal, so the list is read again. */
+  proposalSignal?: number
+  /** What this panel shows, for the browser tools: revision, range and unsaved state. */
+  onView?: (view?: DirectorPerformanceView) => void
 }) {
   const [summary, setSummary] = useState<ScenePerformanceSummary>()
   const [draft, setDraft] = useState<ScenePerformancePayloadV1>()
@@ -42,6 +70,12 @@ export default function ScenePerformancePanel({ sceneId, sceneVersion, sceneDirt
   const frameInputs = useRef(new Map<string, HTMLInputElement>())
   const stash = useRef(keptDraft)
   kept.current = { draft, summary }
+  const [proposals, setProposals] = useState<ScenePerformanceProposalSummary[]>([])
+  const [proposalError, setProposalError] = useState<string>()
+  const [deciding, setDeciding] = useState<string>()
+  const [range, setRange] = useState<{ start: number; end: number }>()
+  const [proposalNote, setProposalNote] = useState('')
+  const stageKey = useRef<string | undefined>(undefined)
 
   const load = useCallback(async (keepEdits: boolean) => {
     setLoadError(undefined)
@@ -77,6 +111,41 @@ export default function ScenePerformancePanel({ sceneId, sceneVersion, sceneDirt
   }, [sceneId, actor.id])
 
   useEffect(() => { void load(true) }, [load, sceneVersion])
+
+  const loadProposals = useCallback(async () => {
+    try {
+      setProposals(await studioApi.performanceProposals(sceneId, actor.id))
+      setProposalError(undefined)
+    } catch (reason) {
+      setProposalError(reason instanceof Error ? reason.message : 'The proposals could not be read.')
+    }
+  }, [sceneId, actor.id])
+
+  // Read again whenever what makes a proposal current may have moved: the scene, the revision, or an agent's new proposal.
+  useEffect(() => { void loadProposals() }, [loadProposals, sceneVersion, summary?.revision, proposalSignal])
+
+  // The range starts as the whole performance and stays inside it.
+  const duration = draft?.durationFrames ?? summary?.payload.durationFrames
+  useEffect(() => {
+    if (duration === undefined) return
+    setRange(current => current && current.end <= duration ? current : { start: 0, end: duration })
+  }, [duration])
+
+  const viewSending = draft && actor.clip ? normalizePerformance(withClipSpan(draft, actor.clip)) : undefined
+  const viewDirty = Boolean(summary && viewSending && (summary.source !== 'Performance' || !samePerformance(viewSending, summary.payload)))
+  // Until the artist chooses, the range is the whole performance, from the first render that shows it.
+  const viewRange = range ?? (duration === undefined ? undefined : { start: 0, end: duration })
+  const rangeStart = viewRange?.start
+  const rangeEnd = viewRange?.end
+  // The browser tools read and propose against exactly this: the revision on screen, this range, and no unsaved edits.
+  useEffect(() => {
+    if (!summary || rangeStart === undefined || rangeEnd === undefined) { onView?.(undefined); return }
+    onView?.({
+      instanceId: actor.id, sceneVersion: summary.sceneVersion, revision: summary.revision, payloadHash: summary.payloadHash,
+      rangeStart, rangeEnd, dirty: viewDirty,
+    })
+  }, [onView, actor.id, summary, rangeStart, rangeEnd, viewDirty])
+  useEffect(() => () => onView?.(undefined), [onView])
 
   // The scene keeps an unsaved draft for this actor, and asks before it is discarded.
   useEffect(() => {
@@ -142,6 +211,84 @@ export default function ScenePerformancePanel({ sceneId, sceneVersion, sceneDirt
   }
 
   const discard = () => { saveKey.current = undefined; setError(undefined); setDraft(summary.source === 'Performance' ? summary.payload : undefined) }
+
+  const fitRange = sending ? changedRange(summary.payload, sending) : undefined
+  const proposeRange = viewRange ?? { start: 0, end: summary.payload.durationFrames }
+  const rangeIssue = rangeProblem(proposeRange.start, proposeRange.end, Math.max(summary.payload.durationFrames, sending?.durationFrames ?? 0))
+  const lockIssue = sending && changesLocks(summary.payload, sending)
+    ? 'A proposal cannot lock or unlock anything. Save a lock change on its own.' : undefined
+
+  const changeRange = (next: { start: number; end: number }) => { stageKey.current = undefined; setRange(next) }
+
+  // Stages this edit for review instead of saving it. The draft stays as it is until the proposal is applied or discarded.
+  const propose = async () => {
+    if (!sending || !summary.payloadHash) return
+    stageKey.current ??= crypto.randomUUID()
+    setBusy(true); setError(undefined)
+    try {
+      const staged = await studioApi.stagePerformanceProposal(sceneId, actor.id, {
+        expectedSceneVersion: sceneVersion, expectedRevision: summary.revision, observedStateToken: summary.payloadHash,
+        rangeStart: proposeRange.start, rangeEnd: proposeRange.end, rationale: proposalNote.trim(), idempotencyKey: stageKey.current, payload: sending,
+      })
+      stageKey.current = undefined
+      setProposalNote('')
+      // The edit now lives in the proposal; the panel returns to the saved revision.
+      setDraft(summary.source === 'Performance' ? summary.payload : undefined)
+      saveKey.current = undefined
+      await loadProposals()
+      onToast(`Proposal staged for frames ${staged.rangeStart}–${staged.rangeEnd}. Nothing is saved until you apply it.`)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The proposal could not be staged.')
+    } finally { setBusy(false) }
+  }
+
+  const decide = async (proposal: ScenePerformanceProposalSummary, apply: boolean) => {
+    setDeciding(proposal.id); setProposalError(undefined)
+    try {
+      if (apply) {
+        const applied = await studioApi.applyPerformanceProposal(proposal.id)
+        await load(false)
+        onToast(`Proposal applied as revision ${applied.appliedRevision}.`)
+      } else {
+        await studioApi.rejectPerformanceProposal(proposal.id)
+        onToast('Proposal rejected. Nothing was written.')
+      }
+    } catch (reason) {
+      setProposalError(reason instanceof Error ? reason.message : 'That decision could not be saved.')
+    } finally {
+      setDeciding(undefined)
+      await loadProposals()
+    }
+  }
+
+  const ordered = proposalsInReviewOrder(proposals)
+  const open = ordered.filter(proposal => proposal.state === 'Pending' || proposal.state === 'Stale')
+  const decided = ordered.filter(proposal => proposal.state !== 'Pending' && proposal.state !== 'Stale')
+  const applyBlocked = dirty ? 'Save or discard your own changes before applying a proposal.'
+    : sceneDirty ? 'Save the scene before applying a proposal.' : undefined
+  const proposalCard = (proposal: ScenePerformanceProposalSummary) => <li key={proposal.id} data-testid={`performance-proposal-${proposal.id}`}
+    data-state={proposal.state} data-origin={proposal.origin} className="performance-proposal">
+    <strong>{proposalHeadline(proposal)}</strong>
+    <small>{proposalOriginLabel(proposal.origin)} · {proposalStateLabel(proposal)}</small>
+    {proposal.rationale && <p className="performance-proposal-why"><small>Why</small> {proposal.rationale}</p>}
+    {proposal.diff.changes.length > 1 && <ul className="performance-proposal-changes">{proposal.diff.changes.map(line => <li key={line}>{line}</li>)}</ul>}
+    <DiffRows title="Beats" items={proposal.diff.events} />
+    <DiffRows title="Contacts" items={proposal.diff.contacts} />
+    <DiffRows title="Clip span" items={proposal.diff.spans} />
+    <p className="model-note" data-testid="performance-proposal-locks">{preservedLocksLine(proposal.diff.preservedLocks)}</p>
+    <p className="model-note">{proposal.diff.unchangedOutsideRange
+      ? `Nothing outside frames ${proposal.rangeStart}–${proposal.rangeEnd} changes.`
+      : `Changes reach outside frames ${proposal.rangeStart}–${proposal.rangeEnd}.`}</p>
+    {proposal.state === 'Stale' && proposal.staleReason && <p className="model-note" role="status">{proposal.staleReason}</p>}
+    {(proposal.state === 'Pending' || proposal.state === 'Stale') && <div className="scene-placement-actions">
+      <button type="button" className="primary" data-testid="performance-proposal-apply"
+        disabled={proposal.state !== 'Pending' || deciding !== undefined || busy || applyBlocked !== undefined}
+        title={proposal.state === 'Stale' ? 'Its revision is no longer the newest. Ask for a new proposal or make the change yourself.' : applyBlocked}
+        onClick={() => void decide(proposal, true)}>{proposal.state === 'Stale' ? 'Stale · cannot apply' : `Apply as revision ${summary.revision + 1}`}</button>
+      <button type="button" data-testid="performance-proposal-reject" disabled={deciding !== undefined || busy}
+        onClick={() => void decide(proposal, false)}>Reject</button>
+    </div>}
+  </li>
 
   const span = sending?.spans[0]
   return <section data-testid="scene-performance" aria-label="Performance" data-revision={summary.revision} data-source={summary.source}>
@@ -294,7 +441,42 @@ export default function ScenePerformancePanel({ sceneId, sceneVersion, sceneDirt
         <button type="button" disabled={busy || !dirty} onClick={discard}>Discard changes</button>
         {error && <button type="button" data-testid="performance-reopen" onClick={() => void load(false)}>Reopen the newest revision</button>}
       </div>
+
+      <fieldset className="performance-propose" data-testid="performance-propose-range">
+        <legend>Propose instead of saving</legend>
+        <p className="model-note">Stage this edit for review over a frame range. It writes no revision until it is applied, and nothing outside the range may change.</p>
+        <div className="scene-vector">
+          <span>Frames</span>
+          <div>
+            <label>From<input type="number" min={0} max={draft.durationFrames} step={1} aria-label="Proposal range from frame" value={proposeRange.start}
+              onChange={event => changeRange({ start: Math.round(Number(event.target.value) || 0), end: proposeRange.end })} /></label>
+            <label>To<input type="number" min={0} max={draft.durationFrames} step={1} aria-label="Proposal range to frame" value={proposeRange.end}
+              onChange={event => changeRange({ start: proposeRange.start, end: Math.round(Number(event.target.value) || 0) })} /></label>
+          </div>
+        </div>
+        <label>Why<input type="text" maxLength={600} aria-label="Proposal note" value={proposalNote} placeholder="Optional, shown with the proposal"
+          onChange={event => { stageKey.current = undefined; setProposalNote(event.target.value) }} /></label>
+        {rangeIssue && <p className="model-note" role="status">{rangeIssue}</p>}
+        {lockIssue && <p className="model-note" role="status">{lockIssue}</p>}
+        <div className="scene-placement-actions">
+          <button type="button" data-testid="performance-fit-range" disabled={busy || !fitRange}
+            onClick={() => fitRange && changeRange({ start: fitRange[0], end: fitRange[1] })}>Fit range to my changes</button>
+          <button type="button" data-testid="performance-propose" disabled={busy || !dirty || problems.length > 0 || sceneDirty || !summary.payloadHash || Boolean(rangeIssue) || Boolean(lockIssue)}
+            onClick={() => void propose()}>Propose instead of save</button>
+        </div>
+      </fieldset>
     </>}
+
+    <section className="performance-proposals" data-testid="performance-proposals" aria-label="Proposals">
+      <h3>Proposals{open.length ? ` · ${open.length} to review` : ''}</h3>
+      {proposalError && <p className="form-error" role="alert" data-testid="performance-proposal-error">{proposalError}</p>}
+      {open.length === 0 && <p className="model-note" data-testid="performance-proposals-empty">Nothing to review. A proposal, yours or an agent's, waits here until you apply or reject it.</p>}
+      {open.length > 0 && <ul className="performance-proposal-list">{open.map(proposalCard)}</ul>}
+      {decided.length > 0 && <details className="performance-history" data-testid="performance-proposals-decided">
+        <summary>Decided · {decided.length}</summary>
+        <ul className="performance-proposal-list">{decided.map(proposalCard)}</ul>
+      </details>}
+    </section>
 
     {summary.history.length > 0 && <details className="performance-history" data-testid="performance-history">
       <summary>History · {summary.history.length} revision{summary.history.length === 1 ? '' : 's'}</summary>

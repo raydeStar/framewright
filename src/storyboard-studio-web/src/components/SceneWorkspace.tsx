@@ -7,7 +7,7 @@ import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
 import { JOINT_LABELS, PERSON_JOINTS, PERSON_POSES, poseWords, resolveTurns, turnJoint, type PersonJoint } from '../scenePoses'
 import { IDENTITY_MODES, castAppearances, castCharacters, castIsIncomplete, castPerson, cardRoleOf, describeCast, identityOf, setCardRole, type CardRole, type IdentityMode } from '../sceneCast'
-import type { AssetSummary, DirectorSceneView, ModelClipSummary, ReferenceSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
+import type { AssetSummary, DirectorPerformanceView, DirectorSceneView, ModelClipSummary, ReferenceSummary, SceneAnnotationSummary, SceneBlockoutItemSummary, SceneBlockoutPlanSummary, SceneCameraSummary, SceneInstanceSummary, SceneListItem, SceneProposalSummary, SceneRenderSummary, SceneShotBindingSummary, SceneSummary, StudioSnapshot } from '../types'
 
 // three.js loads only when a scene is actually opened.
 const SceneViewport = lazy(() => import('./SceneViewport'))
@@ -68,11 +68,13 @@ function interpolateCamera(start: SceneCameraSummary, end: SceneCameraSummary, r
  * is refused by the service and surfaced here, so newer work is never silently
  * overwritten.
  */
-export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered, initialSceneId }: {
+export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal, performanceProposalSignal, blockoutSignal, directorMode, onDirectorMode, onDirectorView, onShotRendered, onTakeRendered, initialSceneId }: {
   studio: StudioSnapshot
   onToast: (message: string) => void
   /** Bumped when a browser agent stages a scene proposal. */
   proposalSignal?: number
+  /** Bumped when a browser agent stages a performance proposal for the selected actor. */
+  performanceProposalSignal?: number
   /** Bumped when a browser agent stages a blockout plan. */
   blockoutSignal?: number
   directorMode: boolean
@@ -113,6 +115,8 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   // Drafts belong to the scene on screen; whatever replaces it starts with none.
   const sceneOnScreen = scene?.id
   useEffect(() => { performanceDrafts.current.clear(); setPerformanceDirty(false) }, [sceneOnScreen])
+  // The selected actor's Performance panel, as browser tools must read it: revision, range, unsaved edits.
+  const [performanceView, setPerformanceView] = useState<DirectorPerformanceView>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
@@ -330,9 +334,11 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   // camera or transform until the artist saves it, so browser tools refuse to
   // describe the older persisted scene in its place.
   useLayoutEffect(() => {
-    onDirectorView?.(scene ? { kind: 'scene', sceneId: scene.id, instanceId: selectedId, referenceAssetId: referenceId, directorMode, dirty, time: playhead } : undefined)
+    // A performance view belongs to the actor whose panel published it, and to no other selection.
+    const performance = performanceView && performanceView.instanceId === selectedId ? performanceView : undefined
+    onDirectorView?.(scene ? { kind: 'scene', sceneId: scene.id, instanceId: selectedId, referenceAssetId: referenceId, directorMode, dirty, time: playhead, performance } : undefined)
     return () => onDirectorView?.(undefined)
-  }, [onDirectorView, scene, selectedId, referenceId, directorMode, dirty, playhead])
+  }, [onDirectorView, scene, selectedId, referenceId, directorMode, dirty, playhead, performanceView])
 
   useEffect(() => { void loadPlans(referenceId) }, [referenceId, loadPlans])
 
@@ -1031,7 +1037,8 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
             {selected?.clip && (savedActor?.clip && savedScene
               ? <ScenePerformancePanel key={`${scene.id}:${selected.id}`} sceneId={scene.id} sceneVersion={savedScene.version} sceneDirty={dirty}
                   actor={savedActor} instances={savedScene.instances} references={studio.references} onToast={onToast}
-                  kept={performanceDrafts.current.get(selected.id)} onKeep={keepPerformanceDraft} />
+                  kept={performanceDrafts.current.get(selected.id)} onKeep={keepPerformanceDraft}
+                  proposalSignal={performanceProposalSignal} onView={setPerformanceView} />
               : <section data-testid="scene-performance" aria-label="Performance">
                   <h2>Performance</h2>
                   <p className="model-note" data-testid="performance-status" role="status">Save the scene first: a performance follows {selected.name}'s clip as the scene saved it.</p>

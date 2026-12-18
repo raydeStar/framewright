@@ -78,6 +78,7 @@ builder.Services.AddScoped<SceneDirectionService>();
 builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
 builder.Services.AddScoped<ScenePerformanceService>();
+builder.Services.AddScoped<ScenePerformanceProposalService>();
 builder.Services.AddScoped<SceneShotService>();
 builder.Services.AddScoped<SceneBlockingService>();
 builder.Services.AddScoped<SceneBlockoutRenderService>();
@@ -1110,6 +1111,27 @@ app.MapPut("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance",
 app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance/undo", async Task<IResult> (
     Guid sceneId, Guid instanceId, UndoScenePerformanceRequest request, ScenePerformanceService performances, CancellationToken cancellationToken)
     => ToHttpResult(await performances.UndoAsync(sceneId, instanceId, request, ScenePerformanceService.ManualOrigin, cancellationToken)));
+// P05: bounded proposals for one actor and one frame range. Reading context and
+// staging write no revision. Applying writes one, through the same save, and is
+// reachable only from these artist routes: no MCP or WebMCP tool applies.
+app.MapGet("/api/webmcp/director/performance-context", async (
+    Guid sceneId, Guid instanceId, int? rangeStart, int? rangeEnd, double? time, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => Results.Ok(await proposals.ContextAsync(sceneId, instanceId, rangeStart, rangeEnd, time, cancellationToken)));
+app.MapPost("/api/webmcp/performance-proposals", async (
+    ProposePerformanceChangeRequest request, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => Results.Ok(await proposals.ProposeAsync(request, ScenePerformanceProposalService.WebMcpOrigin, cancellationToken)));
+app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance/proposals", async Task<IResult> (
+    Guid sceneId, Guid instanceId, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.ListAsync(sceneId, instanceId, cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance/proposals", async Task<IResult> (
+    Guid sceneId, Guid instanceId, StagePerformanceProposalRequest request, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.StageAsync(sceneId, instanceId, request, cancellationToken)));
+app.MapPost("/api/performance-proposals/{proposalId:guid}/apply", async Task<IResult> (
+    Guid proposalId, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.ApplyAsync(proposalId, cancellationToken)));
+app.MapPost("/api/performance-proposals/{proposalId:guid}/reject", async Task<IResult> (
+    Guid proposalId, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.RejectAsync(proposalId, cancellationToken)));
 app.MapGet("/api/scenes/{sceneId:guid}/blockout", async Task<IResult> (Guid sceneId, SceneBlockoutService blockouts, CancellationToken cancellationToken)
     => ToHttpResult(await blockouts.ForSceneAsync(sceneId, cancellationToken)));
 app.MapGet("/api/webmcp/director/context", async (Guid shotId, int? displayedVersion, bool? archivedPreview, bool? directorMode, string? tool, WebMcpStoryboardService service, CancellationToken cancellationToken)

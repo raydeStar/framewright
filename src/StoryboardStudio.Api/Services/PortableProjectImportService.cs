@@ -336,15 +336,12 @@ public sealed class PortableProjectImportService(
             row.SceneId = Required(sceneIds, row.SceneId, "scene"); row.InstanceId = InstanceOrRemoved(row.InstanceId);
             row.HeadRevisionId = Required(performanceRevisionIds, row.HeadRevisionId, "performance head revision");
         }
-        foreach (var row in package.ScenePerformanceRevisions)
+        // The same shape rules as an ordinary save; a stored payload is already in its normal form.
+        ScenePerformancePayloadV1 RemapPerformance(string json, string what)
         {
-            var sourceId = row.Id; row.Id = Required(performanceRevisionIds, sourceId, "performance revision"); row.ProjectId = projectId;
-            row.PerformanceId = Required(performanceIds, row.PerformanceId, "scene performance");
-            row.ActorAssetId = Optional(assetIds, row.ActorAssetId, "performance actor model");
-            // The same shape rules as an ordinary save; a stored payload is already in its normal form.
-            var payload = ScenePerformanceService.Normalize(ScenePerformanceService.Read(row.PayloadJson), out var payloadError)
-                ?? throw new InvalidDataException($"A packaged performance revision cannot be read: {payloadError}");
-            var remapped = payload with
+            var payload = ScenePerformanceService.Normalize(ScenePerformanceService.Read(json), out var payloadError)
+                ?? throw new InvalidDataException($"A packaged {what} cannot be read: {payloadError}");
+            return payload with
             {
                 Spans = [.. payload.Spans.Select(span => span with { ClipAssetId = Required(assetIds, span.ClipAssetId, "performance clip") })],
                 Contacts = [.. payload.Contacts.Select(contact => contact with
@@ -353,9 +350,31 @@ public sealed class PortableProjectImportService(
                     PropAssetId = Optional(assetIds, contact.PropAssetId, "performance prop model"),
                 })],
             };
+        }
+        foreach (var row in package.ScenePerformanceRevisions)
+        {
+            var sourceId = row.Id; row.Id = Required(performanceRevisionIds, sourceId, "performance revision"); row.ProjectId = projectId;
+            row.PerformanceId = Required(performanceIds, row.PerformanceId, "scene performance");
+            row.ActorAssetId = Optional(assetIds, row.ActorAssetId, "performance actor model");
+            var remapped = RemapPerformance(row.PayloadJson, "performance revision");
             row.SourcePayloadHash ??= row.PayloadHash;
             row.PayloadJson = ScenePerformanceService.Serialize(remapped);
             row.PayloadHash = ScenePerformanceService.Hash(remapped);
+        }
+        // P05: a proposal keeps its base and its proposed payload, both rewritten
+        // to this project's ids the same way a revision is, so a pending one whose
+        // base is the imported head is still current here and reads the same diff.
+        foreach (var row in package.ScenePerformanceProposals)
+        {
+            row.Id = Guid.NewGuid(); row.ProjectId = projectId;
+            row.SceneId = Required(sceneIds, row.SceneId, "scene"); row.InstanceId = InstanceOrRemoved(row.InstanceId);
+            var basePayload = RemapPerformance(row.BasePayloadJson, "performance proposal base");
+            var proposed = RemapPerformance(row.PayloadJson, "performance proposal");
+            row.BasePayloadJson = ScenePerformanceService.Serialize(basePayload);
+            row.BasePayloadHash = ScenePerformanceService.Hash(basePayload);
+            row.SourcePayloadHash ??= row.PayloadHash;
+            row.PayloadJson = ScenePerformanceService.Serialize(proposed);
+            row.PayloadHash = ScenePerformanceService.Hash(proposed);
         }
         if (package.ScenePerformances.Any(performance => !package.ScenePerformanceRevisions.Any(revision =>
                 revision.Id == performance.HeadRevisionId && revision.PerformanceId == performance.Id && revision.Revision == performance.Revision)))
@@ -401,6 +420,7 @@ public sealed class PortableProjectImportService(
             db.VideoGuideExports.AddRange(package.VideoGuideExports); db.VideoTakeImports.AddRange(package.VideoTakeImports);
             db.ScenePerformances.AddRange(package.ScenePerformances);
             db.ScenePerformanceRevisions.AddRange(package.ScenePerformanceRevisions);
+            db.ScenePerformanceProposals.AddRange(package.ScenePerformanceProposals);
             db.MusicCompositions.AddRange(package.MusicCompositions);
             db.MusicCompositionRevisions.AddRange(package.MusicCompositionRevisions); db.MusicRenders.AddRange(package.MusicRenders);
             db.AuditEvents.Add(new AuditEventRecord
@@ -665,7 +685,8 @@ public sealed class PortableProjectImportService(
             .Concat(package.VideoGuideExports.Select(x => x.ProjectId)).Concat(package.VideoTakeImports.Select(x => x.ProjectId))
             .Concat(package.MusicCompositions.Select(x => x.ProjectId)).Concat(package.MusicCompositionRevisions.Select(x => x.ProjectId))
             .Concat(package.MusicRenders.Select(x => x.ProjectId))
-            .Concat(package.ScenePerformances.Select(x => x.ProjectId)).Concat(package.ScenePerformanceRevisions.Select(x => x.ProjectId));
+            .Concat(package.ScenePerformances.Select(x => x.ProjectId)).Concat(package.ScenePerformanceRevisions.Select(x => x.ProjectId))
+            .Concat(package.ScenePerformanceProposals.Select(x => x.ProjectId));
         return ids.All(id => id == projectId);
     }
 
@@ -713,7 +734,8 @@ public sealed class PortableProjectImportService(
            && Present(package.SceneAnnotations) && Present(package.SceneProposals) && Present(package.SceneBlockoutPlans)
            && Present(package.SceneBlockoutItems) && Present(package.SceneShotBindings) && Present(package.VideoGuideExports) && Present(package.VideoTakeImports) && Present(package.MusicCompositions)
            && Present(package.MusicCompositionRevisions) && Present(package.MusicRenders)
-           && Present(package.ScenePerformances) && Present(package.ScenePerformanceRevisions);
+           && Present(package.ScenePerformances) && Present(package.ScenePerformanceRevisions)
+           && Present(package.ScenePerformanceProposals);
 
     private static bool Present<T>(T[]? rows) where T : class
         => rows is not null && rows.All(row => row is not null);
@@ -784,6 +806,8 @@ public sealed class PortableProjectImportService(
         // A package from before P02 has neither, and imports with none.
         public ScenePerformanceRecord[] ScenePerformances { get; set; } = [];
         public ScenePerformanceRevisionRecord[] ScenePerformanceRevisions { get; set; } = [];
+        // A package from before P05 has none, and imports with none.
+        public ScenePerformanceProposalRecord[] ScenePerformanceProposals { get; set; } = [];
         public PortableAssetRecord[] Assets { get; set; } = [];
     }
 

@@ -17,8 +17,10 @@ namespace StoryboardStudio.Api.Services;
 /// content as a new revision rather than rewriting history. In this build a
 /// performance holds exactly one span, the actor's own clip binding, so the
 /// binding stays the one thing that moves the actor and a scene plays exactly
-/// as it did before it had a performance. The manual controls and a later
-/// Director Mode proposal both write through <see cref="SaveAsync"/>.
+/// as it did before it had a performance. The manual controls and an applied
+/// P05 proposal (<see cref="ScenePerformanceProposalService"/>) both write
+/// through <see cref="SaveAsync"/>, and staging a proposal makes the same
+/// checks first (<see cref="CheckChangeAsync"/>).
 /// </summary>
 public sealed class ScenePerformanceService(StudioDbContext db, IProjectScope projectScope, TimeProvider timeProvider)
 {
@@ -102,19 +104,13 @@ public sealed class ScenePerformanceService(StudioDbContext db, IProjectScope pr
                 ? $"{instance.Name} has no saved performance yet. Reopen it before saving."
                 : $"This performance is now revision {headNumber}. Reopen it before saving, so newer work is not overwritten.");
 
-        if (await ValidateAgainstSceneAsync(payload, instance, instances, cancellationToken) is { } sceneError)
-            return RepositoryResult<ScenePerformanceSummary>.Invalid(sceneError);
-
-        ScenePerformanceRevisionRecord? head = null;
-        ScenePerformancePayloadV1? headPayload = null;
-        if (performance is not null)
-        {
-            head = await db.ScenePerformanceRevisions.AsNoTracking().SingleAsync(x => x.Id == performance.HeadRevisionId, cancellationToken);
-            headPayload = Read(head.PayloadJson);
-            if (LockViolation(headPayload, payload) is { } locked) return RepositoryResult<ScenePerformanceSummary>.Invalid(locked);
-            if (head.PayloadHash == hash)
-                return RepositoryResult<ScenePerformanceSummary>.Invalid($"Nothing has changed since revision {head.Revision}, so no revision was written.");
-        }
+        var head = performance is null ? null
+            : await db.ScenePerformanceRevisions.AsNoTracking().SingleAsync(x => x.Id == performance.HeadRevisionId, cancellationToken);
+        var headPayload = head is null ? null : Read(head.PayloadJson);
+        if (await CheckChangeAsync(payload, instance, instances, headPayload, cancellationToken) is { } refused)
+            return RepositoryResult<ScenePerformanceSummary>.Invalid(refused);
+        if (head is not null && head.PayloadHash == hash)
+            return RepositoryResult<ScenePerformanceSummary>.Invalid($"Nothing has changed since revision {head.Revision}, so no revision was written.");
 
         var changes = headPayload is null ? ["First revision, made from the clip binding."] : DescribeChanges(headPayload, payload, instances);
         return await WriteAsync(scene, instance, instances, performance, payload, hash, "Save", Origin(origin),
@@ -313,6 +309,21 @@ public sealed class ScenePerformanceService(StudioDbContext db, IProjectScope pr
     }
 
     /// <summary>
+    /// What every write of a payload must pass, whoever asked for it: the actor
+    /// still has its clip, the payload fits the scene as it is now, and no value
+    /// the head revision locks changes. A save and a staged proposal both call
+    /// this, so a proposal that stages is one a save of the same payload accepts.
+    /// </summary>
+    internal async Task<string?> CheckChangeAsync(
+        ScenePerformancePayloadV1 payload, SceneInstanceRecord actor, IReadOnlyList<SceneInstanceRecord> instances,
+        ScenePerformancePayloadV1? head, CancellationToken cancellationToken)
+    {
+        if (!HasClip(actor)) return NeedsClip(actor);
+        if (await ValidateAgainstSceneAsync(payload, actor, instances, cancellationToken) is { } sceneError) return sceneError;
+        return head is null ? null : LockViolation(head, payload);
+    }
+
+    /// <summary>
     /// The checks a payload needs against the scene as it is now: the span is
     /// the actor's own clip binding, every contact holds another object of this
     /// scene on the revision it is pinned to, and the cast names authorities
@@ -353,7 +364,7 @@ public sealed class ScenePerformanceService(StudioDbContext db, IProjectScope pr
         return null;
     }
 
-    private static string[] LockNames(PerformanceLocksV1 locks) =>
+    internal static string[] LockNames(PerformanceLocksV1 locks) =>
     [
         .. locks.Timing ? ["timing"] : Array.Empty<string>(),
         .. locks.ContactWindows ? ["contact windows"] : Array.Empty<string>(),

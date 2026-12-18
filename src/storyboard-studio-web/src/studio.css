@@ -2398,6 +2398,26 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .performance-history ol{margin:6px 0 0;padding-left:18px;color:var(--quiet);font-size:var(--text-2xs)}
 .performance-history li{margin-bottom:5px}
 .performance-history li span{display:block}
+/* P05 · proposals: staged over a frame range, reviewed and applied or rejected here. */
+.performance-propose{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:7px}
+.performance-propose legend,.performance-proposals h3{padding:0 4px;color:var(--muted);font-size:var(--text-2xs);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.performance-propose input[type=text]{width:100%;box-sizing:border-box;min-height:36px;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--text);font:inherit;font-size:var(--text-xs)}
+.performance-proposals{margin:12px 0 4px}
+.performance-proposals h3{margin:0 0 6px}
+.performance-proposal-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.performance-proposal{display:grid;gap:5px;padding:10px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
+.performance-proposal[data-state="Pending"]{border-color:var(--accent)}
+.performance-proposal[data-state="Stale"],.performance-proposal[data-state="Rejected"]{opacity:.78}
+.performance-proposal>strong{font-size:var(--text-xs)}
+.performance-proposal>small,.performance-proposal-why small{color:var(--quiet);font-size:var(--text-2xs)}
+.performance-proposal-why{margin:0;font-size:var(--text-xs);line-height:1.4;overflow-wrap:anywhere}
+.performance-proposal-changes{margin:0;padding-left:18px;font-size:var(--text-2xs);line-height:1.4}
+.performance-proposal-diff>span{color:var(--muted);font-size:var(--text-2xs);font-weight:650}
+.performance-proposal-diff ul{list-style:none;margin:3px 0 0;padding:0;display:grid;gap:4px}
+.performance-proposal-diff li{display:grid;gap:1px;padding:5px 7px;border-radius:5px;background:var(--surface-3);font-size:var(--text-2xs);line-height:1.35;overflow-wrap:anywhere}
+.performance-proposal-diff li small{display:inline-block;min-width:38px;color:var(--quiet)}
+.performance-proposal .scene-placement-actions{margin-top:2px}
+@media (pointer: coarse){.performance-proposal button{min-height:44px}}
 @media (pointer: coarse){.performance-lane{height:136px}.performance-pin{top:calc(20px + var(--row, 0) * 38px);min-height:36px;min-width:44px}}
 .scene-reference-frame{margin:8px 0 0;display:grid;gap:5px}
 .scene-reference-frame img{width:100%;max-height:160px;object-fit:contain;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
