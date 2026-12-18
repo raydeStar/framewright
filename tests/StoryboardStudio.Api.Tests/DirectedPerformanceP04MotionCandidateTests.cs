@@ -1118,17 +1118,23 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
     }
 
     /// <summary>
-    /// The compiler, as its two stages' contract describes it, answering from
-    /// the request it is given: a recipe that binds the library, then a
-    /// candidate whose receipt places every event where the request asked and
-    /// reports P03's baseline and candidate contact. Each part can be made to
-    /// lie, hang or refuse, one at a time.
+    /// The compiler, as its stages' contract describes it, answering from the
+    /// request it is given: a recipe that binds the library, an assembled clip
+    /// from a whole plan (when it offers animation-sequence), then a candidate
+    /// whose receipt places every event where the request asked and reports
+    /// P03's baseline and candidate contact. Each part can be made to lie, hang
+    /// or refuse, one at a time.
     /// </summary>
     internal sealed class MotionCompiler : ICompilerGateway
     {
         public const string RecipeSchema = MotionCandidateRequests.RecipeRequestSchema;
         public const string InteractionSchema = MotionCandidateRequests.InteractionRequestSchema;
+        public const string SequenceSchema = MotionCandidateRequests.SequenceRequestSchema;
         public CompilerCapabilities Capabilities { get; set; } = Ready();
+        public Action<JsonObject>? TamperSequence { get; set; }
+        /// <summary>When set, animation-sequence refuses with these words, as the real stage refuses a transition beyond tolerance.</summary>
+        public string? RefuseSequence { get; set; }
+        public TaskCompletionSource? HoldAfterSequence { get; set; }
         public List<(string Stage, string Source)> Calls { get; } = [];
         public List<(string Stage, JsonObject Request)> Requests { get; } = [];
         public int Finished;
@@ -1141,15 +1147,21 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
         public double ReachCm { get; set; } = 150;
 
         public static CompilerStage Stage(string name, string accepts) =>
-            new(name, "python", $"The {name} stage.", name == "animation-recipe"
-                    ? "reference-asset-compiler.animation-recipe-receipt.v1" : "reference-asset-compiler.interaction-receipt.v1",
-                true, [], OutputSuffix: name == "animation-recipe" ? ".json" : ".glb", Options: [], Accepts: [accepts]);
+            new(name, "python", $"The {name} stage.", name switch
+                {
+                    "animation-recipe" => "reference-asset-compiler.animation-recipe-receipt.v1",
+                    "animation-sequence" => MotionCandidateRequests.SequenceReceiptSchema,
+                    _ => "reference-asset-compiler.interaction-receipt.v1",
+                },
+                true, [], OutputSuffix: name is "animation-recipe" or "animation-sequence" ? ".json" : ".glb", Options: [], Accepts: [accepts]);
 
-        public static CompilerCapabilities Ready() => new(
+        /// <summary>A compiler with the two stages every candidate needs, and animation-sequence when <paramref name="assembles"/>.</summary>
+        public static CompilerCapabilities Ready(bool assembles = false) => new(
             Installed: true, Commissioned: true, Version: "reference-asset-compiler 0.1.3",
             Checkout: "C:/checkout", Blender: "C:/blender.exe",
             Stages: [Stage("geometry", "reference-asset-compiler.geometry-request.v1"),
-                     Stage("animation-recipe", RecipeSchema), Stage("interaction-candidate", InteractionSchema)]);
+                     Stage("animation-recipe", RecipeSchema), .. assembles ? [Stage("animation-sequence", SequenceSchema)] : Array.Empty<CompilerStage>(),
+                     Stage("interaction-candidate", InteractionSchema)]);
 
         public Task<CompilerCapabilities> DescribeAsync(CancellationToken cancellationToken) => Task.FromResult(Capabilities);
 
@@ -1172,7 +1184,11 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
             {
                 if (HoldBeforeRecipe is { } hold) await hold.Task.WaitAsync(cancellationToken);
                 var clip = (string)request["clips"]![0]!;
-                await File.WriteAllTextAsync(outputPath, new JsonObject { ["clip"] = clip, ["request_id"] = id }.ToJsonString(), cancellationToken);
+                var clips = request["clips"]!.AsArray().Select(x => (string)x!).ToArray();
+                await File.WriteAllTextAsync(outputPath, new JsonObject
+                {
+                    ["clip"] = clip, ["request_id"] = id, ["rate"] = (int)request["rate"]!["numerator"]!, ["duration_s"] = 2.0,
+                }.ToJsonString(), cancellationToken);
                 receipt = new JsonObject
                 {
                     ["schema"] = "reference-asset-compiler.animation-recipe-receipt.v1",
@@ -1182,15 +1198,12 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
                     ["request"] = new JsonObject { ["path"] = sourcePath, ["sha256"] = Sha(await File.ReadAllBytesAsync(sourcePath, cancellationToken)) },
                     ["inputs"] = new JsonObject { ["library"] = request["library"]!.DeepClone(), ["license"] = request["license"]!.DeepClone() },
                     ["recipe"] = new JsonObject { ["path"] = "recipe.json", ["sha256"] = Sha(await File.ReadAllBytesAsync(outputPath, cancellationToken)) },
-                    ["clips"] = new JsonObject
+                    ["clips"] = new JsonObject(clips.Select(name => KeyValuePair.Create<string, JsonNode?>(name, new JsonObject
                     {
-                        [clip] = new JsonObject
-                        {
-                            ["duration_s"] = 2.0, ["frame_count"] = 61, ["rate"] = request["rate"]!.DeepClone(),
-                            ["root_motion"] = false, ["in_place"] = true, ["loop"] = false,
-                            ["events"] = request["events"]?[clip]?.DeepClone() ?? new JsonArray(),
-                        },
-                    },
+                        ["duration_s"] = 2.0, ["frame_count"] = 2 * (int)request["rate"]!["numerator"]! + 1, ["rate"] = request["rate"]!.DeepClone(),
+                        ["root_motion"] = false, ["in_place"] = true, ["loop"] = false,
+                        ["events"] = request["events"]?[name]?.DeepClone() ?? new JsonArray(),
+                    }))),
                     ["skeleton"] = new JsonObject
                     {
                         ["bone_count"] = 17,
@@ -1203,6 +1216,16 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
                     ["production_ready"] = false,
                 };
                 TamperRecipe?.Invoke(receipt);
+            }
+            else if (stage == "animation-sequence")
+            {
+                if (RefuseSequence is { } words)
+                {
+                    Interlocked.Increment(ref Finished);
+                    return new CompilerStageRun(false, stage, 1, 0.1, null, null, words, []);
+                }
+                receipt = await SequenceAsync(request, sourcePath, outputPath, cancellationToken);
+                TamperSequence?.Invoke(receipt);
             }
             else
             {
@@ -1217,8 +1240,18 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
                         + "The shoulder end of the chain is 160.0-170.0 cm from the anchor during the contact; the limb reaches 60.0 cm. "
                         + "Move the anchor, the actor or the pose first.", []);
                 }
+                // The recipe this request names says the rate its clip was sampled at and how long it is.
+                var held = JsonNode.Parse(await File.ReadAllTextAsync((string)request["recipe"]!["path"]!, cancellationToken))!;
+                var sourceFps = (int?)held["rate"] ?? 30;
+                var length = (double?)held["duration_s"] ?? 2.0;
+                var clipName = (string)request["clip"]!;
                 var bytes = CandidateBytes?.Invoke(id)
-                    ?? ModelFixtures.Mutate(ModelFixtures.ClipArmRaise(), document => document["scenes"]![0]!["name"] = $"Candidate {id}");
+                    ?? ModelFixtures.Mutate(ModelFixtures.ClipArmRaise(), document =>
+                    {
+                        document["scenes"]![0]!["name"] = $"Candidate {id}";
+                        // An assembled clip is its own animation in the candidate file.
+                        if (clipName is not ("Arm raise" or "Step forward")) document["animations"]![0]!["name"] = clipName;
+                    });
                 await File.WriteAllBytesAsync(outputPath, bytes, cancellationToken);
                 var rate = (int)request["placement"]!["rate"]!["numerator"]!;
                 var start = (int)request["placement"]!["clip_start_frame"]!;
@@ -1228,7 +1261,7 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
                 {
                     var source = (double)e!["source_s"]!;
                     var frame = start + source * rate;
-                    if (source > 2.0) beyond.Add(new JsonObject { ["name"] = (string)e["name"]!, ["source_s"] = source, ["output_frame"] = frame, ["reason"] = "after the 2.0000 s clip ends; another candidate covers it" });
+                    if (source > length + 1e-9) beyond.Add(new JsonObject { ["name"] = (string)e["name"]!, ["source_s"] = source, ["output_frame"] = frame, ["reason"] = $"after the {length:0.0000} s clip ends; another candidate covers it" });
                     else placed.Add(new JsonObject { ["name"] = (string)e["name"]!, ["source_s"] = source, ["output_s"] = frame / rate, ["output_frame"] = frame, ["on_frame"] = Math.Abs(frame - Math.Round(frame)) < 1e-9 });
                 }
                 var opens = (string)request["contact"]!["opens"]!;
@@ -1255,7 +1288,7 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
                         ["glb"] = "glTF: metres, +Y up; converted once by the export route",
                         ["fbx"] = "Blender FBX export, -Z forward, Y up, scale applied",
                     },
-                    ["motion"] = new JsonObject { ["clip"] = request["clip"]!.DeepClone(), ["source_fps"] = 30, ["frames"] = 61, ["retimed"] = false },
+                    ["motion"] = new JsonObject { ["clip"] = request["clip"]!.DeepClone(), ["source_fps"] = sourceFps, ["frames"] = (int)Math.Round(length * sourceFps) + 1, ["retimed"] = false },
                     ["anchor"] = anchor.DeepClone(),
                     ["effector"] = request["effector"]!.DeepClone(),
                     ["contact"] = new JsonObject { ["opens"] = opens, ["closes"] = closes, ["interval_s"] = interval.DeepClone(), ["blend_s"] = request["contact"]!["blend_s"]!.DeepClone() },
@@ -1277,10 +1310,87 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
             await File.WriteAllTextAsync(reportPath, json, cancellationToken);
             Interlocked.Increment(ref Finished);
             if (stage == "interaction-candidate" && HoldAfterOutputs is { } dying) await dying.Task.WaitAsync(cancellationToken);
+            if (stage == "animation-sequence" && HoldAfterSequence is { } stopping) await stopping.Task.WaitAsync(cancellationToken);
             return new CompilerStageRun(true, stage, 0, 0.2, outputPath, json, null, []);
         }
 
         private static double Source(JsonObject request, string name) =>
             (double)request["events"]!.AsArray().Single(x => (string)x!["name"]! == name)!["source_s"]!;
+
+        /// <summary>
+        /// animation-sequence as its contract says: the spans placed as asked from
+        /// frame 0, every event on its output frame, the library skeleton kept, and
+        /// each hand-over measured (fixed plausible numbers, not a blend).
+        /// </summary>
+        private async Task<JsonObject> SequenceAsync(JsonObject request, string sourcePath, string outputPath, CancellationToken cancellationToken)
+        {
+            var fps = (int)request["rate"]!["numerator"]!;
+            var spans = request["spans"]!.AsArray().Select(x => x!.AsObject()).ToArray();
+            int End(JsonObject span) => (int)span["start_frame"]! + (int)span["source_out_frame"]! - (int)span["source_in_frame"]!;
+            var total = spans.Max(End) + 1;
+            var clip = (string)request["clip"]!;
+            await File.WriteAllTextAsync(outputPath, new JsonObject
+            {
+                ["clip"] = clip, ["request_id"] = (string)request["request_id"]!, ["rate"] = fps, ["duration_s"] = (total - 1) / (double)fps,
+            }.ToJsonString(), cancellationToken);
+            var recipeSha = Sha(await File.ReadAllBytesAsync(outputPath, cancellationToken));
+            var events = new JsonArray();
+            foreach (var (spanId, list) in request["events"]!.AsObject())
+            {
+                var span = spans.Single(x => (string)x["id"]! == spanId);
+                foreach (var e in list!.AsArray())
+                {
+                    var frame = (int)span["start_frame"]! + (double)e!["source_s"]! * fps - (int)span["source_in_frame"]!;
+                    events.Add(new JsonObject { ["name"] = (string)e["name"]!, ["span"] = spanId, ["source_s"] = (double)e["source_s"]!, ["output_frame"] = Math.Round(frame, 9), ["output_s"] = frame / fps });
+                }
+            }
+            var feet = request["feet"]!.AsArray();
+            JsonObject Transition(int index) => new()
+            {
+                ["from"] = (string)spans[index]["id"]!, ["to"] = (string)spans[index + 1]["id"]!, ["pair"] = new JsonArray(index + 1, index + 2),
+                ["window"] = new JsonArray((int)spans[index + 1]["start_frame"]!, End(spans[index])), ["blend_frames"] = (int)spans[index + 1]["blend_in_frames"]!,
+                ["seam_cm"] = new JsonObject { ["start_cm"] = 0.0, ["end_cm"] = 0.0 },
+                ["pose_gap_cm"] = new JsonObject { ["start"] = 6.466796347457342, ["start_joint"] = "LeftHand", ["end"] = 9.963771906696772, ["end_joint"] = "LeftHand" },
+                ["velocity_jump_cm_s"] = new JsonObject { ["worst"] = 61.47422481500924, ["joint"] = "LeftHand", ["frame"] = (int)spans[index + 1]["start_frame"]! + 1, ["sources_worst"] = 37.47954613177639, ["allowed"] = 150.0 },
+                ["foot_slide"] = new JsonArray([.. feet.Select(f => (JsonNode)new JsonObject
+                {
+                    ["foot"] = (string)f!["name"]!, ["bone"] = (string)f["bone"]!, ["planted_in_both"] = true, ["slide_cm"] = 0.00017, ["source_slide_cm"] = 0.00019, ["measured"] = true,
+                })]),
+                ["root"] = new JsonObject
+                {
+                    ["bone"] = "Hips", ["position_gap_cm"] = new JsonObject { ["start"] = 0.0, ["end"] = 0.0 },
+                    ["heading_gap_deg"] = new JsonObject { ["start"] = 0.0, ["end"] = 0.0 }, ["velocity_jump_cm_s"] = 0.0,
+                },
+                ["passed"] = true, ["problems"] = new JsonArray(),
+            };
+            var output = new JsonObject { ["path"] = outputPath, ["sha256"] = recipeSha };
+            return new JsonObject
+            {
+                ["schema"] = MotionCandidateRequests.SequenceReceiptSchema,
+                ["operation"] = "animation-sequence",
+                ["contract_version"] = 1,
+                ["request_id"] = (string)request["request_id"]!,
+                ["request"] = new JsonObject { ["path"] = sourcePath, ["sha256"] = Sha(await File.ReadAllBytesAsync(sourcePath, cancellationToken)) },
+                ["inputs"] = new JsonObject { ["recipe"] = request["recipe"]!.DeepClone() },
+                ["recipe"] = new JsonObject { ["path"] = "recipe.json", ["sha256"] = recipeSha },
+                ["outputs"] = new JsonObject { ["recipe"] = output },
+                ["clip"] = clip, ["rate"] = request["rate"]!.DeepClone(), ["total_frames"] = total, ["duration_s"] = (total - 1) / (double)fps,
+                ["start_frame"] = 0, ["root"] = request["root"]!.DeepClone(), ["root_motion"] = false, ["retimed"] = false,
+                ["spans"] = new JsonArray([.. spans.Select(x => (JsonNode)new JsonObject
+                {
+                    ["id"] = (string)x["id"]!, ["clip"] = (string)x["clip"]!, ["start_frame"] = (int)x["start_frame"]!, ["end_frame"] = End(x),
+                })]),
+                ["events"] = events,
+                ["transitions"] = new JsonArray([.. Enumerable.Range(0, spans.Length - 1).Select(i => (JsonNode)Transition(i))]),
+                ["passed"] = true,
+                ["export"] = new JsonObject
+                {
+                    ["glb_roundtrip"] = new JsonObject { ["position_error_cm"] = 0.0002, ["passed"] = true },
+                    ["fbx_roundtrip"] = new JsonObject { ["position_error_cm"] = 0.0002, ["passed"] = true },
+                },
+                ["skeleton_identity"] = new JsonObject { ["equal"] = true, ["joints"] = 17, ["animated_non_joints"] = new JsonArray() },
+                ["human_approved"] = false, ["production_ready"] = false,
+            };
+        }
     }
 }

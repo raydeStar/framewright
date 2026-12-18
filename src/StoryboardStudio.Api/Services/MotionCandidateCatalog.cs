@@ -108,6 +108,19 @@ internal static class MotionCandidateCatalog
     public static IReadOnlyDictionary<string, MotionEffector>? Rig(string? rig) =>
         rig is not null && Rigs.TryGetValue(rig.Trim(), out var effectors) ? effectors : null;
 
+    /// <summary>
+    /// The bones whose slide the compiler measures in every blend of an assembled
+    /// clip, per rig: on UAL1 the feet and the toes, on the Framewright figure its feet.
+    /// </summary>
+    private static readonly Dictionary<string, (string Name, string Bone)[]> RigFeet = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ual1-rigify"] = [("left_foot", "DEF-foot.L"), ("right_foot", "DEF-foot.R"), ("left_toe", "DEF-toe.L"), ("right_toe", "DEF-toe.R")],
+        ["framewright-figure"] = [("left_foot", "LeftFoot"), ("right_foot", "RightFoot")],
+    };
+
+    public static (string Name, string Bone)[] Feet(string? rig) =>
+        rig is not null && RigFeet.TryGetValue(rig.Trim(), out var feet) ? feet : [];
+
     public static string Foot(string? foot) => (foot ?? "").Trim().ToLowerInvariant() switch
     {
         "left" => "left",
@@ -122,6 +135,16 @@ internal static class MotionCandidateCatalog
     public const string AssemblyNote =
         "The compiler makes one clip per attempt: the span that holds the contact. The other spans are checked "
         + "and kept with the attempt, but this build does not assemble them into one motion.";
+
+    /// <summary>What an attempt makes when the compiler offers animation-sequence.</summary>
+    public const string SequenceNote =
+        "The compiler assembles the whole plan into one clip that plays from frame 0: each action's own frames, "
+        + "blended where actions overlap, with every hand-over measured. The contact is held on that clip, so each beat "
+        + "lands on its own frame.";
+
+    /// <summary>The note for an overview or an attempt: the whole plan, or only the span that holds the contact, and why.</summary>
+    public static string Note(bool assembles, string? assemblyUnavailable) =>
+        assembles ? SequenceNote : assemblyUnavailable is null ? AssemblyNote : $"{assemblyUnavailable} {AssemblyNote}";
 
     public static string Seconds(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
