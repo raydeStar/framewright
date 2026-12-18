@@ -13,6 +13,14 @@ namespace StoryboardStudio.Api.Services;
 /// freezes the inputs, owns one compiler attempt per request, validates what
 /// comes back, imports the candidate clip, and keeps the artist's decision.
 /// <para>
+/// When the compiler offers <c>animation-sequence</c>, an attempt compiles the whole
+/// checked plan: <c>animation-recipe</c> binds every clip it plays at the
+/// performance's rate, <c>animation-sequence</c> assembles them into one clip from
+/// the performance's frame 0 and measures each hand-over, and
+/// <c>interaction-candidate</c> holds the contact on that clip. A compiler without it
+/// compiles only the span that holds the contact, as before, and says so.
+/// </para>
+/// <para>
 /// The browser sends identifiers and checked numbers only. Library paths,
 /// request files and receipts stay here, under the data root, one directory
 /// per attempt. An attempt's identity and state are written before the
@@ -57,10 +65,21 @@ public sealed class MotionCandidateService(
     internal sealed record StoredInputs(MotionCandidateInputsSummary Inputs, MotionCandidateEventSummary[] Events, string[] Parts);
     internal sealed record StoredResult(
         MotionContactMeasureSummary Baseline, MotionContactMeasureSummary Candidate, MotionCandidateEventSummary[] Events,
-        bool OnlyChainChanged, bool ModelPreserved, int SkeletonBones, double ClipDuration);
+        bool OnlyChainChanged, bool ModelPreserved, int SkeletonBones, double ClipDuration, MotionSequenceSummary? Sequence = null);
+    /// <summary>
+    /// What an attempt froze before dispatch. The last four are written only for an
+    /// assembled attempt; an attempt frozen before they existed reads them as null and
+    /// is the single-span attempt it always was.
+    /// </summary>
     internal sealed record Frozen(
         string Directory, string Clip, int SampleRate, int FramesPerSecond, string Opens, string Closes,
-        MotionCandidateRequests.Event[] Sent, JsonObject Recipe, JsonObject Interaction, string RecipeSha256);
+        MotionCandidateRequests.Event[] Sent, JsonObject Recipe, JsonObject Interaction, string RecipeSha256,
+        JsonObject? Sequence = null, string[]? RecipeClips = null, int? RecipeRate = null,
+        MotionCandidateReceipts.PlacedSpan[]? Spans = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool Assembled => Sequence is not null;
+    }
 
     private MotionLibraryOptions[] Libraries() =>
         configuration.GetSection(Section).Get<MotionLibraryOptions[]>()?.Where(x => !string.IsNullOrWhiteSpace(x.Id)).ToArray() ?? [];
@@ -91,7 +110,8 @@ public sealed class MotionCandidateService(
                 x.library.Id, string.IsNullOrWhiteSpace(x.library.Name) ? x.library.Id : x.library.Name,
                 x.library.LicenseId, x.library.SampleRate, x.library.Rig, x.problems.Length == 0, x.problems,
                 [.. MotionCandidateCatalog.Rig(x.library.Rig)?.Keys ?? []]))],
-            actions, MotionCandidateCatalog.MaxSpans, MotionCandidateCatalog.MaxOverlapFrames(fps), MotionCandidateCatalog.AssemblyNote);
+            actions, MotionCandidateCatalog.MaxSpans, MotionCandidateCatalog.MaxOverlapFrames(fps),
+            MotionCandidateCatalog.Note(compilerStatus.Assembles, compilerStatus.AssemblyUnavailable));
     }
 
     /// <summary>Checks a plan against the actor's current performance. Writes nothing.</summary>
@@ -105,7 +125,7 @@ public sealed class MotionCandidateService(
         var contact = context.Payload!.Contacts.FirstOrDefault(x => x.Id == request.ContactId?.Trim());
         var prop = contact is null ? null : context.Instances!.FirstOrDefault(x => x.Id == contact.PropInstanceId);
         var plan = MotionCandidatePlanner.Check(library, MotionCandidateCatalog.Problems(library), context.Payload,
-            request.ContactId, request.Spans, prop?.Name ?? "the object");
+            request.ContactId, request.Spans, prop?.Name ?? "the object", request.Assemble);
         return RepositoryResult<MotionPlanVerdict>.Ok(plan.Verdict);
     }
 
@@ -159,9 +179,21 @@ public sealed class MotionCandidateService(
 
         var library = Libraries().FirstOrDefault(x => x.Id == request.LibraryId?.Trim());
         if (library is null) return RepositoryResult<MotionCandidateSummary>.Invalid("Choose a cleared motion library this workstation has.");
+        // What the compiler offers decides how the plan is compiled, so it is read
+        // before the plan is checked; an unavailable compiler is still reported only
+        // after the plan and any correction have been checked.
+        var compilerStatus = await CompilerAsync(cancellationToken);
+        MotionCandidateRecord? corrected = null;
+        if (request.CorrectionOf is { } correctionOfId)
+            corrected = await db.MotionCandidates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == correctionOfId, cancellationToken);
+        // A correction keeps the way its attempt was compiled: one local change, not a new kind of clip.
+        // (An attempt for another actor is refused below; it decides nothing here.)
+        var assemble = corrected is not null && corrected.SceneId == sceneId && corrected.InstanceId == instanceId
+            ? Read<Frozen>(corrected.FrozenJson).Assembled
+            : compilerStatus.Assembles;
         var contact = payload.Contacts.FirstOrDefault(x => x.Id == request.ContactId?.Trim());
         var prop = contact is null ? null : context.Instances!.FirstOrDefault(x => x.Id == contact.PropInstanceId);
-        var plan = MotionCandidatePlanner.Check(library, MotionCandidateCatalog.Problems(library), payload, request.ContactId, request.Spans, prop?.Name ?? "the object");
+        var plan = MotionCandidatePlanner.Check(library, MotionCandidateCatalog.Problems(library), payload, request.ContactId, request.Spans, prop?.Name ?? "the object", assemble);
         if (!plan.Verdict.Ok || prop is null)
             return RepositoryResult<MotionCandidateSummary>.Invalid(string.Join(" ", plan.Verdict.Problems.DefaultIfEmpty("The plan holds no contact.")));
 
@@ -169,10 +201,8 @@ public sealed class MotionCandidateService(
         // down or the compiler refused: the anchor nudge, or the tolerance.
         var adjust = request.AdjustCm ?? [0, 0, 0];
         var tolerance = request.DriftToleranceMm ?? contact!.ToleranceMm;
-        MotionCandidateRecord? corrected = null;
-        if (request.CorrectionOf is { } correctionOf)
+        if (request.CorrectionOf is not null)
         {
-            corrected = await db.MotionCandidates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == correctionOf, cancellationToken);
             if (corrected is null || corrected.SceneId != sceneId || corrected.InstanceId != instanceId)
                 return RepositoryResult<MotionCandidateSummary>.Invalid("A correction must name an attempt for this actor.");
             if (!(corrected.Decision == Decisions.Rejected || corrected.State == States.Refused))
@@ -196,9 +226,12 @@ public sealed class MotionCandidateService(
         if (!double.IsFinite(tolerance) || tolerance is < 1 or > 50)
             return RepositoryResult<MotionCandidateSummary>.Invalid("A drift tolerance is 1 to 50 millimetres.");
 
-        var compilerStatus = await CompilerAsync(cancellationToken);
         if (!compilerStatus.Available)
             return RepositoryResult<MotionCandidateSummary>.Unavailable(compilerStatus.Unavailable ?? "The compiler cannot make motion candidates here.");
+        if (assemble && !compilerStatus.Assembles)
+            return RepositoryResult<MotionCandidateSummary>.Unavailable(
+                $"Attempt {corrected!.Number} was assembled from the whole plan, so its correction is assembled too, and the compiler cannot do that here. "
+                + (compilerStatus.AssemblyUnavailable ?? "It cannot assemble a plan now."));
 
         // Freeze: both requests, written into this attempt's own directory.
         var id = Guid.NewGuid();
@@ -206,12 +239,16 @@ public sealed class MotionCandidateService(
         var built = MotionCandidateRequests.Build(id, library, library, actor, prop, payload, plan, adjust, tolerance);
         Directory.CreateDirectory(Path.Combine(directory, "recipe"));
         Directory.CreateDirectory(Path.Combine(directory, "candidate"));
+        if (built.Sequence is not null) Directory.CreateDirectory(Path.Combine(directory, "sequence"));
         var recipeBytes = MotionCandidateRequests.Serialize(built.Recipe);
         await File.WriteAllBytesAsync(Path.Combine(directory, "recipe-request.json"), recipeBytes, cancellationToken);
         var opens = built.Interaction["contact"]!["opens"]!.GetValue<string>();
         var closes = built.Interaction["contact"]!["closes"]!.GetValue<string>();
-        var frozen = new Frozen(directory, plan.CompiledCoverage!.Clip, library.SampleRate, payload.FramesPerSecond, opens, closes,
-            built.Sent, built.Recipe, built.Interaction, Sha(recipeBytes));
+        var frozen = new Frozen(directory, built.Inputs.Clip, built.Inputs.SampleRate, payload.FramesPerSecond, opens, closes,
+            built.Sent, built.Recipe, built.Interaction, Sha(recipeBytes),
+            built.Sequence, built.Sequence is null ? null : built.RecipeClips, built.Sequence is null ? null : built.RecipeRate,
+            built.Sequence is null ? null : [.. plan.Spans!.Select(x => new MotionCandidateReceipts.PlacedSpan(
+                MotionCandidateRequests.SpanId(x), x.Span.StartFrame, x.Span.EndFrame, x.Action.Label))]);
 
         var number = (await db.MotionCandidates.Where(x => x.SceneId == sceneId && x.InstanceId == instanceId)
             .MaxAsync(x => (int?)x.Number, cancellationToken) ?? 0) + 1;
@@ -431,10 +468,36 @@ public sealed class MotionCandidateService(
             return;
         }
         row.RecipeReceiptJson = recipeJson;
+
+        // Assembled: the whole plan becomes one clip, and the contact is held on it.
+        var heldRecipe = recipeOut;
+        if (frozen.Assembled)
+        {
+            if (!await MoveAsync(row, States.Running, "Assembling the plan: animation-sequence.", cancellationToken)) return;
+            var sequence = (JsonObject)frozen.Sequence!.DeepClone();
+            sequence["recipe"] = new JsonObject { ["path"] = recipeOut, ["sha256"] = MotionCandidateCatalog.FreshSha256(recipeOut) };
+            var sequenceRequest = Path.Combine(frozen.Directory, "sequence-request.json");
+            await File.WriteAllBytesAsync(sequenceRequest, MotionCandidateRequests.Serialize(OrderedSequence(sequence)), cancellationToken);
+            heldRecipe = Path.Combine(frozen.Directory, "sequence", "recipe.json");
+            var sequenceRun = await compiler.RunStageAsync(MotionCandidateRequests.SequenceStage, sequenceRequest,
+                heldRecipe, Path.Combine(frozen.Directory, "sequence", "receipt.json"), cancellationToken);
+            if (!sequenceRun.Ok)
+            {
+                await StageEndedAsync(row, sequenceRun, "assembling the plan", cancellationToken);
+                return;
+            }
+            var (assembled, _, sequenceError) = ReadSequence(row, frozen, sequenceRun.ReceiptJson);
+            if (assembled is null)
+            {
+                await FinishAsync(row, States.Failed, failure: $"The compiler's sequence receipt failed a check: {sequenceError} Nothing was sent to hold the contact.",
+                    cancellationToken: cancellationToken);
+                return;
+            }
+        }
         if (!await MoveAsync(row, States.Running, "Holding the contact: interaction-candidate.", cancellationToken)) return;
 
         var interaction = (JsonObject)frozen.Interaction.DeepClone();
-        interaction["recipe"] = new JsonObject { ["path"] = recipeOut, ["sha256"] = MotionCandidateCatalog.FreshSha256(recipeOut) };
+        interaction["recipe"] = new JsonObject { ["path"] = heldRecipe, ["sha256"] = MotionCandidateCatalog.FreshSha256(heldRecipe) };
         var requestPath = Path.Combine(frozen.Directory, "interaction-request.json");
         await File.WriteAllBytesAsync(requestPath, MotionCandidateRequests.Serialize(Ordered(interaction)), cancellationToken);
         var run = await compiler.RunStageAsync(MotionCandidateRequests.InteractionStage, requestPath,
@@ -472,12 +535,26 @@ public sealed class MotionCandidateService(
             }
             row.RecipeReceiptJson = recipeJson;
         }
-        var (recipeCheck, _) = MotionCandidateReceipts.CheckRecipe(row.RecipeReceiptJson, row.RecipeRequestId,
-            MotionCandidateCatalog.FreshSha256(Path.Combine(frozen.Directory, "recipe", "recipe.json")) ?? "", library, frozen.Clip);
+        var (recipeCheck, _) = CheckRecipe(row.RecipeReceiptJson, row, frozen, library,
+            MotionCandidateCatalog.FreshSha256(Path.Combine(frozen.Directory, "recipe", "recipe.json")) ?? "");
         if (recipeCheck is null)
         {
             await FinishAsync(row, States.Failed, failure: "The compiler's recipe no longer matches its receipt.", cancellationToken: cancellationToken);
             return;
+        }
+        MotionSequenceSummary? sequenceSummary = null;
+        var heldRecipe = Path.Combine(frozen.Directory, "recipe", "recipe.json");
+        if (frozen.Assembled)
+        {
+            var (assembled, _, sequenceError) = ReadSequence(row, frozen, null);
+            if (assembled is null)
+            {
+                await FinishAsync(row, States.Failed, failure: $"The compiler's sequence receipt failed a check: {sequenceError} The candidate was not imported.",
+                    cancellationToken: cancellationToken);
+                return;
+            }
+            sequenceSummary = assembled;
+            heldRecipe = Path.Combine(frozen.Directory, "sequence", "recipe.json");
         }
 
         var output = Path.Combine(frozen.Directory, "candidate", "candidate.glb");
@@ -492,7 +569,7 @@ public sealed class MotionCandidateService(
         var receipt = System.Text.Encoding.UTF8.GetString(receiptBytes);
         var outputSha = MotionCandidateCatalog.FreshSha256(output);
         var requestSha = MotionCandidateCatalog.FreshSha256(Path.Combine(frozen.Directory, "interaction-request.json"));
-        var recipeSha = MotionCandidateCatalog.FreshSha256(Path.Combine(frozen.Directory, "recipe", "recipe.json"));
+        var recipeSha = MotionCandidateCatalog.FreshSha256(heldRecipe);
         if (outputSha is null || requestSha is null || recipeSha is null)
         {
             await FinishAsync(row, States.Failed, failure: "The candidate's files are incomplete, so nothing was imported.", cancellationToken: cancellationToken);
@@ -533,7 +610,7 @@ public sealed class MotionCandidateService(
                 ? x with { OutputFrame = placed.OutputFrame, Covered = placed.Covered, Note = placed.Note ?? x.Note }
                 : x).ToArray();
         var result = new StoredResult(checkedResult.Baseline, checkedResult.Candidate, events, checkedResult.OnlyChainChanged,
-            checkedResult.ModelPreserved, checkedResult.SkeletonBones, clip.Duration);
+            checkedResult.ModelPreserved, checkedResult.SkeletonBones, clip.Duration, sequenceSummary);
         row.ClipAssetId = asset.Id;
         row.ClipName = clip.Name;
         row.ClipContentHash = asset.ContentHash;
@@ -615,8 +692,31 @@ public sealed class MotionCandidateService(
         var json = File.Exists(report) ? File.ReadAllText(report) : reported;
         if (json is null) return (null, null, "the compiler wrote no recipe receipt.");
         if (MotionCandidateCatalog.FreshSha256(recipeOut) is not { } recipeSha) return (null, null, "the compiler wrote no recipe.");
-        var (recipe, error) = MotionCandidateReceipts.CheckRecipe(json, row.RecipeRequestId, recipeSha, library, frozen.Clip);
+        var (recipe, error) = CheckRecipe(json, row, frozen, library, recipeSha);
         return (recipe, recipe is null ? null : json, error);
+    }
+
+    /// <summary>An assembled attempt's recipe binds every clip the plan plays at the performance's rate; a single-span attempt's, its one clip at the library's.</summary>
+    private static (MotionCandidateReceipts.Recipe? Recipe, string? Error) CheckRecipe(
+        string json, MotionCandidateRecord row, Frozen frozen, MotionLibraryOptions library, string recipeSha) =>
+        frozen.Assembled
+            ? MotionCandidateReceipts.CheckRecipe(json, row.RecipeRequestId, recipeSha, library, frozen.RecipeClips!, frozen.RecipeRate!.Value)
+            : MotionCandidateReceipts.CheckRecipe(json, row.RecipeRequestId, recipeSha, library, frozen.Clip);
+
+    /// <summary>Reads and checks an assembled attempt's sequence receipt, from disk when it is there.</summary>
+    private static (MotionSequenceSummary? Sequence, string? Json, string? Error) ReadSequence(MotionCandidateRecord row, Frozen frozen, string? reported)
+    {
+        var report = Path.Combine(frozen.Directory, "sequence", "receipt.json");
+        var bytes = File.Exists(report) ? File.ReadAllBytes(report) : reported is null ? null : System.Text.Encoding.UTF8.GetBytes(reported);
+        if (bytes is null) return (null, null, "the compiler wrote no sequence receipt.");
+        var requestSha = MotionCandidateCatalog.FreshSha256(Path.Combine(frozen.Directory, "sequence-request.json"));
+        var inputSha = MotionCandidateCatalog.FreshSha256(Path.Combine(frozen.Directory, "recipe", "recipe.json"));
+        var outputSha = MotionCandidateCatalog.FreshSha256(Path.Combine(frozen.Directory, "sequence", "recipe.json"));
+        if (requestSha is null || inputSha is null || outputSha is null) return (null, null, "the sequence's files are incomplete.");
+        var json = System.Text.Encoding.UTF8.GetString(bytes);
+        var (sequence, error) = MotionCandidateReceipts.CheckSequence(json, MotionCandidateRequests.SequenceRequestId(row.Id), requestSha, inputSha, outputSha,
+            frozen.Clip, frozen.FramesPerSecond, frozen.Spans!, frozen.Sent);
+        return sequence is null ? (null, null, error) : (sequence with { ReceiptSha256 = Sha(bytes) }, json, null);
     }
 
     private async Task<bool> MoveAsync(MotionCandidateRecord row, string state, string progress, CancellationToken cancellationToken)
@@ -710,8 +810,10 @@ public sealed class MotionCandidateService(
             var prop = context.Instances!.FirstOrDefault(x => x.Id == contact.PropInstanceId);
             if (prop is null) return "the object it holds is no longer in the scene.";
             var plan = Read<StoredPlan>(row.PlanJson);
-            var compiled = plan.Spans.FirstOrDefault(x => x.Compiled);
-            var events = compiled is null ? [] : context.Payload.Events.Where(x => x.Frame >= compiled.StartFrame && x.Frame <= compiled.EndFrame);
+            // The beats the compiler was given: those inside the compiled spans, all of them for an assembled plan.
+            var compiled = plan.Spans.Where(x => x.Compiled).ToArray();
+            var events = compiled.Length == 0 ? []
+                : context.Payload.Events.Where(x => x.Frame >= compiled.Min(c => c.StartFrame) && x.Frame <= compiled.Max(c => c.EndFrame));
             var now = MotionCandidateRequests.Parts(context.Actor, prop, contact, events, context.Payload.FramesPerSecond);
             return MotionCandidateRequests.Changed(frozen.Parts, now) is { } reason ? $"since it was made, {reason}." : null;
         };
@@ -722,16 +824,18 @@ public sealed class MotionCandidateService(
         var plan = Read<StoredPlan>(row.PlanJson);
         var inputs = Read<StoredInputs>(row.InputsJson);
         var result = row.ResultJson is null ? null : Read<StoredResult>(row.ResultJson);
+        var assembled = Read<Frozen>(row.FrozenJson).Assembled;
         return new MotionCandidateSummary(
             row.Id, row.SceneId, row.InstanceId, row.Number, row.CorrectionOfId,
             row.State, row.Progress, row.Refusal, row.Failure,
             row.SceneVersion, row.PerformanceRevision, row.ContactId, row.LibraryId, row.LibraryName,
-            plan.Spans, plan.Transitions, MotionCandidateCatalog.AssemblyNote, inputs.Inputs,
+            plan.Spans, plan.Transitions, assembled ? MotionCandidateCatalog.SequenceNote : MotionCandidateCatalog.AssemblyNote, inputs.Inputs,
             result?.Baseline, result?.Candidate, result?.Events ?? inputs.Events,
             result?.OnlyChainChanged, result?.ModelPreserved, result?.SkeletonBones,
             row.ClipAssetId, row.ClipName, row.ClipContentHash, row.ReceiptSha256,
             row.Adopted, row.Decision, row.DecisionNote, row.DecidedAt,
-            stale is not null, stale, row.UsedInRevision, row.CreatedAt, row.UpdatedAt);
+            stale is not null, stale, row.UsedInRevision, row.CreatedAt, row.UpdatedAt,
+            assembled, result?.Sequence);
     }
 
     private async Task<MotionCompilerSummary> CompilerAsync(CancellationToken cancellationToken)
@@ -757,7 +861,16 @@ public sealed class MotionCandidateService(
             if (found.Accepts is not { } accepts || !accepts.Contains(schema, StringComparer.Ordinal))
                 return new MotionCompilerSummary(false, $"The compiler's {stage} stage does not read {schema}. Update it to make motion candidates.", capabilities.Version);
         }
-        return new MotionCompilerSummary(true, null, capabilities.Version);
+        // Assembling the whole plan is optional: without it an attempt compiles the span that holds the contact.
+        var sequence = capabilities.Stages.FirstOrDefault(x => x.Stage == MotionCandidateRequests.SequenceStage);
+        var assemblyUnavailable = sequence is null
+            ? $"This compiler has no {MotionCandidateRequests.SequenceStage} stage, so it cannot assemble the whole plan."
+            : !sequence.Available
+                ? $"The compiler's {MotionCandidateRequests.SequenceStage} stage is unavailable here ({string.Join(", ", sequence.Missing)}), so it cannot assemble the whole plan."
+                : sequence.Accepts is not { } reads || !reads.Contains(MotionCandidateRequests.SequenceRequestSchema, StringComparer.Ordinal)
+                    ? $"The compiler's {MotionCandidateRequests.SequenceStage} stage does not read {MotionCandidateRequests.SequenceRequestSchema}, so it cannot assemble the whole plan."
+                    : null;
+        return new MotionCompilerSummary(true, null, capabilities.Version, assemblyUnavailable is null, assemblyUnavailable);
     }
 
     private async Task<int> FramesPerSecondAsync(CancellationToken cancellationToken)
@@ -769,6 +882,14 @@ public sealed class MotionCandidateService(
 
     private static string Words(MotionCandidateRecord row) =>
         row.State == States.Completed ? row.Decision.ToLowerInvariant() switch { "pending" => "waiting for a decision", var d => d } : row.State.ToLowerInvariant();
+
+    private static JsonObject OrderedSequence(JsonObject request)
+    {
+        string[] order = ["schema", "request_id", "recipe", "rate", "clip", "root", "feet", "spans", "events"];
+        var ordered = new JsonObject();
+        foreach (var name in order.Where(request.ContainsKey)) ordered[name] = request[name]!.DeepClone();
+        return ordered;
+    }
 
     private static JsonObject Ordered(JsonObject request)
     {

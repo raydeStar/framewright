@@ -271,7 +271,7 @@ export const studioApi = {
     request<ScenePerformanceProposalSummary>(`/api/performance-proposals/${proposalId}/reject`, { method: 'POST' }),
   // P04: motion candidates. The browser sends IDs and numbers; the server builds the compiler requests.
   motionLibrary: () => request<MotionLibraryOverview>('/api/motion-library'),
-  checkMotionPlan: (sceneId: string, instanceId: string, body: { libraryId: string; contactId: string; spans: MotionPlanSpanRequest[] }) =>
+  checkMotionPlan: (sceneId: string, instanceId: string, body: { libraryId: string; contactId: string; spans: MotionPlanSpanRequest[]; assemble: boolean }) =>
     request<MotionPlanVerdict>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-plan/check`, { method: 'POST', body: JSON.stringify(body) }),
   motionCandidates: (sceneId: string, instanceId: string) =>
     request<MotionCandidateSummary[]>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-candidates`),

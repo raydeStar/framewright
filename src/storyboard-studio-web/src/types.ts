@@ -641,7 +641,8 @@ export interface MotionLibrarySummary {
   available: boolean; problems: string[]; effectors: string[]
 }
 export interface MotionLibraryOverview {
-  compiler: { available: boolean; unavailable: string | null; version: string | null }
+  /** assembles: the compiler offers animation-sequence, so an attempt compiles the whole plan into one clip. */
+  compiler: { available: boolean; unavailable: string | null; version: string | null; assembles: boolean; assemblyUnavailable: string | null }
   libraries: MotionLibrarySummary[]; actions: MotionActionSummary[]
   maxSpans: number; maxOverlapFrames: number; assemblyNote: string
 }
@@ -656,6 +657,17 @@ export interface MotionPlanVerdict {
   ok: boolean; spans: MotionPlanSpanSummary[]; transitions: MotionTransitionSummary[]
   contactSpan: number | null; problems: string[]; notes: string[]; assemblyNote: string
 }
+export interface MotionFootSlideSummary { foot: string; bone: string; planted: boolean; slideCm: number | null; sourceSlideCm: number | null }
+/** One hand-over in the assembled clip, as the compiler measured it. */
+export interface MotionSequenceTransitionSummary {
+  from: number; to: number; label: string; startFrame: number; endFrame: number
+  poseGapStartCm: number; poseGapEndCm: number; poseGapJoint: string
+  velocityJumpCmPerSecond: number; velocityJumpJoint: string; velocityJumpFrame: number
+  sourcesVelocityJumpCmPerSecond: number; allowedVelocityJumpCmPerSecond: number
+  feet: MotionFootSlideSummary[]; rootGapCm: number; headingGapDegrees: number; passed: boolean
+}
+/** The clip the compiler assembled from the whole plan. */
+export interface MotionSequenceSummary { clip: string; totalFrames: number; root: string; transitions: MotionSequenceTransitionSummary[]; receiptSha256: string }
 export interface MotionContactMeasureSummary {
   tangentialDriftMm: number; penetrationMm: number; separationMm: number; worstDriftAtSeconds: number
   samples: number; passed: boolean; driftToleranceMm: number; penetrationToleranceMm: number
@@ -681,6 +693,8 @@ export interface MotionCandidateSummary {
   adopted: boolean; decision: 'Pending' | 'Approved' | 'Rejected'; decisionNote: string | null; decidedAt: string | null
   stale: boolean; staleReason: string | null; usedInRevision: number | null
   createdAt: string; updatedAt: string
+  /** True when the attempt compiled the whole plan into one clip from frame 0. */
+  assembled: boolean; sequence: MotionSequenceSummary | null
 }
 export interface UsedMotionCandidateSummary { attempt: MotionCandidateSummary; scene: SceneSummary; performance: ScenePerformanceSummary }
 /** What the artist reads about a stored model, measured from the stored bytes. */

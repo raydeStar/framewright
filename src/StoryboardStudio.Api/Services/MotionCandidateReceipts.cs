@@ -5,8 +5,8 @@ using StoryboardStudio.Core;
 namespace StoryboardStudio.Api.Services;
 
 /// <summary>
-/// Reads the compiler's two receipts and refuses either one that does not
-/// prove what this attempt asked for. Nothing here re-derives a verdict: it
+/// Reads the compiler's receipts (recipe, sequence when the plan is assembled,
+/// interaction) and refuses any one that does not prove what this attempt asked for. Nothing here re-derives a verdict: it
 /// checks that the compiler answered this request, about these files, on this
 /// skeleton, at this rate, without touching the model or the bones outside
 /// the chain, and without claiming a human approved anything.
@@ -21,7 +21,12 @@ internal static class MotionCandidateReceipts
         bool OnlyChainChanged, bool ModelPreserved, int SkeletonBones, string Clip);
 
     public static (Recipe? Recipe, string? Error) CheckRecipe(
-        string json, string requestId, string recipeSha256, MotionLibraryOptions library, string clip)
+        string json, string requestId, string recipeSha256, MotionLibraryOptions library, string clip) =>
+        CheckRecipe(json, requestId, recipeSha256, library, [clip], library.SampleRate);
+
+    /// <summary>A recipe receipt that binds every one of <paramref name="clips"/>, each sampled at <paramref name="rate"/>.</summary>
+    public static (Recipe? Recipe, string? Error) CheckRecipe(
+        string json, string requestId, string recipeSha256, MotionLibraryOptions library, IReadOnlyList<string> clips, int rate)
     {
         try
         {
@@ -39,12 +44,19 @@ internal static class MotionCandidateReceipts
                 return (null, "it bound a library other than the cleared one.");
             if (!Same(Text(Get(Get(Get(r, "inputs"), "license"), "evidence"), "sha256"), library.LicenseEvidenceSha256))
                 return (null, "it bound licence evidence other than the cleared one.");
-            var clips = Get(r, "clips");
-            if (clips is not { ValueKind: JsonValueKind.Object } || !clips.Value.TryGetProperty(clip, out var bound))
-                return (null, $"it does not hold {clip}.");
-            var rate = Get(bound, "rate");
-            if (Int(rate, "numerator") != library.SampleRate || Int(rate, "denominator") != 1)
-                return (null, $"it sampled {clip} at another rate than the library's {library.SampleRate} fps.");
+            var held = Get(r, "clips");
+            double? duration = null;
+            foreach (var clip in clips)
+            {
+                if (held is not { ValueKind: JsonValueKind.Object } || !held.Value.TryGetProperty(clip, out var bound))
+                    return (null, $"it does not hold {clip}.");
+                var sampled = Get(bound, "rate");
+                if (Int(sampled, "numerator") != rate || Int(sampled, "denominator") != 1)
+                    return (null, rate == library.SampleRate
+                        ? $"it sampled {clip} at another rate than the library's {library.SampleRate} fps."
+                        : $"it sampled {clip} at another rate than the {rate} fps this attempt asked for.");
+                duration ??= Number(bound, "duration_s") ?? 0;
+            }
             var skeleton = Get(r, "skeleton");
             var count = Int(skeleton, "bone_count");
             var bones = Get(skeleton, "bones");
@@ -53,7 +65,7 @@ internal static class MotionCandidateReceipts
             if (Text(skeleton, "units") != "cm" || Text(skeleton, "up_axis") != "Z" || Text(Get(skeleton, "coordinates"), "space") != "UE-local")
                 return (null, "its skeleton is not in UE-local centimetres with Z up.");
             if (!False(r, "human_approved")) return (null, "it claims a human approved it.");
-            return (new Recipe(count.Value, Number(bound, "duration_s") ?? 0), null);
+            return (new Recipe(count.Value, duration ?? 0), null);
         }
         catch (JsonException) { return (null, "it could not be read as JSON."); }
     }
@@ -137,6 +149,100 @@ internal static class MotionCandidateReceipts
             return (new Interaction(baseline, candidate, events, true, true, boneCount, clip), null);
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+        {
+            return (null, "it could not be read as the receipt it claims to be.");
+        }
+    }
+
+    /// <summary>One span as this attempt asked the sequence stage to place it.</summary>
+    internal sealed record PlacedSpan(string Id, int StartFrame, int EndFrame, string Label);
+
+    /// <summary>
+    /// The sequence receipt: it answers this request, from this recipe, wrote the
+    /// recipe this attempt holds, placed every span and every beat on the
+    /// performance's own frame from frame 0 without retiming, kept the library's
+    /// skeleton exactly, and measured every hand-over within its tolerances.
+    /// </summary>
+    public static (MotionSequenceSummary? Sequence, string? Error) CheckSequence(
+        string json, string requestId, string requestSha256, string inputRecipeSha256, string outputRecipeSha256,
+        string clip, int fps, IReadOnlyList<PlacedSpan> spans, IReadOnlyList<MotionCandidateRequests.Event> sent)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var r = document.RootElement;
+            if (Text(r, "schema") != MotionCandidateRequests.SequenceReceiptSchema)
+                return (null, $"it is not a {MotionCandidateRequests.SequenceReceiptSchema} receipt.");
+            if (Text(r, "operation") != MotionCandidateRequests.SequenceStage) return (null, "it names another operation.");
+            if (Int(r, "contract_version") != 1) return (null, "it is not contract version 1.");
+            if (Text(r, "request_id") != requestId)
+                return (null, $"it answers request {Text(r, "request_id") ?? "(none)"}, not this attempt's {requestId}.");
+            if (Text(Get(r, "request"), "sha256") != requestSha256) return (null, "it was made from another request file than the one this attempt wrote.");
+            if (Text(Get(Get(r, "inputs"), "recipe"), "sha256") != inputRecipeSha256) return (null, "it assembled clips from another recipe than this attempt's.");
+            if (Text(Get(r, "recipe"), "sha256") != outputRecipeSha256 || Text(Get(Get(r, "outputs"), "recipe"), "sha256") != outputRecipeSha256)
+                return (null, "its recipe hash does not match the recipe file it wrote.");
+            if (Text(r, "clip") != clip) return (null, $"it assembled {Text(r, "clip") ?? "no clip"}, not {clip}.");
+            var rate = Get(r, "rate");
+            if (Int(rate, "numerator") != fps || Int(rate, "denominator") != 1) return (null, $"it assembled at another rate than the performance's {fps} fps.");
+            if (!False(r, "retimed")) return (null, "it retimed the motion.");
+            if (Int(r, "start_frame") != 0) return (null, "its clip does not start on the performance's frame 0.");
+            var total = spans.Max(x => x.EndFrame) + 1;
+            if (Int(r, "total_frames") != total) return (null, $"its clip is {Int(r, "total_frames")?.ToString(CultureInfo.InvariantCulture) ?? "no"} frames long, not the plan's {total}.");
+
+            var placed = Array(r, "spans");
+            if (placed.Length != spans.Count) return (null, $"it placed {placed.Length} spans, not the plan's {spans.Count}.");
+            for (var i = 0; i < spans.Count; i++)
+            {
+                if (Text(placed[i], "id") != spans[i].Id || Int(placed[i], "start_frame") != spans[i].StartFrame || Int(placed[i], "end_frame") != spans[i].EndFrame)
+                    return (null, $"it placed span {i + 1} ({spans[i].Label}) somewhere other than frames {spans[i].StartFrame}–{spans[i].EndFrame}.");
+            }
+            var events = Array(r, "events").ToDictionary(x => Text(x, "name") ?? "", x => Number(x, "output_frame"), StringComparer.Ordinal);
+            foreach (var beat in sent)
+            {
+                if (!events.TryGetValue(beat.Name, out var frame) || frame is null) return (null, $"it does not place {beat.Name}.");
+                if (Math.Abs(frame.Value - beat.Frame) > 1e-6)
+                    return (null, $"it put {beat.Name} on frame {frame.Value:0.###}, not the performance's frame {beat.Frame}.");
+            }
+
+            var identity = Get(r, "skeleton_identity");
+            if (Bool(identity, "equal") != true || Get(identity, "animated_non_joints") is not { ValueKind: JsonValueKind.Array } moved || moved.GetArrayLength() != 0)
+                return (null, "its clip does not keep the library's skeleton exactly.");
+            var export = Get(r, "export");
+            if (Bool(Get(export, "glb_roundtrip"), "passed") != true || Bool(Get(export, "fbx_roundtrip"), "passed") != true)
+                return (null, "its clip did not reopen within tolerance after export.");
+
+            var transitions = Array(r, "transitions");
+            if (transitions.Length != spans.Count - 1) return (null, $"it measured {transitions.Length} hand-overs, not the plan's {spans.Count - 1}.");
+            var measured = new List<MotionSequenceTransitionSummary>();
+            for (var i = 0; i < transitions.Length; i++)
+            {
+                var t = transitions[i];
+                var label = $"{spans[i].Label} → {spans[i + 1].Label}";
+                if (Text(t, "from") != spans[i].Id || Text(t, "to") != spans[i + 1].Id) return (null, $"its hand-over {i + 1} is not {label}.");
+                if (Bool(t, "passed") != true) return (null, $"its hand-over {label} is beyond the compiler's tolerances.");
+                var window = Get(t, "window");
+                var pose = Get(t, "pose_gap_cm");
+                var jump = Get(t, "velocity_jump_cm_s");
+                var root = Get(t, "root");
+                if (window is not { ValueKind: JsonValueKind.Array } w || w.GetArrayLength() != 2 || pose is null || jump is null || root is null)
+                    return (null, $"it does not measure the hand-over {label}.");
+                double Required(JsonElement? e, string name) => Number(e, name) ?? throw new FormatException(name);
+                // The root's gap where the blend starts or ends, whichever is wider.
+                double Worst(JsonElement? e) => Math.Max(Required(e, "start"), Required(e, "end"));
+                var feet = Array(t, "foot_slide").Select(f => new MotionFootSlideSummary(
+                    Text(f, "foot") ?? "", Text(f, "bone") ?? "", Bool(f, "planted_in_both") == true, Number(f, "slide_cm"), Number(f, "source_slide_cm"))).ToArray();
+                measured.Add(new MotionSequenceTransitionSummary(
+                    i + 1, i + 2, label, w[0].GetInt32(), w[1].GetInt32(),
+                    Required(pose, "start"), Required(pose, "end"), Text(pose, "start_joint") ?? "",
+                    Required(jump, "worst"), Text(jump, "joint") ?? "", Int(jump, "frame") ?? -1,
+                    Required(jump, "sources_worst"), Required(jump, "allowed"),
+                    feet, Worst(Get(root, "position_gap_cm")), Worst(Get(root, "heading_gap_deg")), true));
+            }
+            if (Bool(r, "passed") != true) return (null, "it does not say every hand-over passed.");
+            if (!False(r, "human_approved")) return (null, "it claims a human approved it.");
+            return (new MotionSequenceSummary(clip, total, Text(r, "root") ?? "", [.. measured], ""), null);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException or ArgumentException)
         {
             return (null, "it could not be read as the receipt it claims to be.");
         }

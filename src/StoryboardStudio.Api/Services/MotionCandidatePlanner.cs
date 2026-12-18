@@ -7,20 +7,33 @@ namespace StoryboardStudio.Api.Services;
 /// library and one performance, and says why a plan is refused in terms of the
 /// pair of spans that refuse it. Writes nothing; the same check runs when the
 /// artist looks at a plan and again when an attempt is asked for.
+/// <para>
+/// A plan is compiled one of two ways. When the compiler offers
+/// <c>animation-sequence</c>, the whole plan becomes one clip that plays from the
+/// performance's frame 0, so the plan starts at frame 0 and every span starts on a
+/// whole source frame. Otherwise only the span that holds the contact is compiled,
+/// placed so its beats land where the performance puts them.
+/// </para>
 /// </summary>
 internal static class MotionCandidatePlanner
 {
+    /// <summary>One checked span: the artist's frames, the action, its source and the source frame it starts on.</summary>
+    internal sealed record PlannedSpan(
+        int Index, MotionPlanSpanRequest Span, MotionActionDefinition Action, MotionActionCoverageOptions Coverage, int SourceInFrame);
+
     internal sealed record Checked(
         MotionPlanVerdict Verdict,
         PerformanceContactV1? Contact,
         MotionPlanSpanRequest? CompiledSpan,
         MotionActionCoverageOptions? CompiledCoverage,
         MotionActionDefinition? CompiledAction,
-        int ClipStartFrame);
+        int ClipStartFrame,
+        bool Assembled = false,
+        PlannedSpan[]? Spans = null);
 
     public static Checked Check(
         MotionLibraryOptions library, string[] libraryProblems, ScenePerformancePayloadV1 payload,
-        string? contactId, MotionPlanSpanRequest[]? requested, string propName)
+        string? contactId, MotionPlanSpanRequest[]? requested, string propName, bool assemble = false)
     {
         var problems = new List<string>();
         var notes = new List<string>();
@@ -103,6 +116,9 @@ internal static class MotionCandidatePlanner
                         + "Choose another source for one of them, or revise the path.";
                 else foot = exit != "both" ? exit : entry != "both" ? entry : "either";
             }
+            if (refusal is null && i + 1 < rows.Count && rows[i + 1].Action is { } third && rows[i + 1].Span.StartFrame < before.Span.EndFrame)
+                refusal = $"{third.Label} starts at frame {rows[i + 1].Span.StartFrame}, inside the blend from {before.Action.Label} to {after.Action.Label}. "
+                    + "A frame blends at most two actions: start it later, or shorten the overlap.";
             if (refusal is not null) problems.Add($"Spans {i} and {i + 1} ({label}): {refusal}");
             transitions.Add(new MotionTransitionSummary(i, i + 1, label, Math.Max(0, overlap), refusal is null,
                 refusal ?? $"{before.Action.Label} hands over to {after.Action.Label} over {overlap} frames, on the {foot} foot (declared, not measured)."));
@@ -169,9 +185,27 @@ internal static class MotionCandidatePlanner
             }
         }
 
+        // Assembled: the clip is the whole plan from frame 0, every span starting on a whole source frame.
+        var sourceFrames = new int[rows.Count];
+        if (assemble)
+        {
+            if (rows.Count > 0 && rows[0].Span.StartFrame != 0)
+                problems.Add($"The plan starts at frame {rows[0].Span.StartFrame}. The compiler assembles it into one clip that plays from the performance's "
+                    + "frame 0, so start the first action at frame 0; an Idle can fill the wait.");
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Coverage is not { } coverage || rows[i].Action is not { } action) continue;
+                var exact = coverage.SourceIn * fps;
+                sourceFrames[i] = (int)Math.Round(exact, MidpointRounding.AwayFromZero);
+                if (Math.Abs(exact - sourceFrames[i]) > 1e-6)
+                    problems.Add($"{action.Label} starts {MotionCandidateCatalog.Seconds(coverage.SourceIn)} s into {coverage.Clip}, which at {fps} fps is "
+                        + "between frames. Choose another source for it.");
+            }
+        }
+
         // The compiled span: the clip must start on a whole frame, at or after frame 0.
         var clipStart = 0;
-        if (contactSpan is { } compiled && rows[compiled].Coverage is { } compiledCoverage)
+        if (!assemble && contactSpan is { } compiled && rows[compiled].Coverage is { } compiledCoverage)
         {
             var exact = rows[compiled].Span.StartFrame - compiledCoverage.SourceIn * fps;
             clipStart = (int)Math.Round(exact, MidpointRounding.AwayFromZero);
@@ -183,8 +217,13 @@ internal static class MotionCandidatePlanner
                     + "so the clip would begin before frame 0. Start the span later, or choose another source.");
         }
 
-        if (rows.Count > 1) notes.Add(MotionCandidateCatalog.AssemblyNote);
-        notes.Add("Feet, speeds and events are the library's declarations, not measurements.");
+        if (assemble) notes.Add(MotionCandidateCatalog.SequenceNote);
+        else if (rows.Count > 1) notes.Add(MotionCandidateCatalog.AssemblyNote);
+        if (assemble && rows.Count > 0 && rows.Max(r => r.Span.EndFrame) is var planEnd && planEnd < payload.DurationFrames)
+            notes.Add($"After frame {planEnd} the actor holds the plan's last pose.");
+        notes.Add(assemble
+            ? "Feet, speeds and events are the library's declarations; the compiler measures each hand-over when it assembles the clip."
+            : "Feet, speeds and events are the library's declarations, not measurements.");
         foreach (var beat in ordered.Where(x => rows.Count > 0 && (x.Frame < rows.Min(r => r.Span.StartFrame) || x.Frame > rows.Max(r => r.Span.EndFrame))))
             notes.Add($"{beat.Name} at frame {beat.Frame} is outside the plan.");
 
@@ -192,13 +231,14 @@ internal static class MotionCandidatePlanner
             index + 1, row.Action?.Id ?? "", row.Action?.Label ?? "", row.Span.StartFrame, row.Span.EndFrame,
             row.Coverage?.Clip ?? "", row.Coverage?.SourceIn ?? 0, row.Coverage?.SourceOut ?? 0,
             MotionCandidateCatalog.Foot(row.Coverage?.EntryFoot), MotionCandidateCatalog.Foot(row.Coverage?.ExitFoot),
-            index == contactSpan, index == contactSpan)).ToArray();
+            index == contactSpan, assemble || index == contactSpan)).ToArray();
         var ok = problems.Count == 0 && contactSpan is not null;
         var verdict = new MotionPlanVerdict(ok, summaries, [.. transitions], contactSpan is null ? null : contactSpan + 1,
-            [.. problems.Distinct(StringComparer.Ordinal)], [.. notes], MotionCandidateCatalog.AssemblyNote);
+            [.. problems.Distinct(StringComparer.Ordinal)], [.. notes], assemble ? MotionCandidateCatalog.SequenceNote : MotionCandidateCatalog.AssemblyNote);
         return ok
-            ? new Checked(verdict, contact, rows[contactSpan!.Value].Span, rows[contactSpan.Value].Coverage, rows[contactSpan.Value].Action, clipStart)
-            : new Checked(verdict, contact, null, null, null, 0);
+            ? new Checked(verdict, contact, rows[contactSpan!.Value].Span, rows[contactSpan.Value].Coverage, rows[contactSpan.Value].Action, clipStart,
+                assemble, [.. rows.Select((row, index) => new PlannedSpan(index + 1, row.Span, row.Action!, row.Coverage!, sourceFrames[index]))])
+            : new Checked(verdict, contact, null, null, null, 0, assemble);
     }
 
     public static string Effector(string effector) => effector switch

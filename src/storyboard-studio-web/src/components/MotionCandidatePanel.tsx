@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { studioApi } from '../api'
 import type {
   MotionCandidateSummary, MotionContactMeasureSummary, MotionLibraryOverview, MotionPlanSpanRequest, MotionPlanVerdict,
-  SceneInstanceSummary, ScenePerformanceSummary, SceneSummary,
+  MotionSequenceSummary, SceneInstanceSummary, ScenePerformanceSummary, SceneSummary,
 } from '../types'
 
 const footWords: Record<string, string> = { Left: 'left foot', Right: 'right foot', Both: 'both feet' }
@@ -12,6 +12,7 @@ const stateWords: Record<string, string> = {
 }
 const busyStates = new Set(['Queued', 'Running'])
 const mm = (value: number) => `${value.toFixed(3)} mm`
+const cm = (value: number, digits = 2) => `${value.toFixed(digits)} cm`
 const sentence = (text: string) => /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`
 const samePlan = (a: MotionPlanSpanRequest[], b: MotionPlanSpanRequest[]) =>
   a.length === b.length && a.every((span, index) => span.actionId === b[index].actionId
@@ -20,7 +21,10 @@ const samePlan = (a: MotionPlanSpanRequest[], b: MotionPlanSpanRequest[]) =>
 /**
  * P04 · a motion candidate for the selected actor's held contact. The artist
  * plans one to four library actions, checks the transitions, and asks the
- * compiler for a candidate that holds the contact. The compiler's baseline and
+ * compiler for a candidate that holds the contact. When the compiler offers
+ * animation-sequence, the whole plan is assembled into one clip from frame 0
+ * and each hand-over is measured; otherwise only the span that holds the
+ * contact is compiled, and the panel says so. The compiler's baseline and
  * candidate are compared here; approving keeps the clip and changes nothing
  * else. Using an approved clip in the performance is its own step.
  *
@@ -71,9 +75,17 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
       setSpans(current => {
         if (current.length > 0 || contacts.length === 0) return current
         // A first plan: one action that aims at an anchor, around the held window.
+        // An assembled clip plays from frame 0, so an idle fills the wait before it.
         const reach = library.actions.find(action => action.targetKind === 'Anchor' && action.available)
+        const idle = library.actions.find(action => action.id === 'idle' && action.available)
         const contact = contacts[0]
-        return reach ? [{ actionId: reach.id, startFrame: Math.max(0, contact.startFrame - 12), endFrame: Math.min(read.payload.durationFrames, contact.endFrame + 12) }] : current
+        if (!reach) return current
+        const reachStart = Math.max(0, contact.startFrame - 12)
+        const reachSpan = { actionId: reach.id, startFrame: reachStart, endFrame: Math.min(read.payload.durationFrames, contact.endFrame + 12) }
+        const overlap = Math.min(3, library.maxOverlapFrames)
+        return library.compiler.assembles && idle && reachStart > 0 && overlap > 0
+          ? [{ actionId: idle.id, startFrame: 0, endFrame: reachStart + overlap }, reachSpan]
+          : [reachSpan]
       })
     } catch (reason) {
       setLoadError(reason instanceof Error ? reason.message : 'Motion candidates could not be read.')
@@ -110,7 +122,7 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
     setBusy(true); setError(undefined)
     const plan = spans.map(span => ({ ...span }))
     try {
-      setVerdict({ plan, result: await studioApi.checkMotionPlan(sceneId, actor.id, { libraryId, contactId, spans: plan }) })
+      setVerdict({ plan, result: await studioApi.checkMotionPlan(sceneId, actor.id, { libraryId, contactId, spans: plan, assemble: overview?.compiler.assembles ?? false }) })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'That plan could not be checked.')
     } finally { setBusy(false) }
@@ -185,8 +197,9 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
   const compilerNote = !overview.compiler.available ? overview.compiler.unavailable : null
   const canMake = !busy && !sceneDirty && !!checked?.ok && overview.compiler.available && !!library?.available && !!contact
   return shell(<>
-    <p className="model-note" data-testid="motion-compiler-status" role="status">{compilerNote
-      ?? `The compiler can make a candidate that holds a contact${overview.compiler.version ? ` (${overview.compiler.version})` : ''}. It runs on this workstation; nothing leaves it.`}</p>
+    <p className="model-note" data-testid="motion-compiler-status" role="status" data-assembles={overview.compiler.assembles}>{compilerNote
+      ?? `The compiler can make a candidate that holds a contact${overview.compiler.version ? ` (${overview.compiler.version})` : ''}${overview.compiler.assembles
+        ? ', assembling the whole plan into one clip' : ''}. It runs on this workstation; nothing leaves it.`}</p>
 
     <details className="motion-actions" data-testid="motion-action-library" open>
       <summary>Actions in {library?.name ?? 'the library'}</summary>
@@ -238,7 +251,8 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
           <div className="scene-placement-actions">
             <button type="button" data-testid="motion-add-span" disabled={spans.length >= overview.maxSpans} onClick={addSpan}>Add an action</button>
           </div>
-          <p className="model-note">Actions that follow each other overlap by a few frames (at most {overview.maxOverlapFrames}) on the same foot. A held hand is never blended across a hand-over.</p>
+          <p className="model-note">Actions that follow each other overlap by a few frames (at most {overview.maxOverlapFrames}) on the same foot. A held hand is never blended across a hand-over.
+            {overview.compiler.assembles ? ' The first action starts at frame 0.' : ''}</p>
         </fieldset>
 
         <div className="scene-placement-actions">
@@ -281,6 +295,34 @@ function Measure({ label, testId, measure }: { label: string; testId: string; me
   </tr>
 }
 
+/**
+ * The compiler's measurements of each hand-over in an assembled clip, under the
+ * contact numbers. One small two-column table per hand-over, so it fits the
+ * inspector's width on a desktop and a tablet.
+ */
+function HandOvers({ number, sequence }: { number: number; sequence: MotionSequenceSummary }) {
+  return <div className="motion-sequence" data-testid="motion-sequence" data-total-frames={sequence.totalFrames}>
+    <p className="model-note">{sequence.clip} · frames 0–{sequence.totalFrames - 1} · {sequence.root === 'root_driven' ? 'travel carried on' : 'in place'}.
+      {sequence.transitions.length === 0 ? ' One action: nothing is blended.' : ' Each hand-over as the compiler measured it, not reviewed:'}</p>
+    {sequence.transitions.map(transition => {
+      const planted = transition.feet.filter(foot => foot.planted && foot.slideCm !== null)
+      const slide = planted.length > 0 ? Math.max(...planted.map(foot => foot.slideCm ?? 0)) : null
+      return <table key={transition.from} className="motion-handover" data-testid={`motion-handover-${transition.from}`} data-passed={transition.passed}
+        data-velocity={transition.velocityJumpCmPerSecond} data-slide={slide ?? ''} aria-label={`Attempt ${number}: hand-over ${transition.label}`}>
+        <caption>{transition.label} · frames {transition.startFrame}–{transition.endFrame}</caption>
+        <tbody>
+          <tr><th scope="row">Pose gap</th><td>{cm(transition.poseGapStartCm)} → {cm(transition.poseGapEndCm)}</td></tr>
+          <tr><th scope="row">Velocity jump</th><td>{transition.velocityJumpCmPerSecond.toFixed(1)} cm/s · {transition.velocityJumpJoint}, frame {transition.velocityJumpFrame}
+            {' '}· the clips reach {transition.sourcesVelocityJumpCmPerSecond.toFixed(1)}, limit {transition.allowedVelocityJumpCmPerSecond.toFixed(0)}</td></tr>
+          <tr><th scope="row">Feet</th><td>{slide === null ? 'no foot planted in both' : `${planted.length} planted, slide ≤ ${cm(slide, 4)}`}</td></tr>
+          <tr><th scope="row">Root</th><td>{cm(transition.rootGapCm, 3)}, {transition.headingGapDegrees.toFixed(2)}°</td></tr>
+          <tr><th scope="row">Verdict</th><td>{transition.passed ? 'Within tolerance' : 'Beyond tolerance'}</td></tr>
+        </tbody>
+      </table>
+    })}
+  </div>
+}
+
 function MotionAttempt({ attempt, busy, sceneDirty, corrected, onDecide, onUse, onCorrect }: {
   attempt: MotionCandidateSummary
   busy: boolean
@@ -304,8 +346,9 @@ function MotionAttempt({ attempt, busy, sceneDirty, corrected, onDecide, onUse, 
     {attempt.refusal && <p className="form-error" data-testid="motion-attempt-refusal">{attempt.refusal}</p>}
     {attempt.failure && <p className="form-error" data-testid="motion-attempt-failure">{attempt.failure}</p>}
     {attempt.stale && <p className="model-note" data-testid="motion-attempt-stale" role="status">Stale: {attempt.staleReason} It is kept, but it is not used.</p>}
-    <p className="model-note">Anchor {attempt.inputs.anchorId} at {attempt.inputs.anchorCm.join(', ')} cm (actor space, Z up)
-      {attempt.inputs.adjustCm.some(value => value !== 0) ? `, moved ${attempt.inputs.adjustCm.join(', ')} cm` : ''} · {attempt.inputs.clip} from frame {attempt.inputs.clipStartFrame}.</p>
+    <p className="model-note" data-testid="motion-attempt-inputs" data-assembled={attempt.assembled}>Anchor {attempt.inputs.anchorId} at {attempt.inputs.anchorCm.join(', ')} cm (actor space, Z up)
+      {attempt.inputs.adjustCm.some(value => value !== 0) ? `, moved ${attempt.inputs.adjustCm.join(', ')} cm` : ''} · {attempt.inputs.clip} from frame {attempt.inputs.clipStartFrame}
+      {attempt.assembled ? ' · the whole plan in one clip' : ' · the span that holds the contact'}.</p>
 
     {attempt.baseline && attempt.candidate && <table className="performance-sheet motion-compare" data-testid="motion-compare" aria-label={`Attempt ${attempt.number}: baseline against candidate`}>
       <thead><tr><th scope="col">Contact</th><th scope="col">Drift</th><th scope="col">Penetration</th><th scope="col">Verdict</th></tr></thead>
@@ -314,6 +357,7 @@ function MotionAttempt({ attempt, busy, sceneDirty, corrected, onDecide, onUse, 
         <Measure label="Candidate" testId="motion-candidate" measure={attempt.candidate} />
       </tbody>
     </table>}
+    {attempt.sequence && <HandOvers number={attempt.number} sequence={attempt.sequence} />}
     {attempt.state === 'Completed' && <ul className="motion-checks" data-testid="motion-checks">
       <li>Tolerance {attempt.inputs.driftToleranceMm} mm drift, {attempt.inputs.penetrationToleranceMm} mm penetration.</li>
       <li>{attempt.onlyChainChanged ? `Only the ${attempt.inputs.effectorName.replace('_', ' ')} chain changed.` : 'Other bones changed.'}</li>
@@ -351,7 +395,9 @@ function MotionAttempt({ attempt, busy, sceneDirty, corrected, onDecide, onUse, 
       ? <p className="model-note" data-testid="motion-used">In performance revision {attempt.usedInRevision}.</p>
       : <div className="scene-placement-actions">
         <button type="button" data-testid="motion-use" disabled={busy || sceneDirty || attempt.stale} onClick={() => void onUse(attempt)}>Use in performance</button>
-        <p className="model-note">This saves a new performance revision whose clip is this one, played from frame 0. The compiler placed the hold from frame {attempt.inputs.clipStartFrame}; this build does not offset a clip, so check the timing.</p>
+        <p className="model-note" data-testid="motion-use-note">{attempt.assembled
+          ? 'This saves a new performance revision whose clip is this one, played from frame 0, where the compiler placed it: every beat plays on its own frame.'
+          : `This saves a new performance revision whose clip is this one, played from frame 0. The compiler placed the hold from frame ${attempt.inputs.clipStartFrame}; this build does not offset a clip, so check the timing.`}</p>
       </div>)}
   </li>
 }

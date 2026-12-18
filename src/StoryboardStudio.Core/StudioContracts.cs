@@ -1137,8 +1137,15 @@ public sealed record MotionLibrarySummary(
     string Id, string Name, string LicenseId, int SampleRate, string Rig,
     bool Available, string[] Problems, string[] Effectors);
 
-/// <summary>Whether the compiler can make a candidate here, and if not, why.</summary>
-public sealed record MotionCompilerSummary(bool Available, string? Unavailable, string? Version);
+/// <summary>
+/// Whether the compiler can make a candidate here, and if not, why.
+/// <paramref name="Assembles"/> says whether it offers <c>animation-sequence</c>, so an
+/// attempt compiles the whole plan into one clip; when it does not,
+/// <paramref name="AssemblyUnavailable"/> says why and an attempt compiles only
+/// the span that holds the contact.
+/// </summary>
+public sealed record MotionCompilerSummary(
+    bool Available, string? Unavailable, string? Version, bool Assembles = false, string? AssemblyUnavailable = null);
 
 public sealed record MotionLibraryOverview(
     MotionCompilerSummary Compiler, MotionLibrarySummary[] Libraries, MotionActionSummary[] Actions,
@@ -1147,7 +1154,12 @@ public sealed record MotionLibraryOverview(
 /// <summary>One span of a plan as the browser sends it: an action and two frames, nothing else.</summary>
 public sealed record MotionPlanSpanRequest(string ActionId, int StartFrame, int EndFrame);
 
-public sealed record CheckMotionPlanRequest(string LibraryId, string ContactId, MotionPlanSpanRequest[] Spans);
+/// <summary>
+/// A plan to check. <paramref name="Assemble"/> asks for the rules of a plan compiled
+/// whole into one clip, as the overview says this compiler can; making an attempt
+/// checks the plan again against what the compiler actually offers.
+/// </summary>
+public sealed record CheckMotionPlanRequest(string LibraryId, string ContactId, MotionPlanSpanRequest[] Spans, bool Assemble = false);
 
 /// <summary>One span of a checked plan, with the source the library gives it.</summary>
 public sealed record MotionPlanSpanSummary(
@@ -1191,6 +1203,30 @@ public sealed record MotionContactMeasureSummary(
 public sealed record MotionCandidateEventSummary(
     string Id, string Name, int Frame, double SourceSeconds, double? OutputFrame, bool Covered, string? Note);
 
+/// <summary>One foot through one blend: planted in both clips or not, and how far it slid if it was.</summary>
+public sealed record MotionFootSlideSummary(string Foot, string Bone, bool Planted, double? SlideCm, double? SourceSlideCm);
+
+/// <summary>
+/// One hand-over in the assembled clip, as the compiler measured it: the blend's
+/// frames, how far apart the two spans' poses are where it starts and ends, the
+/// worst change of joint velocity in it beside the worst the clips reach on their
+/// own, each foot's slide, and the root's position and heading gaps.
+/// </summary>
+public sealed record MotionSequenceTransitionSummary(
+    int From, int To, string Label, int StartFrame, int EndFrame,
+    double PoseGapStartCm, double PoseGapEndCm, string PoseGapJoint,
+    double VelocityJumpCmPerSecond, string VelocityJumpJoint, int VelocityJumpFrame,
+    double SourcesVelocityJumpCmPerSecond, double AllowedVelocityJumpCmPerSecond,
+    MotionFootSlideSummary[] Feet, double RootGapCm, double HeadingGapDegrees, bool Passed);
+
+/// <summary>
+/// The clip the compiler assembled from the whole plan: its name, its length from
+/// the performance's frame 0, how its root was carried, and every transition as
+/// measured. <paramref name="ReceiptSha256"/> is the sequence receipt this was read from.
+/// </summary>
+public sealed record MotionSequenceSummary(
+    string Clip, int TotalFrames, string Root, MotionSequenceTransitionSummary[] Transitions, string ReceiptSha256);
+
 /// <summary>The frozen numbers an attempt was made from, in the compiler's actor space.</summary>
 public sealed record MotionCandidateInputsSummary(
     string Effector, string EffectorName, string AnchorId, double[] AnchorCm, double[] AdjustCm, double[] SurfaceNormal,
@@ -1202,6 +1238,10 @@ public sealed record MotionCandidateInputsSummary(
 /// server; the summary carries identifiers, numbers and the compiler's words.
 /// <paramref name="State"/> is Queued, Running, Completed, Refused, Failed or
 /// Interrupted; <paramref name="Decision"/> is Pending, Approved or Rejected.
+/// <paramref name="Assembled"/> is true for an attempt that compiled the whole plan
+/// into one clip from frame 0, with <paramref name="Sequence"/> its measured
+/// transitions once it finished; false for one that compiled only the span
+/// holding the contact.
 /// </summary>
 public sealed record MotionCandidateSummary(
     Guid Id, Guid SceneId, Guid InstanceId, int Number, Guid? CorrectionOf,
@@ -1215,7 +1255,8 @@ public sealed record MotionCandidateSummary(
     Guid? ClipAssetId, string? ClipName, string? ClipContentHash, string? ReceiptSha256,
     bool Adopted, string Decision, string? DecisionNote, DateTimeOffset? DecidedAt,
     bool Stale, string? StaleReason, int? UsedInRevision,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+    bool Assembled = false, MotionSequenceSummary? Sequence = null);
 
 /// <summary>Approve or reject a completed attempt, once. A decision is final.</summary>
 public sealed record DecideMotionCandidateRequest(string Decision, string? Note);

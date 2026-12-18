@@ -325,12 +325,29 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
                 }
             )
         }
+        # P04 · continuous performance: the stage that assembles a whole plan
+        # into one clip. FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE leaves it out, to prove
+        # the studio falls back to the span that holds the contact and says so.
+        if (-not $env:FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE) {
+            $sequence = [ordered]@{
+                stage     = 'animation-sequence'
+                runner    = 'python'
+                summary   = 'Assemble a planned performance into one clip on the recipe grid, measuring every hand-over.'
+                produces  = 'reference-asset-compiler.animation-sequence-receipt.v1'
+                accepts   = @('reference-asset-compiler.animation-sequence-request.v1')
+                arguments = @('source', 'output', 'report')
+                options   = @()
+                available = $true
+                missing   = @()
+            }
+            $report.stages = @($report.stages[0..($report.stages.Count - 2)]) + @($sequence) + @($report.stages[-1])
+        }
         Write-Output ($report | ConvertTo-Json -Depth 6)
         exit 0
     }
 
     $stage = $arguments[1]
-    if ($stage -notin @('geometry', 'stage-mesh', 'remesh', 'uv-unwrap', 'texture', 'glass', 'browser-payload', 'paint-head', 'paint-sections', 'compress-textures', 'review-views', 'rig', 'animation-recipe', 'interaction-candidate')) {
+    if ($stage -notin @('geometry', 'stage-mesh', 'remesh', 'uv-unwrap', 'texture', 'glass', 'browser-payload', 'paint-head', 'paint-sections', 'compress-textures', 'review-views', 'rig', 'animation-recipe', 'animation-sequence', 'interaction-candidate')) {
         Write-Error "RAC_ERROR unknown stage: $stage"
         exit 2
     }
@@ -348,8 +365,12 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
         exit 2
     }
 
-    if ($stage -in @('animation-recipe', 'interaction-candidate')) {
-        # P04 · a motion candidate's two stages, in the shapes the real ones
+    if ($stage -eq 'animation-sequence' -and $env:FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE) {
+        Write-Error "RAC_ERROR unknown stage: $stage"
+        exit 2
+    }
+    if ($stage -in @('animation-recipe', 'animation-sequence', 'interaction-candidate')) {
+        # P04 · a motion candidate's stages, in the shapes the real ones
         # answer: a refusal is ok=false with the compiler's own reason and exit
         # 1; a run writes its receipt beside its output and answers with it.
         # The numbers are fixed (P03's HALL-010 baseline and candidate), not a
@@ -365,6 +386,24 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
             $bytes = [IO.File]::ReadAllBytes($Path)
             $jsonLength = [int][BitConverter]::ToUInt32($bytes, 12)
             return @{ Bytes = $bytes; Length = $jsonLength; Document = ([Text.Encoding]::UTF8.GetString($bytes, 20, $jsonLength) | ConvertFrom-Json) }
+        }
+        function Write-GlbDocument([string] $Path, $Glb, $Document) {
+            # The same binary chunk under a rewritten JSON chunk.
+            $json = [Text.Encoding]::UTF8.GetBytes(($Document | ConvertTo-Json -Depth 100 -Compress))
+            $padding = (4 - ($json.Length % 4)) % 4
+            $remainderStart = 20 + $Glb.Length
+            $bytes = $Glb.Bytes
+            $result = New-Object byte[] (20 + $json.Length + $padding + $bytes.Length - $remainderStart)
+            [BitConverter]::GetBytes([uint32]0x46546c67).CopyTo($result, 0)
+            [BitConverter]::GetBytes([uint32]2).CopyTo($result, 4)
+            [BitConverter]::GetBytes([uint32]$result.Length).CopyTo($result, 8)
+            [BitConverter]::GetBytes([uint32]($json.Length + $padding)).CopyTo($result, 12)
+            [BitConverter]::GetBytes([uint32]0x4e4f534a).CopyTo($result, 16)
+            $json.CopyTo($result, 20)
+            for ($index = 0; $index -lt $padding; $index++) { $result[20 + $json.Length + $index] = 32 }
+            [Array]::Copy($bytes, $remainderStart, $result, 20 + $json.Length + $padding, $bytes.Length - $remainderStart)
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+            [IO.File]::WriteAllBytes($Path, $result)
         }
         function Stop-Refused([string] $Reason) {
             Write-Output ([ordered]@{ ok = $false; schema = 'reference-asset-compiler.stage-run.v1'; stage = $stage; runner = 'python'
@@ -432,6 +471,94 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
                 human_approved = $false; production_ready = $false
             }
         }
+        elseif ($stage -eq 'animation-sequence') {
+            # The plan as one clip: the spans placed from frame 0, every beat on
+            # its output frame, the library skeleton kept, and each hand-over
+            # measured. The clip is the contact span's library clip under the
+            # assembled name (not a blend), and the measurements are fixed
+            # plausible numbers from the UAL1 chain proof, not a measurement.
+            if ($request.schema -ne 'reference-asset-compiler.animation-sequence-request.v1') { Stop-Refused "expected an animation-sequence-request.v1, not $($request.schema)" }
+            $recipePath = [string]$request.recipe.path
+            if (-not (Test-Path -LiteralPath $recipePath) -or (Get-Sha256 $recipePath) -ne ([string]$request.recipe.sha256).ToLowerInvariant()) {
+                Stop-Refused 'the recipe does not match the hash the request names'
+            }
+            $recipe = [IO.File]::ReadAllText($recipePath) | ConvertFrom-Json
+            $fps = [int]$request.rate.numerator
+            $spans = @($request.spans)
+            foreach ($span in $spans) {
+                $held = $recipe.clips.PSObject.Properties[[string]$span.clip]
+                if (-not $held) { Stop-Refused "span $($span.id) plays $($span.clip), which the recipe does not bind" }
+                if ([int]$held.Value.rate.numerator -ne $fps) { Stop-Refused "the recipe samples $($span.clip) at $($held.Value.rate.numerator) fps but the sequence is $fps fps; ask animation-recipe for $fps/1. Version 1 does not retime." }
+            }
+            $total = 0
+            foreach ($span in $spans) { $end = [int]$span.start_frame + [int]$span.source_out_frame - [int]$span.source_in_frame; if ($end + 1 -gt $total) { $total = $end + 1 } }
+            if ($env:FRAMEWRIGHT_E2E_RAC_REFUSE_SEQUENCE -and $spans.Count -gt 1) {
+                Stop-Refused ([string]::Format($invariant, 'transition 1->2 ({0} -> {1}, {2} -> {3}): worst joint velocity jump 1666.8 cm/s (LeftHand, frame {4}) exceeds the 150 cm/s limit and the 150.7 cm/s the clips reach themselves',
+                    [string]$spans[0].id, [string]$spans[1].id, [string]$spans[0].action, [string]$spans[1].action, [int]$spans[1].start_frame + 2))
+            }
+            $beatSpans = @($request.events.PSObject.Properties | ForEach-Object { $_.Name })
+            $shown = if ($beatSpans.Count -gt 0) { @($spans | Where-Object { $_.id -eq $beatSpans[0] })[0] } else { $spans[-1] }
+            $glb = Read-GlbDocument ([string]$recipe.library.path)
+            $document = $glb.Document
+            $document.animations = @($document.animations | Where-Object { $_.name -eq [string]$shown.clip })
+            $document.animations[0].name = [string]$request.clip
+            $directory = Split-Path -Parent $output
+            $assembled = Join-Path $directory 'assembled.glb'
+            Write-GlbDocument $assembled $glb $document
+            $clipName = [string]$request.clip
+            $clips = [ordered]@{}
+            $clips[$clipName] = [ordered]@{
+                duration_s = [Math]::Round(($total - 1) / [double]$fps, 6); frame_count = $total
+                rate = [ordered]@{ numerator = $fps; denominator = 1 }; root_motion = $false; in_place = $true; loop = $false; events = @()
+            }
+            Write-JsonFile $output ([ordered]@{
+                schema = 'reference-asset-compiler.animation-recipe.v1'; stand_in = 'e2e'
+                library = [ordered]@{ path = $assembled; sha256 = (Get-Sha256 $assembled) }; clips = $clips; bones = @($recipe.bones)
+            })
+            $events = @()
+            foreach ($property in @($request.events.PSObject.Properties)) {
+                $span = @($spans | Where-Object { $_.id -eq $property.Name })[0]
+                foreach ($beat in @($property.Value)) {
+                    $frame = [int]$span.start_frame + [double]$beat.source_s * $fps - [int]$span.source_in_frame
+                    $events += [ordered]@{ name = [string]$beat.name; span = [string]$span.id; source_s = [double]$beat.source_s
+                        output_frame = [Math]::Round($frame, 9); output_s = $frame / $fps; on_frame = ([Math]::Abs($frame - [Math]::Round($frame)) -lt 1e-9) }
+                }
+            }
+            $transitions = @()
+            for ($index = 1; $index -lt $spans.Count; $index++) {
+                $before = $spans[$index - 1]; $after = $spans[$index]
+                $feet = @($request.feet | ForEach-Object { [ordered]@{ foot = [string]$_.name; bone = [string]$_.bone; planted_in_both = $true
+                    slide_cm = 0.00017; source_slide_cm = 0.00019; measured = $true; note = $null } })
+                $transitions += [ordered]@{
+                    from = [string]$before.id; to = [string]$after.id; from_action = [string]$before.action; to_action = [string]$after.action
+                    pair = @($index, ($index + 1)); blend_frames = [int]$after.blend_in_frames
+                    window = @([int]$after.start_frame, ([int]$before.start_frame + [int]$before.source_out_frame - [int]$before.source_in_frame))
+                    seam_cm = [ordered]@{ start_cm = 0.0; end_cm = 0.0 }
+                    pose_gap_cm = [ordered]@{ start = 6.467; start_joint = 'LeftHand'; end = 9.964; end_joint = 'LeftHand' }
+                    velocity_jump_cm_s = [ordered]@{ worst = 61.5; joint = 'LeftHand'; frame = [int]$after.start_frame + 1; sources_worst = 37.5; allowed = 150.0 }
+                    foot_slide = $feet
+                    root = [ordered]@{ bone = 'Hips'; position_gap_cm = [ordered]@{ start = 0.0; end = 0.0 }; heading_gap_deg = [ordered]@{ start = 0.0; end = 0.0 }; velocity_jump_cm_s = 0.0 }
+                    passed = $true; problems = @()
+                }
+            }
+            $placed = @($spans | ForEach-Object { [ordered]@{ id = [string]$_.id; action = [string]$_.action; clip = [string]$_.clip
+                source_in_frame = [int]$_.source_in_frame; source_out_frame = [int]$_.source_out_frame; start_frame = [int]$_.start_frame
+                end_frame = [int]$_.start_frame + [int]$_.source_out_frame - [int]$_.source_in_frame } })
+            $answer = [ordered]@{
+                schema = 'reference-asset-compiler.animation-sequence-receipt.v1'; operation = 'animation-sequence'; contract_version = 1
+                request_id = [string]$request.request_id
+                request = [ordered]@{ path = $source; sha256 = (Get-Sha256 $source) }
+                inputs = [ordered]@{ recipe = [ordered]@{ path = $recipePath; sha256 = (Get-Sha256 $recipePath) } }
+                recipe = [ordered]@{ path = 'recipe.json'; sha256 = (Get-Sha256 $output) }
+                outputs = [ordered]@{ recipe = [ordered]@{ path = $output; sha256 = (Get-Sha256 $output) }; glb = [ordered]@{ path = $assembled; sha256 = (Get-Sha256 $assembled) } }
+                clip = $clipName; rate = [ordered]@{ numerator = $fps; denominator = 1 }; total_frames = $total; duration_s = ($total - 1) / [double]$fps
+                start_frame = 0; root = [string]$request.root; root_motion = $false; retimed = $false
+                spans = $placed; events = $events; transitions = $transitions; passed = $true
+                export = [ordered]@{ glb_roundtrip = [ordered]@{ position_error_cm = 0.0002; passed = $true }; fbx_roundtrip = [ordered]@{ position_error_cm = 0.0002; passed = $true } }
+                skeleton_identity = [ordered]@{ equal = $true; joints = @($recipe.bones).Count; animated_non_joints = @() }
+                human_approved = $false; production_ready = $false; gameplay_tested = $false; stand_in = 'e2e: fixed numbers, not a blend'
+            }
+        }
         else {
             if ($request.schema -ne 'reference-asset-compiler.interaction-request.v1') { Stop-Refused "expected an interaction-request.v1, not $($request.schema)" }
             $recipePath = [string]$request.recipe.path
@@ -475,21 +602,7 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
             $document = $glb.Document
             $document.animations = @($document.animations | Where-Object { $_.name -eq $clip })
             $document.scenes[0].name = "$($document.scenes[0].name) $($request.request_id)"
-            $json = [Text.Encoding]::UTF8.GetBytes(($document | ConvertTo-Json -Depth 100 -Compress))
-            $padding = (4 - ($json.Length % 4)) % 4
-            $remainderStart = 20 + $glb.Length
-            $bytes = $glb.Bytes
-            $result = New-Object byte[] (20 + $json.Length + $padding + $bytes.Length - $remainderStart)
-            [BitConverter]::GetBytes([uint32]0x46546c67).CopyTo($result, 0)
-            [BitConverter]::GetBytes([uint32]2).CopyTo($result, 4)
-            [BitConverter]::GetBytes([uint32]$result.Length).CopyTo($result, 8)
-            [BitConverter]::GetBytes([uint32]($json.Length + $padding)).CopyTo($result, 12)
-            [BitConverter]::GetBytes([uint32]0x4e4f534a).CopyTo($result, 16)
-            $json.CopyTo($result, 20)
-            for ($index = 0; $index -lt $padding; $index++) { $result[20 + $json.Length + $index] = 32 }
-            [Array]::Copy($bytes, $remainderStart, $result, 20 + $json.Length + $padding, $bytes.Length - $remainderStart)
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
-            [IO.File]::WriteAllBytes($output, $result)
+            Write-GlbDocument $output $glb $document
 
             $answer = [ordered]@{
                 schema = 'reference-asset-compiler.interaction-receipt.v1'; operation = 'interaction-candidate'; contract_version = 1

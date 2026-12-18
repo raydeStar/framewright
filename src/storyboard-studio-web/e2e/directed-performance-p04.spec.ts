@@ -11,12 +11,16 @@ import { fileURLToPath } from 'node:url'
  * frame 42 to 60. From the Motion inspector, without any assistant, the artist
  * reads which library actions are available (pivot is not), plans an idle that
  * hands over to a reach, is told which pair of actions breaks the plan, fixes
- * it, and makes a candidate. The stand-in compiler answers with P03's numbers:
- * the library clip slips 311 mm, the candidate holds. The artist rejects it
- * with a note, corrects the anchor by 2 cm, approves attempt 2, and uses it in
- * the performance; the viewer then plays that clip. After a reload the approved
- * clip's bytes are unchanged, and changing the decision is refused. On the
- * tablet every button is tapped.
+ * it, and makes a candidate. The compiler offers animation-sequence, so the
+ * whole plan is assembled into one clip from frame 0 and its hand-over is
+ * measured; the contact is held on that clip. The stand-in compiler answers
+ * with P03's numbers (the library clip slips 311 mm, the candidate holds) and
+ * fixed plausible hand-over numbers. The artist rejects it with a note,
+ * corrects the anchor by 2 cm, approves attempt 2, and uses it in the
+ * performance: the assembled clip plays from frame 0, so grip, knock and
+ * release stay on frames 42, 48 and 60. After a reload the approved clip's
+ * bytes are unchanged, and changing the decision is refused. On the tablet
+ * every button is tapped.
  */
 type ProjectRow = { id: string; name: string; isActive: boolean }
 type Performance = {
@@ -25,8 +29,12 @@ type Performance = {
 }
 type Attempt = {
   id: string; number: number; state: string; decision: string; clipAssetId: string | null; clipContentHash: string | null
-  correctionOf: string | null; usedInRevision: number | null; inputs: { adjustCm: number[]; anchorCm: number[]; clipStartFrame: number }
+  correctionOf: string | null; usedInRevision: number | null; inputs: { adjustCm: number[]; anchorCm: number[]; clip: string; clipStartFrame: number }
+  assembled: boolean; clipName: string | null
+  events: { id: string; frame: number; outputFrame: number | null; covered: boolean }[]
+  sequence: { clip: string; totalFrames: number; transitions: { label: string; startFrame: number; endFrame: number; passed: boolean }[] } | null
 }
+const assembledClip = 'Directed performance'
 
 const fixture = (name: string) => fileURLToPath(new URL(`../../../fixtures/glb/${name}`, import.meta.url))
 const headers = { 'X-Storyboard-Studio': '1' }
@@ -160,11 +168,17 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   await openActor()
   // The library says what each action covers, and which it cannot do.
   await expect(panel.getByTestId('motion-compiler-status')).toContainText('The compiler can make a candidate')
+  await expect(panel.getByTestId('motion-compiler-status')).toContainText('assembling the whole plan into one clip')
+  await expect(panel.getByTestId('motion-compiler-status')).toHaveAttribute('data-assembles', 'true')
   await expect(panel.getByTestId('motion-action-pivot')).toHaveAttribute('data-available', 'false')
   await expect(panel.getByTestId('motion-action-pivot')).toContainText('Unavailable:')
   await expect(panel.getByTestId('motion-action-reach')).toHaveAttribute('data-available', 'true')
   await expect(panel.getByTestId('motion-action-approach')).toContainText('80 cm/s (declared)')
-  await expect(panel.getByTestId('motion-assembly-note')).toContainText('one clip per attempt')
+  await expect(panel.getByTestId('motion-assembly-note')).toContainText('assembles the whole plan into one clip that plays from frame 0')
+  // The first plan it offers starts at frame 0: an idle, then the reach around the hold.
+  await expect(panel.getByTestId('motion-span-action-0')).toHaveValue('idle')
+  await expect(panel.getByTestId('motion-span-start-0')).toHaveValue('0')
+  await expect(panel.getByTestId('motion-span-action-1')).toHaveValue('reach')
   await expect(panel.getByTestId('motion-contact')).toHaveValue('handle')
   await shoot('p04-01-library')
 
@@ -172,7 +186,6 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   await panel.getByTestId('motion-span-action-0').selectOption('idle')
   await panel.getByTestId('motion-span-start-0').fill('0')
   await panel.getByTestId('motion-span-end-0').fill('30')
-  await press(panel.getByTestId('motion-add-span'))
   await panel.getByTestId('motion-span-action-1').selectOption('reach')
   await panel.getByTestId('motion-span-start-1').fill('32')
   await panel.getByTestId('motion-span-end-1').fill('75')
@@ -195,6 +208,7 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   await expect(verdict.getByTestId('motion-transition-1')).toContainText('over 3 frames')
   await expect(verdict.getByTestId('motion-transition-1')).toContainText('declared, not measured')
   await expect(verdict).toContainText('Rear foot plant at frame 82 is outside the plan')
+  await expect(verdict).toContainText("After frame 75 the actor holds the plan's last pose.")
   await shoot('p04-03-valid-plan')
 
   // Make the candidate. The compiler's baseline slips; its candidate holds.
@@ -207,9 +221,27 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   await expect(first.getByTestId('motion-candidate')).toContainText('0.039 mm')
   await expect(first.getByTestId('motion-checks')).toContainText('Only the left hand chain changed.')
   await expect(first.getByTestId('motion-checks')).toContainText('Grip: frame 42 → frame 42')
-  await expect(first.getByTestId('motion-checks')).toContainText('Rear foot plant: frame 82 · Outside the compiled span')
+  await expect(first.getByTestId('motion-checks')).toContainText('Knock: frame 48 → frame 48')
+  await expect(first.getByTestId('motion-checks')).toContainText('Release: frame 60 → frame 60')
+  await expect(first.getByTestId('motion-checks')).toContainText('Rear foot plant: frame 82 · Outside the plan')
+  await expect(first.getByTestId('motion-attempt-inputs')).toContainText(`${assembledClip} from frame 0 · the whole plan in one clip`)
+  // Beside the contact numbers: the hand-over, as the compiler measured it.
+  const handOver = first.getByTestId('motion-sequence').getByTestId('motion-handover-1')
+  await expect(first.getByTestId('motion-sequence')).toHaveAttribute('data-total-frames', '76')
+  await expect(first.getByTestId('motion-sequence')).toContainText('as the compiler measured it, not reviewed')
+  await expect(handOver).toHaveAttribute('data-passed', 'true')
+  await expect(handOver).toContainText('Idle → Reach · frames 27–30')
+  await expect(handOver).toContainText('6.47 cm → 9.96 cm')
+  await expect(handOver).toContainText('61.5 cm/s · LeftHand, frame 28 · the clips reach 37.5, limit 150')
+  await expect(handOver).toContainText('2 planted, slide ≤ 0.0002 cm')
+  await expect(handOver).toContainText('Within tolerance')
+  // It fits the inspector: the hand-over is no wider than its attempt, on the desktop and the tablet.
+  const widths = await first.evaluate(node => ({ attempt: node.clientWidth, content: node.scrollWidth }))
+  expect(widths.content, `attempt content ${widths.content}px in a ${widths.attempt}px attempt`).toBeLessThanOrEqual(widths.attempt)
   const made = (await attempts()).find(item => item.number === 1)!
-  expect(made.inputs.clipStartFrame).toBe(27)
+  expect([made.assembled, made.clipName, made.inputs.clip, made.inputs.clipStartFrame]).toEqual([true, assembledClip, assembledClip, 0])
+  expect(made.events.filter(event => event.covered).map(event => [event.frame, event.outputFrame])).toEqual([[42, 42], [48, 48], [60, 60]])
+  expect(made.sequence).toMatchObject({ clip: assembledClip, totalFrames: 76, transitions: [{ label: 'Idle → Reach', startFrame: 27, endFrame: 30, passed: true }] })
   expect(made.inputs.anchorCm).toEqual([30, 30, 100])
   await shoot('p04-04-candidate-1', first)
 
@@ -233,6 +265,9 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   expect(corrected.correctionOf).toBe(made.id)
   expect(corrected.inputs.adjustCm).toEqual([0, 0, 2])
   expect(corrected.clipContentHash).not.toBe(made.clipContentHash)
+  // A correction is compiled the way its attempt was: the whole plan again.
+  expect([corrected.assembled, corrected.inputs.clipStartFrame]).toEqual([true, 0])
+  await expect(second.getByTestId('motion-sequence')).toBeVisible()
 
   // Approve from the keyboard on the desktop, by touch on the tablet.
   await second.getByTestId('motion-note').fill('The palm holds the handle.')
@@ -246,7 +281,7 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   // Approving binds nothing: the performance is still revision 1, the actor still plays the library clip.
   expect((await (await page.request.get(performanceUrl)).json() as Performance).revision).toBe(1)
   await expect(second.getByTestId('motion-use')).toBeVisible()
-  await expect(second).toContainText('played from frame 0')
+  await expect(second.getByTestId('motion-use-note')).toContainText('played from frame 0, where the compiler placed it: every beat plays on its own frame.')
   await shoot('p04-05-approved', second)
 
   // Use it: a new performance revision whose clip is the approved one.
@@ -255,14 +290,17 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   await expect(page.getByTestId('performance-status')).toHaveText('Revision 2 · saved')
   const performance = await (await page.request.get(performanceUrl)).json() as Performance
   expect(performance.revision).toBe(2)
-  expect(performance.payload.spans[0]).toMatchObject({ clipAssetId: corrected.clipAssetId, clipName: 'Arm raise', startFrame: 0 })
+  expect(performance.payload.spans[0]).toMatchObject({ clipAssetId: corrected.clipAssetId, clipName: assembledClip, sourceIn: 0, startFrame: 0 })
+  // The beats did not move: the clip places them where the performance has them.
+  expect((performance.payload as { events: { id: string; frame: number }[] }).events.map(event => [event.id, event.frame]))
+    .toEqual([['grip', 42], ['knock', 48], ['release', 60], ['plant', 82]])
 
   // The viewer plays the approved clip on the actor.
   const stage = page.getByTestId('scene-stage')
   await expect.poll(async () => {
     const drawn = JSON.parse((await stage.evaluate(node => node.dataset.motion)) ?? '{}') as Record<string, { clip?: string }>
     return drawn[actorId]?.clip
-  }, { timeout: 20_000 }).toBe(`${corrected.clipAssetId}:Arm raise`)
+  }, { timeout: 20_000 }).toBe(`${corrected.clipAssetId}:${assembledClip}`)
   await shoot('p04-06-used', panel)
 
   // Reload: the approved clip and its bytes are what was approved.
@@ -278,7 +316,7 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
   await expect.poll(async () => {
     const drawn = JSON.parse((await stage.evaluate(node => node.dataset.motion)) ?? '{}') as Record<string, { clip?: string }>
     return drawn[actorId]?.clip
-  }, { timeout: 20_000 }).toBe(`${corrected.clipAssetId}:Arm raise`)
+  }, { timeout: 20_000 }).toBe(`${corrected.clipAssetId}:${assembledClip}`)
 
   // A decision is final.
   const change = await page.request.post(`/api/motion-candidates/${corrected.id}/decision`, { headers, data: { decision: 'Rejected', note: 'Changed my mind.' } })

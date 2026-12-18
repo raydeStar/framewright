@@ -33,10 +33,15 @@ public sealed class RealMotionCompilerFactAttribute : FactAttribute
 
 /// <summary>
 /// P04 through the real chain: Framewright's own CompilerGateway, the
-/// compiler's animation-recipe and interaction-candidate stages, Blender in
-/// background mode on the CPU, and the CC0 UAL1 library's Interact clip, on
-/// HALL-010 laid out so its handle converts to P03's anchor. No GPU work, no
-/// network, no provider: a local process on local files, in an isolated data root.
+/// compiler's animation-recipe, animation-sequence and interaction-candidate
+/// stages, Blender in background mode on the CPU, and the CC0 UAL1 library's
+/// Idle_Loop and Interact clips, on HALL-010 laid out so its handle converts to
+/// P03's anchor. The whole plan is assembled into one clip from frame 0, the
+/// palm is held on it, and the approved clip is used, so every beat plays on the
+/// performance's own frame. The compiler must offer animation-sequence: a
+/// compiler without it fails this check rather than passing on the old path.
+/// No GPU work, no network, no provider: a local process on local files, in an
+/// isolated data root.
 /// </summary>
 public sealed class DirectedPerformanceP04RealCompilerTests(ITestOutputHelper output)
 {
@@ -44,7 +49,7 @@ public sealed class DirectedPerformanceP04RealCompilerTests(ITestOutputHelper ou
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     [RealMotionCompilerFact]
-    public async Task TheRealCompilerHoldsHall010sHandleAndRefusesAnUnreachableOne()
+    public async Task TheRealCompilerAssemblesHall010HoldsItsHandleAndTheUsedClipPlaysEveryBeatOnItsFrame()
     {
         string Env(string name) => Environment.GetEnvironmentVariable(name)!.Trim();
         var library = Env("FRAMEWRIGHT_P04_LIBRARY");
@@ -97,6 +102,7 @@ public sealed class DirectedPerformanceP04RealCompilerTests(ITestOutputHelper ou
             var overview = (await client.GetFromJsonAsync<MotionLibraryOverview>("/api/motion-library"))!;
             timings["describe_s"] = Math.Round(watch.Elapsed.TotalSeconds, 2);
             Assert.True(overview.Compiler.Available, overview.Compiler.Unavailable);
+            Assert.True(overview.Compiler.Assembles, overview.Compiler.AssemblyUnavailable);
             Assert.True(overview.Libraries.Single().Available, string.Join(" ", overview.Libraries.Single().Problems));
 
             // The library's own character is the actor; HALL-010 is laid out as in the P03-equivalent backend test.
@@ -153,12 +159,22 @@ public sealed class DirectedPerformanceP04RealCompilerTests(ITestOutputHelper ou
             var first = await Make(null, null, "attempt_1");
             Assert.True(first.State == "Completed", first.Failure ?? first.Refusal);
             Assert.Equal([14.2, 54.3, 127.59], first.Inputs.AnchorCm);
-            Assert.Equal(311.476, first.Baseline!.TangentialDriftMm, 3);
+            // The baseline is the assembled clip before the hold, sampled on the performance's 24 fps
+            // grid: 311.4755 mm, where the single 30 fps span measured 311.4761 mm. It fails either way.
+            Assert.Equal(311.4755, first.Baseline!.TangentialDriftMm, 4);
             Assert.False(first.Baseline.Passed);
             Assert.True(first.Candidate!.TangentialDriftMm < 0.1, $"candidate drift {first.Candidate.TangentialDriftMm} mm");
             Assert.True(first.Candidate.Passed);
             Assert.Equal((true, true, 53), (first.OnlyChainChanged, first.ModelPreserved, first.SkeletonBones));
-            Assert.Equal("Interact", first.ClipName);
+            // One clip from the whole plan, from frame 0, with its one hand-over measured by the compiler.
+            Assert.True(first.Assembled);
+            Assert.Equal((MotionCandidateRequests.AssembledClip, 0, 24), (first.ClipName, first.Inputs.ClipStartFrame, first.Inputs.SampleRate));
+            Assert.Equal((76, "in_place"), (first.Sequence!.TotalFrames, first.Sequence.Root));
+            var handOver = Assert.Single(first.Sequence.Transitions);
+            Assert.Equal((27, 30, true), (handOver.StartFrame, handOver.EndFrame, handOver.Passed));
+            Assert.Equal(4, handOver.Feet.Length);
+            Assert.All(handOver.Feet, foot => Assert.True(foot.Planted && foot.SlideCm < 0.01, $"{foot.Bone} slides {foot.SlideCm} cm"));
+            Assert.Equal(new double?[] { 42, 48, 60 }, first.Events.Where(x => x.Covered).Select(x => x.OutputFrame));
 
             // Rejected, then corrected out of reach: the compiler refuses in its own words.
             using (var reject = await client.PostAsJsonAsync($"/api/motion-candidates/{first.Id}/decision", new DecideMotionCandidateRequest("Rejected", "Check the refusal path next.")))
@@ -171,6 +187,7 @@ public sealed class DirectedPerformanceP04RealCompilerTests(ITestOutputHelper ou
             // Corrected back: a second candidate, approved and used.
             var near = await Make(far.Id, [0, 0, 0], "attempt_3");
             Assert.True(near.State == "Completed", near.Failure ?? near.Refusal);
+            Assert.True(near.Assembled);
             using (var approve = await client.PostAsJsonAsync($"/api/motion-candidates/{near.Id}/decision", new DecideMotionCandidateRequest("Approved", "The palm holds the handle.")))
                 Assert.True(approve.IsSuccessStatusCode, await approve.Content.ReadAsStringAsync());
             var sceneNow = (await client.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!;
@@ -182,7 +199,7 @@ public sealed class DirectedPerformanceP04RealCompilerTests(ITestOutputHelper ou
             // What the binding rules compare: the actor's skeleton and the candidate clip's.
             var actorModel = (await client.GetFromJsonAsync<ModelProfileSummary>($"/api/assets/{figure}/model-profile"))!;
             var candidateModel = (await client.GetFromJsonAsync<ModelProfileSummary>($"/api/assets/{near.ClipAssetId}/model-profile"))!;
-            var candidateClip = candidateModel.Clips!.Single(x => x.Name == "Interact");
+            var candidateClip = candidateModel.Clips!.Single(x => x.Name == MotionCandidateRequests.AssembledClip);
             var actorBones = actorModel.Rig!.Bones.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
             timings["actor_fingerprint"] = actorModel.Rig.Fingerprint;
             timings["candidate_fingerprint"] = candidateModel.Rig!.Fingerprint;
@@ -211,16 +228,22 @@ public sealed class DirectedPerformanceP04RealCompilerTests(ITestOutputHelper ou
                     }
                 }
             }
-            if (!use.IsSuccessStatusCode)
-            {
-                // Refused by the scene's existing binding rules: nothing was written.
-                Assert.Equal(System.Net.HttpStatusCode.BadRequest, use.StatusCode);
-                var after = (await client.GetFromJsonAsync<MotionCandidateSummary>($"/api/motion-candidates/{near.Id}"))!;
-                Assert.Null(after.UsedInRevision);
-                Assert.Equal(sceneNow.Version, (await client.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!.Version);
-                Assert.Equal(1, (await client.GetFromJsonAsync<ScenePerformanceSummary>($"/api/scenes/{sceneId}/instances/{actor}/performance"))!.Revision);
-                output.WriteLine($"use refused: {useBody}; fingerprints {timings["actor_fingerprint"]} / {timings["candidate_fingerprint"]}");
-            }
+            // The approved assembled clip is used: it keeps the actor's skeleton exactly, moves
+            // only its joints, and plays from the performance's frame 0, so grip, knock and
+            // release land on frames 42, 48 and 60.
+            Assert.True(use.IsSuccessStatusCode, $"use refused: {useBody}; fingerprints {timings["actor_fingerprint"]} / {timings["candidate_fingerprint"]}");
+            Assert.Equal(actorModel.Rig.Fingerprint, candidateModel.Rig.Fingerprint);
+            Assert.DoesNotContain(candidateClip.TargetBones, x => !actorBones.Contains(x));
+            var used = (await client.GetFromJsonAsync<MotionCandidateSummary>($"/api/motion-candidates/{near.Id}"))!;
+            Assert.Equal(2, used.UsedInRevision);
+            var bound = (await client.GetFromJsonAsync<ScenePerformanceSummary>($"/api/scenes/{sceneId}/instances/{actor}/performance"))!;
+            var span = Assert.Single(bound.Payload.Spans);
+            Assert.Equal((near.ClipAssetId, MotionCandidateRequests.AssembledClip, 0d, 0), (span.ClipAssetId, span.ClipName, span.SourceIn, span.StartFrame));
+            Assert.Equal([42, 48, 60, 82], bound.Payload.Events.Select(x => x.Frame));
+            Assert.Equal(new double?[] { 42, 48, 60 }, near.Events.Where(x => x.Covered).Select(x => x.OutputFrame));
+            var instance = (await client.GetFromJsonAsync<SceneSummary>($"/api/scenes/{sceneId}"))!.Instances.Single(x => x.Id == actor);
+            Assert.Equal((near.ClipAssetId, MotionCandidateRequests.AssembledClip, 0d), (instance.Clip!.ClipAssetId, instance.Clip.ClipName, instance.Clip.Start));
+            timings["used_revision"] = used.UsedInRevision;
         }
         finally
         {
