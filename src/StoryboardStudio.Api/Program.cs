@@ -122,6 +122,8 @@ builder.Services.AddScoped<BlockoutMotionService>();
 // V01: video destinations with no adapter yet register a profile on their own.
 builder.Services.AddSingleton<IVideoProfileSource, MuseVideo2Profile>();
 builder.Services.AddScoped<VideoPlanningService>();
+builder.Services.AddScoped<VideoGuideExchangeService>();
+builder.Services.AddScoped<H3PacketDiagnosticsService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -792,8 +794,50 @@ app.MapPut("/api/shots/{shotId:guid}/video-choice", async Task<IResult> (
     Guid shotId, SaveShotVideoChoiceRequest request, VideoPlanningService planning, CancellationToken cancellationToken)
     => ToHttpResult(await planning.SaveChoiceAsync(shotId, request, cancellationToken)));
 app.MapPost("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
-    Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, CancellationToken cancellationToken)
-    => ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken)));
+    Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, VideoPlanningService planning, CancellationToken cancellationToken) =>
+{
+    // V01a: a packet is frozen only from the H3 plan the artist reviewed. When
+    // the panel names that plan, planning again must give the very same plan.
+    if (request.PlanDigest is { Length: > 0 } reviewed)
+    {
+        var plans = await planning.PlanAsync(shotId, request.ExpectedShotVersion, request.GuideRenderJobId, request.FirstFrameCandidateId, request.Quality, cancellationToken);
+        if (plans.Value is not { } current) return ToHttpResult(plans);
+        var h3 = current.Plans.SingleOrDefault(plan => plan.ProfileId == ComfyUiBlockoutMotionAdapter.AdapterId);
+        if (h3 is null || !string.Equals(h3.PlanDigest, reviewed, StringComparison.Ordinal))
+            return Results.Conflict(new { error = "The H3 plan changed since you reviewed it. Review the plan again before preparing." });
+    }
+    return ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken));
+});
+// V01a: the manual route. Export guide freezes the pinned take, stills,
+// direction, timing and hashes under a return ID and downloads them as a
+// folder; nothing is uploaded. Import take binds a returned file to that
+// export, refuses a stale one and never makes it current.
+app.MapPost("/api/shots/{shotId:guid}/video-guide-exports", async Task<IResult> (
+    Guid shotId, ExportVideoGuideRequest request, VideoGuideExchangeService exchange, CancellationToken cancellationToken)
+    => ToHttpResult(await exchange.ExportAsync(shotId, request, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/video-guide-exports", async Task<IResult> (
+    Guid shotId, VideoGuideExchangeService exchange, CancellationToken cancellationToken)
+    => ToHttpResult(await exchange.ListAsync(shotId, cancellationToken)));
+app.MapGet("/api/video-guide-exports/{returnId:guid}/download", async Task<IResult> (
+    Guid returnId, VideoGuideExchangeService exchange, CancellationToken cancellationToken) =>
+{
+    var folder = await exchange.DownloadAsync(returnId, cancellationToken);
+    return folder.Kind == RepositoryResultKind.Ok ? Results.File(folder.Value.Zip, "application/zip", folder.Value.FileName) : ToHttpResult(folder);
+});
+app.MapPost("/api/shots/{shotId:guid}/video-guide-exports/{returnId:guid}/takes", async Task<IResult> (
+    HttpContext context, Guid shotId, Guid returnId, VideoGuideExchangeService exchange, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1")
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (!context.Request.HasFormContentType)
+        return Results.BadRequest(new { error = "A multipart returned take is required." });
+    var form = await context.Request.ReadFormAsync(cancellationToken);
+    return ToHttpResult(await exchange.ImportAsync(shotId, returnId, form.Files.GetFile("file"), form["tool"], form["settings"], cancellationToken));
+}).DisableAntiforgery();
+// V01a: what a frozen H3 follow packet would give H3, read offline.
+app.MapGet("/api/shots/{shotId:guid}/video-manifests/{manifestId:guid}/h3-diagnostics", async Task<IResult> (
+    Guid shotId, Guid manifestId, H3PacketDiagnosticsService diagnostics, CancellationToken cancellationToken)
+    => ToHttpResult(await diagnostics.DiagnoseAsync(shotId, manifestId, cancellationToken)));
 // New angle prepares a frozen packet on the target shot and sends nothing;
 // Generate dispatches it through the ordinary preflight and queue.
 app.MapPost("/api/shots/{shotId:guid}/new-angle", async Task<IResult> (

@@ -203,6 +203,11 @@ public sealed class ProductionExportService(
             .OrderBy(x => x.PlanId).ThenBy(x => x.SortOrder).ToListAsync(cancellationToken);
         var sceneShotBindings = (await db.SceneShotBindings.AsNoTracking().ToListAsync(cancellationToken))
             .OrderBy(x => x.CreatedAt).ToArray();
+        // V01a: exported guides and the takes returned against them travel with the project.
+        var videoGuideExports = (await db.VideoGuideExports.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.CreatedAt).ToArray();
+        var videoTakeImports = (await db.VideoTakeImports.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.CreatedAt).ToArray();
         var musicCompositions = (await db.MusicCompositions.AsNoTracking().ToListAsync(cancellationToken))
             .OrderBy(x => x.CreatedAt).ToArray();
         var musicRevisions = (await db.MusicCompositionRevisions.AsNoTracking().ToListAsync(cancellationToken))
@@ -284,6 +289,8 @@ public sealed class ProductionExportService(
             sceneBlockoutPlans,
             sceneBlockoutItems,
             sceneShotBindings,
+            videoGuideExports,
+            videoTakeImports,
             assets = verifiedAssets.Select(x => new PortableAssetRecord(x.Record, x.ArchivePath))
         };
 

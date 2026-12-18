@@ -301,6 +301,23 @@ public sealed class PortableProjectImportService(
             row.ProjectId = projectId; row.SceneId = Required(sceneIds, row.SceneId, "scene");
             row.ShotId = Required(shotIds, row.ShotId, "shot"); row.StillAssetId = Required(assetIds, row.StillAssetId, "still asset");
         }
+        // V01a: an export keeps the return ID printed in its folder (the row gets a
+        // new local id), so a take made from a folder exported before the copy
+        // still finds it. Its frozen manifest and hashes travel unchanged.
+        var exportIds = NewIds(package.VideoGuideExports.Select(x => x.Id));
+        foreach (var row in package.VideoGuideExports)
+        {
+            row.Id = Required(exportIds, row.Id, "guide export"); row.ProjectId = projectId;
+            row.ShotId = Required(shotIds, row.ShotId, "shot"); row.GuideJobId = Required(jobIds, row.GuideJobId, "guide take");
+            row.GuideAssetId = Required(assetIds, row.GuideAssetId, "guide video"); row.GuideBindingId = Required(bindingIds, row.GuideBindingId, "guide binding");
+            row.FilesJson = RemapExportFiles(row.FilesJson, assetIds);
+        }
+        foreach (var row in package.VideoTakeImports)
+        {
+            row.Id = Guid.NewGuid(); row.ProjectId = projectId;
+            row.ShotId = Required(shotIds, row.ShotId, "shot"); row.ExportId = Required(exportIds, row.ExportId, "guide export");
+            row.AssetId = Required(assetIds, row.AssetId, "returned take");
+        }
         foreach (var row in package.MusicCompositions)
         {
             var sourceId = row.Id; row.Id = Required(compositionIds, sourceId, "music composition"); row.ProjectId = projectId;
@@ -339,6 +356,7 @@ public sealed class PortableProjectImportService(
             db.SceneAnnotations.AddRange(package.SceneAnnotations); db.SceneProposals.AddRange(package.SceneProposals);
             db.SceneBlockoutPlans.AddRange(package.SceneBlockoutPlans); db.SceneBlockoutItems.AddRange(package.SceneBlockoutItems);
             db.SceneShotBindings.AddRange(package.SceneShotBindings);
+            db.VideoGuideExports.AddRange(package.VideoGuideExports); db.VideoTakeImports.AddRange(package.VideoTakeImports);
             db.MusicCompositions.AddRange(package.MusicCompositions);
             db.MusicCompositionRevisions.AddRange(package.MusicCompositionRevisions); db.MusicRenders.AddRange(package.MusicRenders);
             db.AuditEvents.Add(new AuditEventRecord
@@ -542,6 +560,15 @@ public sealed class PortableProjectImportService(
     /// workspace. Every referenced identity must therefore belong to the
     /// package and receive the same fresh mapping as its relational row.
     /// </summary>
+    private static string RemapExportFiles(string filesJson, IReadOnlyDictionary<Guid, Guid> assetIds)
+    {
+        var files = System.Text.Json.Nodes.JsonNode.Parse(filesJson)?.AsArray() ?? throw new InvalidDataException("A guide export's file list cannot be read.");
+        foreach (var file in files.OfType<System.Text.Json.Nodes.JsonObject>())
+            if (file["assetId"]?.GetValue<Guid?>() is { } assetId)
+                file["assetId"] = Required(assetIds, assetId, "guide export file");
+        return files.ToJsonString();
+    }
+
     private static string RemapSceneRenderPacket(
         string? requestJson,
         IReadOnlyDictionary<Guid, Guid> bindingIds,
@@ -591,6 +618,7 @@ public sealed class PortableProjectImportService(
             .Concat(package.SceneInstances.Select(x => x.ProjectId)).Concat(package.SceneAnnotations.Select(x => x.ProjectId))
             .Concat(package.SceneProposals.Select(x => x.ProjectId)).Concat(package.SceneBlockoutPlans.Select(x => x.ProjectId))
             .Concat(package.SceneBlockoutItems.Select(x => x.ProjectId)).Concat(package.SceneShotBindings.Select(x => x.ProjectId))
+            .Concat(package.VideoGuideExports.Select(x => x.ProjectId)).Concat(package.VideoTakeImports.Select(x => x.ProjectId))
             .Concat(package.MusicCompositions.Select(x => x.ProjectId)).Concat(package.MusicCompositionRevisions.Select(x => x.ProjectId))
             .Concat(package.MusicRenders.Select(x => x.ProjectId));
         return ids.All(id => id == projectId);
@@ -638,7 +666,7 @@ public sealed class PortableProjectImportService(
            && Present(package.ReferenceVersions) && Present(package.Timeline) && Present(package.VoiceProfiles)
            && Present(package.AssetPlacements) && Present(package.Scenes) && Present(package.SceneInstances)
            && Present(package.SceneAnnotations) && Present(package.SceneProposals) && Present(package.SceneBlockoutPlans)
-           && Present(package.SceneBlockoutItems) && Present(package.SceneShotBindings) && Present(package.MusicCompositions)
+           && Present(package.SceneBlockoutItems) && Present(package.SceneShotBindings) && Present(package.VideoGuideExports) && Present(package.VideoTakeImports) && Present(package.MusicCompositions)
            && Present(package.MusicCompositionRevisions) && Present(package.MusicRenders);
 
     private static bool Present<T>(T[]? rows) where T : class
@@ -705,6 +733,8 @@ public sealed class PortableProjectImportService(
         public SceneBlockoutPlanRecord[] SceneBlockoutPlans { get; set; } = [];
         public SceneBlockoutItemRecord[] SceneBlockoutItems { get; set; } = [];
         public SceneShotBindingRecord[] SceneShotBindings { get; set; } = [];
+        public VideoGuideExportRecord[] VideoGuideExports { get; set; } = [];
+        public VideoTakeImportRecord[] VideoTakeImports { get; set; } = [];
         public PortableAssetRecord[] Assets { get; set; } = [];
     }
 

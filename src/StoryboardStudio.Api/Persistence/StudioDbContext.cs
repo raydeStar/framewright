@@ -47,6 +47,8 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<SceneBlockoutPlanRecord> SceneBlockoutPlans => Set<SceneBlockoutPlanRecord>();
     public DbSet<SceneBlockoutItemRecord> SceneBlockoutItems => Set<SceneBlockoutItemRecord>();
     public DbSet<SceneShotBindingRecord> SceneShotBindings => Set<SceneShotBindingRecord>();
+    public DbSet<VideoGuideExportRecord> VideoGuideExports => Set<VideoGuideExportRecord>();
+    public DbSet<VideoTakeImportRecord> VideoTakeImports => Set<VideoTakeImportRecord>();
     public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -144,6 +146,11 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<SceneShotBindingRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<SceneShotBindingRecord>().HasIndex(x => new { x.SceneId, x.CreatedAt });
         modelBuilder.Entity<SceneShotBindingRecord>().HasIndex(x => new { x.ShotId, x.ShotVersion }).IsUnique();
+        modelBuilder.Entity<VideoGuideExportRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<VideoGuideExportRecord>().HasIndex(x => new { x.ShotId, x.CreatedAt });
+        modelBuilder.Entity<VideoGuideExportRecord>().HasIndex(x => new { x.ProjectId, x.ReturnId }).IsUnique();
+        modelBuilder.Entity<VideoTakeImportRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<VideoTakeImportRecord>().HasIndex(x => new { x.ExportId, x.ContentHash }).IsUnique();
 
         ApplyProjectScope(modelBuilder);
     }
@@ -198,6 +205,8 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<SceneBlockoutPlanRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<SceneBlockoutItemRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<SceneShotBindingRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<VideoGuideExportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<VideoTakeImportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
     }
 
     /// <summary>
@@ -1112,5 +1121,58 @@ public sealed class MusicRenderRecord
     public required string Renderer { get; set; }
     public required string SettingsJson { get; set; }
     public required string ArtifactManifestJson { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// V01a · a guide exported for a tool Framewright has no connection to. Its id
+/// is the return ID an imported take must name. The folder is rebuilt from
+/// these frozen facts and the content store, so it is the same bytes every time.
+/// </summary>
+public sealed class VideoGuideExportRecord
+{
+    public Guid Id { get; set; }
+    /// <summary>The ID printed in the folder. It survives a project copy, which gives the row a new <see cref="Id"/>.</summary>
+    public Guid ReturnId { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public required string ShotCode { get; set; }
+    public int ShotVersion { get; set; }
+    public Guid GuideJobId { get; set; }
+    public Guid GuideAssetId { get; set; }
+    public required string GuideContentHash { get; set; }
+    public Guid GuideBindingId { get; set; }
+    public int FramesPerSecond { get; set; }
+    public int FrameCount { get; set; }
+    public required string Destination { get; set; }
+    public required string Direction { get; set; }
+    /// <summary>The ordered files: path, role, asset, hash and size.</summary>
+    public required string FilesJson { get; set; }
+    public required string ManifestJson { get; set; }
+    public required string ManifestHash { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// V01a · a take made outside Framewright and returned against an export. Its
+/// tool and settings are what the artist typed, never verified; its picture
+/// facts are what the probe read. An import is never current or approved by itself.
+/// </summary>
+public sealed class VideoTakeImportRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public Guid ExportId { get; set; }
+    public Guid AssetId { get; set; }
+    public required string ContentHash { get; set; }
+    public int Attempt { get; set; }
+    public required string Tool { get; set; }
+    public required string Settings { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public double FramesPerSecond { get; set; }
+    public long FrameCount { get; set; }
+    public double DurationSeconds { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }

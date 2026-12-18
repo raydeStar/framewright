@@ -265,7 +265,8 @@ public enum NewAngleZoom { Wide, Medium, Close }
 /// GuideRenderJobId names the blockout take to follow. Without it the shot's
 /// pinned take is used, and a shot with no pin falls back to its newest take.
 /// </summary>
-public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null, Guid? GuideRenderJobId = null);
+/// <param name="PlanDigest">V01a · the H3 plan the artist reviewed; when given, the packet is prepared only if planning now gives the same plan.</param>
+public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null, Guid? GuideRenderJobId = null, string? PlanDigest = null);
 
 /// <summary>The animated blockout take a plan follows: its rate and length as rendered.</summary>
 public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt, string? ContentHash = null, bool Pinned = false);
@@ -342,6 +343,47 @@ public sealed record VideoPlanSummary(
 public sealed record ShotVideoPlansSummary(
     Guid ShotId, int ShotVersion, string IntentDigest, VideoGuideTakeSummary? Guide, bool GuidePinned,
     VideoGuideTakeSummary[] Takes, ShotVideoChoiceSummary? Choice, VideoPlanSummary[] Plans, string? Refusal);
+
+/// <summary>V01a · export a shot's guide for a tool Framewright has no connection to. Nothing is uploaded: the folder is downloaded.</summary>
+public sealed record ExportVideoGuideRequest(int ExpectedShotVersion, string Direction, Guid? GuideRenderJobId = null, string? Destination = null, Guid? FirstFrameCandidateId = null);
+
+/// <summary>One file in an exported guide folder, with its SHA-256.</summary>
+public sealed record VideoGuideExportFileSummary(string Path, string Role, string Sha256, long Bytes);
+
+/// <summary>
+/// A take returned from outside Framewright. Tool and settings are as typed and
+/// unverified; the picture facts are what the probe read. Never current or
+/// approved by itself.
+/// </summary>
+public sealed record VideoTakeImportSummary(
+    Guid Id, Guid ReturnId, Guid AssetId, string ContentUrl, string ContentHash, int Attempt, string Tool, string Settings,
+    int Width, int Height, double FramesPerSecond, long FrameCount, double DurationSeconds, string Origin, string[] Notes,
+    DateTimeOffset CreatedAt, bool Duplicate = false);
+
+/// <summary>An exported guide, its return ID, and the takes imported against it. <paramref name="Stale"/> says why it can no longer take a return.</summary>
+public sealed record VideoGuideExportSummary(
+    Guid ReturnId, Guid ShotId, string ShotCode, int ShotVersion, Guid GuideRenderJobId, string GuideContentHash,
+    int FramesPerSecond, int FrameCount, string Destination, string ManifestHash, VideoGuideExportFileSummary[] Files,
+    string DownloadUrl, string? Stale, VideoTakeImportSummary[] Takes, DateTimeOffset CreatedAt);
+
+public sealed record ShotVideoGuideExportsSummary(Guid ShotId, VideoGuideExportSummary[] Exports);
+
+/// <summary>V01a · one input a frozen H3 follow packet names, checked against the library now.</summary>
+public sealed record H3PacketMediaCheck(string Tag, string Role, Guid AssetId, string ContentHash, bool Present, bool HashMatches);
+
+public sealed record H3PacketCheck(string Name, bool Passed, string Detail);
+
+/// <summary>
+/// V01a · what a frozen H3 follow packet would give H3, read offline: the
+/// guide frames it reads and leaves, the ordered media and tags, the prompt and
+/// workflow hashes, and the guards it would meet. Nothing is sent or changed.
+/// </summary>
+public sealed record H3PacketDiagnosticsSummary(
+    Guid ManifestId, int SchemaVersion, string AdapterId, Guid TakeJobId, string TakeContentHash, int TakeFramesPerSecond, int TakeFrameCount,
+    Guid ReferenceAssetId, string ReferenceContentHash, int ReferenceFrames, bool Reencoded, int ShotFrames, int OutputFrames,
+    int FramesRead, int UnreadFrames, double ReadSeconds, double? UnreadFromSeconds, int? HoldFramesForFullRead, string Coverage,
+    string PromptSha256, string[] PromptTags, H3PacketMediaCheck[] Media, string? WorkflowSha256, int? WorkflowCastSlots,
+    H3PacketCheck[] Checks, bool ProviderCallMade);
 
 /// <summary>
 /// A finished draft of this shot rendered from another still of the same
