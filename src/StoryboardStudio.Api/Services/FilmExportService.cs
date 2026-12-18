@@ -35,6 +35,9 @@ public sealed class FilmExportService(
     public const string WorkType = "Film";
     public const string AdapterId = "framewright-film";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    // What HostedVideoPackets.MayContain looks for, asked of the database so only those packets are read.
+    private static readonly string HostedSectionKey = $"\"{HostedVideoPackets.Section}\"";
+    private static readonly string V01bHostedSectionKey = $"\"{HostedVideoPackets.V01bSection}\"";
 
     private sealed record ShotSource(ShotRecord Shot, FilmShotSource Summary, AssetRecord? Asset);
     private sealed record FilmPacket(
@@ -292,9 +295,19 @@ public sealed class FilmExportService(
         var heads = (await db.CandidateVersions.AsNoTracking().Where(candidate => candidate.IsCurrent)
                 .Select(candidate => new { candidate.ShotId, candidate.SourceManifestId }).ToListAsync(cancellationToken))
             .GroupBy(candidate => candidate.ShotId).ToDictionary(group => group.Key, group => group.First().SourceManifestId);
-        var takes = (await db.Jobs.AsNoTracking()
-                .Where(job => job.WorkType == "Shot" && job.Kind == "Video" && job.State == JobState.Completed.ToString() && job.OutputAssetId != null)
-                .ToListAsync(cancellationToken))
+        var finished = await db.Jobs.AsNoTracking()
+            .Where(job => job.WorkType == "Shot" && job.Kind == "Video" && job.State == JobState.Completed.ToString() && job.OutputAssetId != null)
+            .ToListAsync(cancellationToken);
+        // A hosted take is reviewed beside the shot and never becomes its head,
+        // so it is not one of the shot's own takes: a newer one must not hide
+        // the current take. It is known by its frozen packet, whatever its destination.
+        var finishedManifestIds = finished.Where(job => job.ManifestId is not null).Select(job => job.ManifestId!.Value).Distinct().ToArray();
+        var hosted = (await db.GenerationManifests.AsNoTracking()
+                .Where(manifest => finishedManifestIds.Contains(manifest.Id)
+                    && (manifest.ManifestJson.Contains(HostedSectionKey) || manifest.ManifestJson.Contains(V01bHostedSectionKey)))
+                .Select(manifest => new { manifest.Id, manifest.ManifestJson }).ToListAsync(cancellationToken))
+            .Where(manifest => HostedVideoPackets.Read(manifest.ManifestJson) is not null).Select(manifest => manifest.Id).ToHashSet();
+        var takes = finished.Where(job => job.ManifestId is not { } id || !hosted.Contains(id))
             .GroupBy(job => job.ShotId)
             .ToDictionary(group => group.Key, group => group.OrderByDescending(job => job.CompletedAt ?? job.CreatedAt).First());
         var assetIds = shots.SelectMany(shot => new[] { shot.ProductionVideoAssetId, shot.CurrentAssetId })

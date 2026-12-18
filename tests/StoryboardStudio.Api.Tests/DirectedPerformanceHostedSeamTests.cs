@@ -259,7 +259,7 @@ public sealed partial class DirectedPerformanceHostedSeamTests
     // ---------------------------------------------------------------------
 
     /// <summary>One isolated run: its own data root, the fixture provider, fake media tools, and every HTTP client refused and counted.</summary>
-    private sealed class SeamRun : IDisposable
+    internal sealed class SeamRun : IDisposable
     {
         public string DataRoot { get; } = Path.Combine(Path.GetTempPath(), "framewright-hosted-seam", Guid.NewGuid().ToString("N"));
         public ProviderAttempts Attempts { get; } = new();
@@ -412,6 +412,30 @@ public sealed partial class DirectedPerformanceHostedSeamTests
     }
 
     // ---------------------------------------------------------------------
+
+    /// <summary>
+    /// A finished fixture take beside the hall shot, made through the whole
+    /// hosted route (prepare, consent, approve, run, muted import) with
+    /// nothing leaving the process. Returns its completed job.
+    /// </summary>
+    internal static async Task<JobRecord> HostedTakeAsync(StudioApiFactory factory, HttpClient client, SeamRun run, Hall hall)
+    {
+        (run.Provider.On, run.Provider.KeySaved) = (true, true);
+        var shot = await RenderFromBlockoutTests.ShotAsync(client, hall.ShotId);
+        var plan = (await PlansAsync(client, hall)).Plans.Single(item => item.ProfileId == FixtureDestination.Id);
+        using var prepared = await PrepareAsync(client, hall, shot.Version, plan.PlanDigest);
+        Assert.True(prepared.IsSuccessStatusCode, await prepared.Content.ReadAsStringAsync());
+        var manifest = (await prepared.Content.ReadFromJsonAsync<GenerationManifestSummary>(RenderFromBlockoutTests.WebJson))!;
+        var consent = (await client.GetFromJsonAsync<HostedVideoConsentSummary>($"/api/manifests/{manifest.Id}/hosted-consent", RenderFromBlockoutTests.WebJson))!;
+        using var approved = await GenerateAsync(client, manifest.Id, manifest.ManifestHash, consent.ConsentDigest);
+        Assert.True(approved.StatusCode == HttpStatusCode.Accepted, await approved.Content.ReadAsStringAsync());
+        var jobId = (await approved.Content.ReadFromJsonAsync<JobSummary>(RenderFromBlockoutTests.WebJson))!.Id;
+        await RunJobAsync(factory, jobId);
+        var done = await JobAsync(factory, jobId);
+        Assert.True(done.State == nameof(JobState.Completed), done.Error);
+        Assert.Equal(0, run.Attempts.Count);
+        return done;
+    }
 
     private static async Task<ShotVideoPlansSummary> PlansAsync(HttpClient client, Hall hall)
     {

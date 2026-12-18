@@ -122,6 +122,50 @@ public sealed class FilmExportTests
     }
 
     [Fact]
+    public async Task AHostedTakeThatFinishesLaterNeverShadowsTheShotsOwnTake()
+    {
+        // The hosted take comes from the seam's fixture destination through the whole
+        // hosted route; nothing leaves the process. It is reviewed beside the shot and
+        // never becomes its head, so the film keeps the shot's own current take.
+        using var run = new DirectedPerformanceHostedSeamTests.SeamRun();
+        using var factory = run.Factory();
+        using var client = factory.CreateClient();
+        var project = (await client.GetFromJsonAsync<StudioSnapshot>("/api/studio"))!.Project;
+        var hall = await DirectedPerformanceP00VideoTests.SetUpHallAsync(client);
+        var hosted = await DirectedPerformanceHostedSeamTests.HostedTakeAsync(factory, client, run, hall);
+        // The shot's own Low take, current, which replaces the hall's blockout take as its video.
+        var ordinary = await AssetUploads.VideoAsync(client, "hall-010-low-take.mp4");
+        await AddTakeAsync(factory, project, hall.ShotId, ordinary.Id, "Low", completedAt: hosted.CompletedAt!.Value.AddMinutes(-1));
+
+        // The hosted take is a finished, stored video of this shot, and the newer of the two.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+            var takes = await db.Jobs.IgnoreQueryFilters().AsNoTracking()
+                .Where(job => job.ShotId == hall.ShotId && job.WorkType == "Shot" && job.Kind == "Video" && job.State == nameof(JobState.Completed)).ToListAsync();
+            Assert.Equal(2, takes.Count);
+            Assert.Equal(hosted.Id, takes.MaxBy(job => job.CompletedAt)!.Id);
+            Assert.Equal(nameof(AssetKind.Video), (await db.Assets.IgnoreQueryFilters().SingleAsync(asset => asset.Id == hosted.OutputAssetId)).Kind);
+        }
+
+        var source = Assert.Single((await client.GetFromJsonAsync<FilmExportStatus>("/api/export/film/status"))!.Shots, shot => shot.ShotId == hall.ShotId);
+        Assert.Equal(("Take", ordinary.Id, "Latest Low video take"), (source.Source, source.AssetId, source.Detail));
+
+        // A take V01b froze under its own museVideo section is just as hosted.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            scope.ServiceProvider.GetRequiredService<IProjectScope>().Bind(project.Id);
+            var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+            var manifest = await db.GenerationManifests.IgnoreQueryFilters().SingleAsync(row => row.Id == hosted.ManifestId);
+            Assert.Contains($"\"{HostedVideoPackets.Section}\"", manifest.ManifestJson);
+            manifest.ManifestJson = manifest.ManifestJson.Replace($"\"{HostedVideoPackets.Section}\"", "\"museVideo\"", StringComparison.Ordinal);
+            await db.SaveChangesAsync();
+        }
+        source = Assert.Single((await client.GetFromJsonAsync<FilmExportStatus>("/api/export/film/status"))!.Shots, shot => shot.ShotId == hall.ShotId);
+        Assert.Equal(("Take", ordinary.Id, "Latest Low video take"), (source.Source, source.AssetId, source.Detail));
+    }
+
+    [Fact]
     public async Task RenderingFreezesTheCutAndStoresACheckedFilmInTheLibrary()
     {
         var encoder = new FakeFilmEncoder();
@@ -482,28 +526,34 @@ public sealed class FilmExportTests
         return (productionVideo.Id, takeVideo.Id, still.Id, d.Id);
     }
 
-    /// <summary>A completed take; when current, it becomes the shot's live head as a real completion does.</summary>
-    private static async Task AddTakeAsync(StudioApiFactory factory, ProjectSummary project, Guid shotId, Guid videoId, string quality, bool current = true)
+    /// <summary>A completed review take; when current, it becomes the shot's live head and clears any
+    /// earlier production video, as a real review-quality completion does.</summary>
+    private static async Task AddTakeAsync(StudioApiFactory factory, ProjectSummary project, Guid shotId, Guid videoId, string quality, bool current = true, DateTimeOffset? completedAt = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<IProjectScope>().Bind(project.Id);
         var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
         var shot = await db.Shots.SingleAsync(row => row.Id == shotId);
+        var finished = completedAt ?? DateTimeOffset.UtcNow;
         var manifestId = Guid.NewGuid();
         db.GenerationManifests.Add(new GenerationManifestRecord
         {
             Id = manifestId, ShotId = shotId, ShotCode = shot.Code, ShotVersion = shot.Version, SketchId = Guid.Empty, SketchRevision = 0,
             Route = nameof(GenerationRoute.FastDraft), Purpose = nameof(GenerationPurpose.Video), State = nameof(ManifestState.Completed),
             CreativeBrief = "A take.", AuthoritiesJson = "[]", ConstraintsJson = "[]", ManifestJson = $"{{\"videoQuality\":\"{quality}\"}}",
-            ManifestHash = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"), CreatedAt = DateTimeOffset.UtcNow
+            ManifestHash = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"), CreatedAt = finished
         });
         db.Jobs.Add(new JobRecord
         {
             Id = Guid.NewGuid(), ShotId = shotId, ShotCode = shot.Code, Kind = "Video", WorkType = "Shot", State = nameof(JobState.Completed),
-            Progress = 100, Phase = "Candidate ready for review", Backend = "Test", CreatedAt = DateTimeOffset.UtcNow, CompletedAt = DateTimeOffset.UtcNow,
+            Progress = 100, Phase = "Candidate ready for review", Backend = "Test", CreatedAt = finished, CompletedAt = finished,
             ManifestId = manifestId, AdapterId = "test", OutputAssetId = videoId
         });
-        if (current) (await db.CandidateVersions.SingleAsync(candidate => candidate.ShotId == shotId && candidate.IsCurrent)).SourceManifestId = manifestId;
+        if (current)
+        {
+            (await db.CandidateVersions.SingleAsync(candidate => candidate.ShotId == shotId && candidate.IsCurrent)).SourceManifestId = manifestId;
+            (shot.ProductionVideoJobId, shot.ProductionVideoAssetId) = (null, null);
+        }
         await db.SaveChangesAsync();
     }
 
