@@ -72,8 +72,13 @@ test('a pinned take plans H3, Muse and an image-only destination in one panel, a
       if (request.method() !== 'GET') writes.push(`${request.method()} ${url.pathname}`)
     })
     const plansSeen: PlansRow[] = []
-    page.on('response', async response => {
-      if (response.url().includes(`/api/shots/${hall.shot.id}/video-plans`) && response.ok()) plansSeen.push(await response.json() as PlansRow)
+    // A body is read after its response has arrived, and a reload throws away
+    // the page's responses with any body still being read. Every read is kept,
+    // so the journey can let them finish before the page goes.
+    const reads: Promise<unknown>[] = []
+    page.on('response', response => {
+      if (response.url().includes(`/api/shots/${hall.shot.id}/video-plans`) && response.ok())
+        reads.push(response.json().then(json => plansSeen.push(json as PlansRow)))
     })
 
     await page.getByRole('button', { name: /Open HALL-010,/ }).click()
@@ -184,6 +189,7 @@ test('a pinned take plans H3, Muse and an image-only destination in one panel, a
     await reopenAndCheck()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     // And after the page itself reloads.
+    await Promise.all(reads)
     await page.reload()
     // The studio reopens the shot it was showing; from the board, open it again.
     const opener = page.getByRole('button', { name: /Open HALL-010,/ })
@@ -216,7 +222,9 @@ test('a pinned take plans H3, Muse and an image-only destination in one panel, a
     await expect(dialog.getByRole('combobox', { name: 'End frame' })).toBeVisible()
     await expect(dialog.getByRole('radiogroup', { name: 'Video generation engine' })).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
-    await page.unroute(`**/api/shots/${hall.shot.id}/video-plans*`)
+    // Removed once any answer it is still rewriting is delivered, so none is
+    // cut off when the page closes.
+    await page.unrouteAll({ behavior: 'wait' })
 
     // What the server holds: the reviewed take and Muse, revision 1. The direct API refuses the image-only route.
     const choice = (await (await page.request.get(`/api/shots/${hall.shot.id}/video-choice`)).json()).choice
@@ -232,6 +240,7 @@ test('a pinned take plans H3, Muse and an image-only destination in one panel, a
     expect((await (await page.request.get(`/api/shots/${hall.shot.id}/manifests`)).json() as unknown[]).length).toBe(manifestsBefore)
     expect(writes).toEqual([`PUT /api/shots/${hall.shot.id}/video-choice`])
     expect(foreign, 'The page asked another host').toEqual([])
+    await Promise.all(reads)
     testInfo.annotations.push({ type: 'v01', description: JSON.stringify({ reviewed: reviewed!.jobId, decoy: decoy.jobId, reviewedHash, decoyHash, plansRead: plansSeen.length, writes }) })
     verifyConsole()
   }

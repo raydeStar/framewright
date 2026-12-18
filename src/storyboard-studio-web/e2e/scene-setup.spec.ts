@@ -422,7 +422,6 @@ test('a person stand-in is cast as a character in costume, a card is marked for 
   // The one save the service refuses is logged by the browser itself.
   const verifyConsole = failOnConsoleErrors(page, [/status of 400/])
   const label = `${testInfo.project.name}-${Date.now().toString(36)}`
-  await page.goto('/')
   const authority = async (name: string, category: string) => {
     const response = await page.request.post('/api/references', {
       headers: { 'X-Storyboard-Studio': '1' },
@@ -439,8 +438,11 @@ test('a person stand-in is cast as a character in costume, a card is marked for 
   })
   expect(uploaded.ok()).toBe(true)
   const picture = await uploaded.json() as { id: string; displayName: string }
-  // The new authorities reach the workspace the way any reopen would.
-  await page.reload()
+  // The new authorities reach the workspace the way any opening would. Made
+  // before the page is, so no reload lands while the page is still starting:
+  // WebKit reports every request the outgoing page begins after that as a
+  // browser error.
+  await page.goto('/')
 
   const scene = await newScene(page)
   const objects = page.getByTestId('scene-objects')

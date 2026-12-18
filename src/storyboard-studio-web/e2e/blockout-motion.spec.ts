@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
+import { crc32, deflateSync } from 'node:zlib'
+import { refusedByNavigation } from './navigationRefusals'
 
 /**
  * B09, Follow blockout motion, in the real application. This test server
@@ -16,12 +18,37 @@ const engineId = 'comfyui-h3-blockout-motion'
 
 function failOnConsoleErrors(page: Page, allowed: RegExp[] = []) {
   const errors: string[] = []
+  // Opening the shot again comes while a queued take keeps the page polling,
+  // and WebKit refuses a poll the outgoing page starts. Only that is let by.
+  const refused = refusedByNavigation(page)
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', error => { if (!refused(error)) errors.push(error.message) })
   return () => {
     const unexpected = errors.filter(message => !allowed.some(pattern => pattern.test(message)))
     expect(unexpected, `Browser errors: ${unexpected.join('\n')}`).toEqual([])
   }
+}
+
+/** A real, decodable 1280 × 720 PNG: a figure standing on the quay. */
+function quayDraftPng() {
+  const [width, height] = [1280, 720]
+  const rows = Buffer.alloc((width * 3 + 1) * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const figure = x >= 560 && x < 720 && y >= 220 && y < 580
+      rows.set(figure ? [0xe0, 0xa0, 0x50] : [0x28, 0x40, 0x5a], y * (width * 3 + 1) + 1 + x * 3)
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+    const framed = Buffer.alloc(body.length + 8)
+    framed.writeUInt32BE(data.length, 0); body.copy(framed, 4); framed.writeUInt32BE(crc32(body), body.length + 4)
+    return framed
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
 }
 
 /** A new active project with one shot whose current picture is a real, decodable start draft. */
@@ -31,18 +58,13 @@ async function createShotProject(page: Page, name: string) {
     framesPerSecond: 24, aspectRatio: '16:9', deliveryWidth: 1920, deliveryHeight: 1080,
   } })).json()
   await page.request.post(`/api/projects/${created.id}/activate`)
-  await page.goto('/')
-  // Drawn and uploaded by the page itself.
-  const imageId = await page.evaluate(async () => {
-    const canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720
-    const context = canvas.getContext('2d')!
-    context.fillStyle = '#28405a'; context.fillRect(0, 0, 1280, 720)
-    context.fillStyle = '#e0a050'; context.fillRect(560, 220, 160, 360)
-    const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!), 'image/png'))
-    const form = new FormData(); form.append('file', blob, 'quay-draft.png')
-    const response = await fetch('/api/assets/images', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: form })
-    return (await response.json()).id as string
-  })
+  // Made without opening the studio, so the journey opens it once, on a
+  // project already holding the shot. Opening it here and again straight
+  // after left WebKit refusing what the first page was still starting.
+  const uploaded = await page.request.post('/api/assets/images', { headers: { 'X-Storyboard-Studio': '1' },
+    multipart: { file: { name: 'quay-draft.png', mimeType: 'image/png', buffer: quayDraftPng() } } })
+  expect(uploaded.ok()).toBe(true)
+  const imageId = (await uploaded.json()).id as string
   const shot = await (await page.request.post('/api/shots', { data: {
     code: 'SH-090', title: 'Turn to the harbour', description: 'The pilot on the quay turns toward the harbour.', durationFrames: 48,
     camera: 'Slow push in', action: 'Turns toward the water.', referenceIds: [], constraints: [], initialImageAssetId: imageId,
@@ -64,7 +86,7 @@ test('generate video offers to follow the blockout take only once it is on, says
   const name = `Follow motion ${testInfo.project.name} ${Date.now()}`
   try {
     const { shot } = await createShotProject(page, name)
-    await page.reload()
+    await page.goto('/')
     await page.getByRole('button', { name: /Open SH-090,/ }).click()
     const generate = page.getByRole('button', { name: 'Generate video from this image' })
     const dialog = page.getByRole('dialog', { name: `Generate ${shot.code} video` })
@@ -253,6 +275,10 @@ test('promoting a reviewed take asks the engine that made it for Max: the follow
     expect(await promoteTo()).toEqual([{ path: `/api/shots/${shot.id}/video-jobs/${take.id}/promote`, expectedShotVersion: shot.version, adapterId: 'comfyui-h3-video' }])
     verifyConsole()
   } finally {
+    // The queued take keeps the page polling the snapshot, so a stand-in may
+    // still be reading one when the test ends. Closing the page under it
+    // disposes the response it is reading; let it finish first.
+    await page.unrouteAll({ behavior: 'wait' })
     await restoreProject(page, original.id, name)
   }
 })
