@@ -1849,7 +1849,7 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 }
 @media (max-width: 860px) {
   .workspace-assets .workspace-host { overflow: auto; }
-  .asset-workspace { height: auto; min-height: 100%; grid-template-rows: auto auto; }
+  .asset-workspace { height: auto; min-height: 100%; grid-template-rows: auto 1fr; }
   .asset-hero { display: grid; grid-template-columns: minmax(0, 1fr); align-items: flex-start; padding: 20px 18px 16px; }
   .asset-hero-actions { flex-direction: row; }
   .asset-hero-actions button { min-height: 44px; }
