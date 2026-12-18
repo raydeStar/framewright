@@ -2417,6 +2417,13 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .motion-attempt[data-decision="Rejected"]{opacity:.85}
 .motion-compare tr[data-passed="false"] td:last-child{color:#e8c27a}
 .motion-compare tr[data-passed="true"] td:last-child{color:#7fbf8e}
+/* P04 · the hand-overs of an assembled clip, two columns so they wrap inside the inspector. */
+.motion-handover{width:100%;margin:0 0 6px;border-collapse:collapse;table-layout:fixed;font-size:var(--text-2xs)}
+.motion-handover caption{padding:0 4px 4px;font-weight:650;text-align:left}
+.motion-handover th{width:34%;padding:2px 4px;color:var(--quiet);font-weight:650;text-align:left;vertical-align:top}
+.motion-handover td{padding:2px 4px;overflow-wrap:anywhere}
+.motion-handover[data-passed="true"] tr:last-child td{color:#7fbf8e}
+.motion-handover[data-passed="false"] tr:last-child td{color:#e8c27a}
 .motion-decide textarea{width:100%;min-height:52px}
 .motion-correct{margin:6px 0;padding:8px;border:1px solid var(--line);border-radius:8px}
 .motion-attempt button{min-height:40px}
