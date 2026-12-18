@@ -393,7 +393,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | P01 · Framewright | P00 | Align root, seam, STEP and time sampling. Compute moving actor placement for blocking. Check skeleton identity for new cross-model bindings. | Browser, server and exact-frame capture agree on transforms. Reopen a legacy scene. | `CONTRACT_VERIFIED` 2026-12-17 · versioned scene motion, shared golden vectors and a scene evaluation path; browser, server and still capture agree at 0 mm; legacy scenes reopen as drawn. See [P01 results](#p01-results--one-character-moves-the-same-way-everywhere). No human or live evidence. |
 | V01 · Framewright | P00 | Select a pinned existing guide. Show read-only plans for H3, Muse and an incompatible profile in the same video panel. | No uploads. Change destination, save, reopen and preserve source identity. Direct API rejects incompatible modes. | `CONTRACT_VERIFIED` 2026-12-17 · a shot pins its guide take; H3, Muse (planning only) and an image-only route are planned from one source with no provider call; the choice survives reopen, restart, upgrade and packages; incompatible modes are refused. See [V01 results](#v01-results--a-pinned-guide-and-read-only-destination-plans). No human or live evidence. |
 | V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | `CONTRACT_VERIFIED` 2026-12-17 · a shot exports its pinned guide as a hashed folder for an outside tool and imports the returned take against its return ID; probed facts, same-bytes dedupe, stale exports refuse returns; the HALL-010 version 4 follow packet is a golden regression and H3 diagnostics run offline. See [V01a results](#v01a-results--guide-export-returned-takes-and-h3-diagnostics). No live H3 experiment or human evidence. |
-| V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | `CONTRACT_VERIFIED` 2026-12-17 · Meta Muse Video 2 behind two switches (off by default) and a server-side DPAPI key slot; the frozen packet carries no seed or local paths; every file, the estimate and the notices are shown before an explicit Upload and generate; owned jobs persist each stage and a restart reconnects instead of resubmitting; takes import muted, unpromoted and stale-aware. The whole protocol runs against a loopback stand-in. Live 5 s edit: not required. The artist decided on 2026-12-18 that no Meta or other paid-provider test is needed, because the route is judged by the provider-neutral contract. Meta's endpoints, price and limits remain this goal's unverified assumptions, so the route stays off by default. See [V01b results](#v01b-results--meta-muse-video-2-on-a-mocked-protocol). |
+| V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | `CONTRACT_VERIFIED` 2026-12-17 · Meta Muse Video 2 behind two switches (off by default) and a server-side DPAPI key slot; the frozen packet carries no seed or local paths; every file, the estimate and the notices are shown before an explicit Upload and generate; owned jobs persist each stage and a restart reconnects instead of resubmitting; takes import muted, unpromoted and stale-aware. The whole protocol runs against a loopback stand-in. Live 5 s edit: not required. The artist decided on 2026-12-18 that no Meta or other paid-provider test is needed, because the route is judged by the provider-neutral contract. Meta's endpoints, price and limits remain this goal's unverified assumptions, so the route stays off by default. See [V01b results](#v01b-results--meta-muse-video-2-on-a-mocked-protocol). **Provider-neutral since 2026-12-18:** the hosted route is one destination-neutral runner with Meta as its first destination; a test-only destination passes the whole flow with Meta unregistered. See [V01b follow-up](#v01b-follow-up--one-hosted-route-for-any-destination). |
 | G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-g01`): one CC0 clip set traced through native authoring, reopened GLB and FBX, and an isolated Unreal 5.8.4 sandbox after a fresh reload; every pose within 1 mm (worst 0.263 mm). Captured failures: no root motion in Unreal (fixed on the P04 RAC branch), a reference pose taken from Idle_Loop frame 0 (open), events only as sync markers, a takeoff marker one tick late. Turn and cancel are a labelled simulation. See [G01 results](#g01-results--consumer-baseline). No cooked, rendered or human evidence. |
 | P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | `CONTRACT_VERIFIED` 2026-12-17 · an actor's clip becomes a performance (`framewright.performance/1`, migration v33): one clip span, named beats, a held handle contact pinned to a prop and its model, an independent cast and five locks, written only by Save as immutable revisions. A beat change and its undo are new revisions. A stale write is refused, and a replayed one is answered once. Locks guard both the performance and the scene. It survives restart, upgrade and a working package, and works by hand in both browsers. All 53 deliberate defects were caught. See [P02 results](#p02-results--an-actors-performance-saved-as-revisions). No human or live evidence. |
 | P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-p03`): stage `interaction-candidate` holds HALL-010's left palm on the door handle from grip to release; drift 311.5 mm and penetration 19.5 mm (baseline, fails) fall to 0.039 mm and 0.042 mm, about the same in the reopened GLB and FBX; only the arm chain changes and mesh and bind are unchanged; an unreachable anchor is refused with distances. See [P03 results](#p03-results--one-interaction-candidate). No human evidence. |
@@ -1026,6 +1026,56 @@ Each break was applied to the rebased server source (`856512a`'s code), built (n
 - **Promotion.** A Muse take is reviewed beside the shot. Promoting it to the shot's current video, or to Max, is deliberately not offered here.
 - **Physical checks.** No physical stylus or human visual acceptance was run. The screenshots in `test-results` are AI-inspected only.
 - **Docs and goal ledger.** No docs were edited in the branch; this ledger lives in scratch for the coordinator to fold into the goal ledger.
+
+### V01b follow-up · one hosted route for any destination
+
+Recorded on 18 December 2026, after the artist's decision that video
+destinations should be interchangeable ("h3, ltx, muse video, google veo ...
+it should all be kinda same same"). Built in its own session and clone
+(`feat/hosted-video-neutral`, `bd545c1` server and backend tests, `7d6b387`
+web and the V01b journey, from `f29e0bf`), then merged into the integration
+branch. Offline throughout: no credentials, provider, ComfyUI or GPU.
+
+**What changed.**
+- A hosted destination is an `IHostedVideoDestination`: its profile, its
+  wording, whether it is ready, its own tags and prompt, which video ids it
+  owns, and a session that uploads, submits, polls and fetches. It is
+  registered with `AddHostedVideoDestination<T>()`.
+- One shared runner, `HostedVideoAdapter<T>`, keeps every V01b guard for every
+  destination: approval bound to the reviewed digest; owned jobs that save each
+  stage; a restart reconnects without resending; a send with no answer fails as
+  "may have received it" rather than being resent; a size limit on downloads;
+  takes imported muted, unpromoted and stale-aware.
+- Routes take the profile id: `POST /api/shots/{id}/hosted-video/{profileId}`
+  and `GET /api/shots/{id}/hosted-takes`. The older `/muse-video` and
+  `/muse-takes` routes still work, for Meta only.
+- New packets are saved under `hostedVideo`; V01b's `museVideo` packets are
+  still read as hosted.
+- Meta Muse Video 2 is the first destination, still off by default, with its
+  encrypted key slot. No new provider was added.
+- The panel is now "Hosted takes", names each take's destination, and decides
+  what is hosted from the engine list rather than Meta's id.
+
+**The seam proof.** A test-only destination, with Meta not registered at all,
+goes through plan, prepare, consent, approve, submit, a restart mid-poll,
+reconnect without resending, and a muted, unpromoted import
+(`DirectedPerformanceHostedSeamTests`).
+
+| Check (on `7d6b387`) | Result |
+| --- | --- |
+| Full backend suite | 732 passed, 1 skipped (P04's opt-in real compiler). A first run had 21 failures from the session's own offline proxy blocking 127.0.0.1; with `NO_PROXY` set they pass |
+| V01, V01a and V01b backend tests | 31 of 31, with mechanical edits only; the new seam tests 4 of 4 |
+| `npm run check` | pass, 227 unit tests |
+| Release build `--warnaserror` | 0 errors |
+| Release audit | passed |
+| V01, V01a and V01b journeys, desktop and iPad | 6 of 6. Desktop V01 failed once on a page reload while it looked for the Follow box, then passed 4 of 4 |
+| Sabotage | 15 of 15 caught. Two were missed at first (a hosted engine accepting an ordinary packet, and the runner's own approval check); in both the approval check still stopped any upload, and seam tests now pin each one |
+
+The checks after the merge are in [Integration branch checks](#integration-branch-checks--18-december-2026)
+and in the merge record below it. Not proven: any real destination. Meta, LTX,
+Veo or another hosted tool still needs its own adapter, its terms and the
+artist's go-ahead for a live call; the manual export and import of V01a remains
+the no-adapter route for any of them.
 
 ### P02 results · an actor's performance, saved as revisions
 

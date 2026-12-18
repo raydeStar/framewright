@@ -1,5 +1,25 @@
 # Framewright implementation handoff
 
+## One hosted route for any destination (V01b follow-up, 2026-12-18)
+
+- **Contract.** A hosted video destination implements `IHostedVideoDestination`
+  (profile, wording, readiness, tags and prompt, owned video ids, and a session
+  that uploads, submits, polls and fetches) and is registered with
+  `AddHostedVideoDestination<T>()`. `HostedVideoAdapter<T>` is the one runner:
+  approval bound to the reviewed digest, owned jobs saved at each stage,
+  reconnect after a restart without resending, "may have received it" instead
+  of a blind resend, a download size limit, and muted, unpromoted, stale-aware
+  imports.
+- **Routes.** `POST /api/shots/{id}/hosted-video/{profileId}` and
+  `GET /api/shots/{id}/hosted-takes`. `/muse-video` and `/muse-takes` remain for
+  Meta. Packets save under `hostedVideo`; older `museVideo` packets still read.
+- **Meta** is the first destination, off by default, key slot unchanged.
+- **Adding a destination** means a new `IHostedVideoDestination` and a profile,
+  not a new route or panel. `DirectedPerformanceHostedSeamTests` shows a
+  test-only destination through the whole flow with Meta unregistered.
+- **Not proven:** any live hosted call; each real destination needs its terms
+  and the artist's go-ahead.
+
 ## Motion packages for game engines (G02, 2026-12-18)
 
 An approved P04 motion candidate can be exported as a
