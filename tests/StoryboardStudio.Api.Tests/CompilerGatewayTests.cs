@@ -62,6 +62,57 @@ public sealed class CompilerGatewayTests
         return new CompilerGateway(configuration, TimeProvider.System, new FixedBlenderLocator(blender));
     }
 
+    /// <summary>
+    /// A stand-in that writes each command line it is given to a log, then waits
+    /// until the test releases it, so the test decides when an answer arrives
+    /// rather than racing a clock.
+    /// </summary>
+    private static (StubCompiler Compiler, string Log, string Release) HeldStub()
+    {
+        var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"rac-held-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var log = System.IO.Path.Combine(root, "calls.log");
+        var release = System.IO.Path.Combine(root, "release");
+        var compiler = Stub(
+            $"echo %1 %2>> \"{log}\"",
+            ":held",
+            $"if not exist \"{release}\" (ping -n 2 -w 100 127.0.0.1 >nul & goto held)",
+            "if \"%1\"==\"--version\" (echo rac 9.9.9& exit /b 0)",
+            "echo {\"ok\": true, \"stages\": [{\"stage\": \"browser-payload\", \"available\": true}]}");
+        return (compiler, log, release);
+    }
+
+    [Fact]
+    public async Task QuestionsAskedTogetherShareOneAnswerAndTheNextQuestionAsksAgain()
+    {
+        var (compiler, log, release) = HeldStub();
+        using (compiler)
+        {
+            var gateway = Gateway(("Executable", compiler.Path));
+            using var impatient = new CancellationTokenSource();
+
+            // Four parts of the page ask at once while the compiler is still answering.
+            var asked = Enumerable.Range(0, 4).Select(_ => gateway.DescribeAsync(CancellationToken.None)).ToArray();
+            var givesUp = gateway.DescribeAsync(impatient.Token);
+            impatient.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => givesUp);
+            Assert.All(asked, question => Assert.False(question.IsCompleted));
+
+            File.WriteAllText(release, "");
+            var answers = await Task.WhenAll(asked);
+
+            // One caller giving up did not stop the others, and they all got the same answer.
+            Assert.All(answers, answer => Assert.True(answer.CanRun("browser-payload")));
+            Assert.All(answers, answer => Assert.Same(answers[0], answer));
+            Assert.Equal(["run-stage --list", "--version"], File.ReadAllLines(log).Select(line => line.Trim()));
+
+            // Nothing is kept once the answer arrives: the next question starts the compiler again.
+            await gateway.DescribeAsync(CancellationToken.None);
+            Assert.Equal(2, File.ReadAllLines(log).Count(line => line.Trim() == "run-stage --list"));
+        }
+        Directory.Delete(System.IO.Path.GetDirectoryName(log)!, recursive: true);
+    }
+
     [Fact]
     public async Task ACompilerThatIsNotInstalledIsNamedAsMissingRatherThanAsBroken()
     {

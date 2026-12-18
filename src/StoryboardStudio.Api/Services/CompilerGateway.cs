@@ -174,8 +174,32 @@ public sealed class CompilerGateway(
         }
     }
 
-    public async Task<CompilerCapabilities> DescribeAsync(CancellationToken cancellationToken)
+    private readonly Lock describeGate = new();
+    private Task<CompilerCapabilities>? describing;
+
+    /// <summary>
+    /// Opening a model asks the compiler what it can do from several places at
+    /// once, and each question started the compiler twice. Questions asked while
+    /// an answer is on its way now share that one answer. Nothing is kept after it
+    /// arrives: the next question starts the compiler afresh, so an update to the
+    /// compiler or its settings is seen as soon as it would have been before.
+    /// </summary>
+    public Task<CompilerCapabilities> DescribeAsync(CancellationToken cancellationToken)
     {
+        Task<CompilerCapabilities> answer;
+        lock (describeGate)
+        {
+            if (describing is null || describing.IsCompleted) describing = Task.Run(DescribeOnceAsync);
+            answer = describing;
+        }
+        // The shared run belongs to no one caller, so one caller giving up stops
+        // only its own wait. The run itself is bounded by its process timeouts.
+        return answer.WaitAsync(cancellationToken);
+    }
+
+    private async Task<CompilerCapabilities> DescribeOnceAsync()
+    {
+        var cancellationToken = CancellationToken.None;
         var blender = await blenderLocator.LocateAsync(cancellationToken);
         var arguments = new List<string> { "run-stage", "--list" };
         AddLocations(arguments, blender);
