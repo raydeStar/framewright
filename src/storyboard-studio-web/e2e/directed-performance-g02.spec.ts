@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
  */
 type ProjectRow = { id: string; name: string; isActive: boolean }
 type Performance = { revision: number; payload: Record<string, unknown> & { spans: Record<string, unknown>[] } }
-type Attempt = { id: string; number: number; state: string; decision: string; clipContentHash: string | null }
+type Attempt = { id: string; number: number; state: string; decision: string; clipContentHash: string | null; assembled?: boolean }
 type MotionPackage = {
   id: string; revision: number; state: string; packageId: string; clipId: string; clipName: string; manifestSha256: string | null
   files: { path: string; sha256: string; bytes: number }[]; events: { name: string; kind: string; numerator: number; denominator: number }[]
@@ -149,6 +149,13 @@ test('G02 · an approved motion candidate is exported as a versioned game-engine
   expect(made.ok(), await made.text()).toBe(true)
   const attemptId = (await made.json() as Attempt).id
   await expect.poll(async () => (await (await page.request.get(`/api/motion-candidates/${attemptId}`)).json() as Attempt).state, { timeout: 60_000 }).toBe('Completed')
+  // The stand-in offers animation-sequence unless FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE is set. Assembled, the clip is the
+  // whole plan from frame 0, so the beats sit on the performance's own times (frames 42, 48 and 60 at 24 fps);
+  // otherwise the clip is the reach span from frame 27 and they sit 27 frames earlier in it.
+  const assembled = ((await (await page.request.get(`/api/motion-candidates/${attemptId}`)).json()) as Attempt).assembled === true
+  expect(assembled).toBe(!process.env.FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE)
+  const at = assembled ? { grip: '7/4 s', knock: '2 s', release: '5/2 s' } : { grip: '5/8 s', knock: '7/8 s', release: '11/8 s' }
+  const defaultClip = assembled ? 'Directed_performance_A1' : 'Arm_raise_A1'
 
   // Everything the browser is told about packages, kept to check it names no server folder.
   const told: string[] = []
@@ -201,12 +208,12 @@ test('G02 · an approved motion candidate is exported as a versioned game-engine
   await expect(panel.getByTestId('motion-package-status')).toContainText('framewright.motion-package/1')
   await expect(panel.getByTestId('motion-package-status')).toContainText('LeftHandIKAlpha')
   await expect(panel.getByTestId('motion-package-form')).toContainText('framewright-figure · MIT')
-  await expect(panel.getByTestId('motion-package-clip-name')).toHaveValue('Arm_raise_A1')
-  await expect(panel.getByTestId('motion-package-event-grip')).toContainText('5/8 s')
+  await expect(panel.getByTestId('motion-package-clip-name')).toHaveValue(defaultClip)
+  await expect(panel.getByTestId('motion-package-event-grip')).toContainText(at.grip)
   await expect(panel.getByTestId('motion-package-kind-grip')).toHaveAttribute('data-kind', 'contact_open')
-  await expect(panel.getByTestId('motion-package-event-knock')).toContainText('7/8 s')
+  await expect(panel.getByTestId('motion-package-event-knock')).toContainText(at.knock)
   await expect(panel.getByTestId('motion-package-kind-knock')).toHaveValue('gameplay')
-  await expect(panel.getByTestId('motion-package-event-release')).toContainText('11/8 s')
+  await expect(panel.getByTestId('motion-package-event-release')).toContainText(at.release)
   await expect(panel.getByTestId('motion-package-kind-release')).toHaveAttribute('data-kind', 'contact_close')
   await expect(panel.getByTestId('motion-package-event-plant')).toHaveCount(0)
   await shoot('g02-02-ready')
@@ -224,7 +231,7 @@ test('G02 · an approved motion candidate is exported as a versioned game-engine
   const first = panel.getByTestId('motion-package-1')
   await expect(first).toHaveAttribute('data-state', 'Completed', { timeout: 60_000 })
   await expect(first.getByTestId('motion-package-state')).toHaveText('Packaged and verified')
-  await expect(first).toContainText('grip: Contact opens at 5/8 s · knock: Audio at 7/8 s · release: Contact closes at 11/8 s')
+  await expect(first).toContainText(`grip: Contact opens at ${at.grip} · knock: Audio at ${at.knock} · release: Contact closes at ${at.release}`)
   await expect(first.getByTestId('motion-package-manifest')).toContainText('10 files')
   const manifest1 = (await first.getAttribute('data-manifest'))!
   expect(manifest1).toMatch(/^[0-9a-f]{64}$/)
@@ -244,7 +251,7 @@ test('G02 · an approved motion candidate is exported as a versioned game-engine
   await press(panel.getByTestId('motion-package-export'))
   const second = panel.getByTestId('motion-package-2')
   await expect(second).toHaveAttribute('data-state', 'Completed', { timeout: 60_000 })
-  await expect(second).toContainText('knock: Effects at 7/8 s')
+  await expect(second).toContainText(`knock: Effects at ${at.knock}`)
   const manifest2 = (await second.getAttribute('data-manifest'))!
   expect(manifest2).not.toBe(manifest1)
   await expect(first).toHaveAttribute('data-manifest', manifest1)
