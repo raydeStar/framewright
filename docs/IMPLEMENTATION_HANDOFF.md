@@ -1,5 +1,79 @@
 # Framewright implementation handoff
 
+## Continuous performance: one assembled clip from the whole plan (P04, 2026-12-18)
+
+- **What changed.** A motion candidate used to compile only the span that
+  held the contact. Used, that clip played from frame 0, so on HALL-010 every
+  beat landed 27 frames early and nothing outside the reach moved. When the
+  compiler offers RAC's `animation-sequence` stage (reading
+  `animation-sequence-request.v1`), an attempt now compiles the whole checked
+  plan into one clip, "Directed performance", which plays from performance
+  frame 0 with every beat on its own frame.
+- **Chain.** The attempt runs three stages:
+  - `animation-recipe` binds every distinct clip of the plan at the
+    performance's rate (not the library's sample rate), with no events;
+  - `animation-sequence` places each span from frame 0, blends each overlap
+    and measures every hand-over;
+  - `interaction-candidate` holds the contact on the assembled clip at
+    `clip_start_frame` 0.
+
+  The sequence request sends each beat in the source seconds of the span that
+  plays it (when spans overlap, the incoming one), `root_driven` when any span
+  declares travel (otherwise `in_place`), and the rig's feet for measuring.
+  All three requests are frozen under the attempt's directory before dispatch.
+- **Plans.** Assembling adds two rules: the plan starts at frame 0 (an Idle
+  can fill the wait), and every span starts on a whole source frame. In both
+  modes no frame may blend three actions. Beats outside the plan are noted,
+  and after the last span the actor holds the plan's last pose.
+- **Validation.** The sequence receipt is checked before the contact is
+  asked for, again at delivery and on adoption after a restart:
+  - schema, operation, version and request id;
+  - the request, input recipe and output recipe hashes;
+  - the rate, with no retiming, and start frame 0;
+  - the total frames, and every span placed;
+  - every beat on its own frame;
+  - the skeleton kept exactly, with no animated non-joints;
+  - the GLB and FBX round trips;
+  - one passed hand-over per pair, and the overall pass;
+  - `human_approved` false.
+
+  A failed check stops the attempt with nothing imported. A compiler refusal
+  is stored in its own words.
+- **Review.** The Motion candidate panel shows each hand-over under the
+  contact numbers, labelled as measured and not reviewed: the pose gap at the
+  blend's start and end, the worst velocity jump beside what the source clips
+  reach on their own and the limit, the feet planted in both and their slide,
+  the root gap and heading, and the verdict. Use binds the assembled clip from
+  frame 0. Approve, reject, one correction and idempotent Use are unchanged. A
+  correction keeps its attempt's mode, and a correction of an assembled
+  attempt is refused (503) when the compiler can no longer assemble.
+- **Without the stage.** The compiler is feature-detected. A compiler without
+  `animation-sequence`, or with one that is unavailable or reads another
+  version, gets the old single-span attempt. The panel says why ("This
+  compiler has no animation-sequence stage, so it cannot assemble the whole
+  plan."), followed by the old note.
+- **Storage.** There is no migration. The new frozen and result fields are
+  optional members of the JSON text columns, and attempts recorded before
+  this change read as the single-span attempts they were.
+- **E2E stand-in.** `scripts/e2e-compiler-stub.ps1` answers
+  `animation-sequence` with fixed plausible numbers from the UAL1 chain
+  proof. `FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE=1` leaves the stage out;
+  `FRAMEWRIGHT_E2E_RAC_REFUSE_SEQUENCE=1` refuses it. The fallback journey
+  `e2e/directed-performance-p04-fallback.spec.ts` is opt-in.
+- **Real compiler.** The opt-in fact
+  `DirectedPerformanceP04RealCompilerTests` (`FRAMEWRIGHT_P04_*`) needs a RAC
+  build with `animation-sequence` (branch
+  `feat/directed-performance-sequence`, from `e778a48`). It now requires a
+  successful Use: the candidate keeps the actor's skeleton fingerprint, and
+  grip, knock and release play on frames 42, 48 and 60. This was the
+  previous entry's "not proven" item; it passed with CC0 UAL1 on Blender 5.3
+  CPU.
+- **Not proven:**
+  - human review of any assembled motion;
+  - `root_driven` travel, and spans that start into their clips, against the
+    real compiler (unit-tested only);
+  - the stand-in's hand-over numbers, which are fixed, not measured.
+
 ## Motion candidates from a cleared library (P04, 2026-12-18)
 
 - **Action library.** Nine actions (idle, approach, stop, look, reach, grip,
