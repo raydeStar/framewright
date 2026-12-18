@@ -253,6 +253,10 @@ test('promoting a reviewed take asks the engine that made it for Max: the follow
     expect(await promoteTo()).toEqual([{ path: `/api/shots/${shot.id}/video-jobs/${take.id}/promote`, expectedShotVersion: shot.version, adapterId: 'comfyui-h3-video' }])
     verifyConsole()
   } finally {
+    // The queued take keeps the page polling the snapshot, so a stand-in may
+    // still be reading one when the test ends. Closing the page under it
+    // disposes the response it is reading; let it finish first.
+    await page.unrouteAll({ behavior: 'wait' })
     await restoreProject(page, original.id, name)
   }
 })

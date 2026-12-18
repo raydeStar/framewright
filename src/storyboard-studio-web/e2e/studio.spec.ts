@@ -635,6 +635,10 @@ test('long-running image jobs own the frame with durable progress', async ({ pag
   await expect(page.getByText(/can take several minutes/i)).toBeVisible()
   await expect(page.getByRole('progressbar', { name: 'Final still progress' })).toHaveAttribute('aria-valuenow', '42')
   verifyConsole()
+  // The running job keeps the page asking for the snapshot, so the stand-in
+  // may still be reading one as the journey ends; closing the page under it
+  // disposes the answer it is reading. Let it finish first.
+  await page.unrouteAll({ behavior: 'wait' })
 })
 
 test('an H3 render shows its sampler steps, then warns in place when it stops moving', async ({ page }) => {
@@ -675,6 +679,10 @@ test('an H3 render shows its sampler steps, then warns in place when it stops mo
   // Still running, so nothing offers to retry or dismiss it yet.
   await expect(page.getByTestId('jobs-dock-stalled')).toHaveCount(0)
   verifyConsole()
+  // The running job keeps the page asking for the snapshot, so the stand-in
+  // may still be reading one as the journey ends; closing the page under it
+  // disposes the answer it is reading. Let it finish first.
+  await page.unrouteAll({ behavior: 'wait' })
 })
 
 test('the ComfyUI connection test lists each workflow and names the missing files', async ({ page }) => {
