@@ -26,6 +26,8 @@ namespace StoryboardStudio.Api.Tests;
 public sealed class DirectedPerformanceP04MotionCandidateTests
 {
     private static readonly MotionPlanSpanRequest[] TwoSpans = [new("approach", 0, 30), new("reach", 27, 75)];
+    private static readonly string[] MotionCandidateSchema =
+        ["IX_MotionCandidates_ProjectId_IdempotencyKey", "IX_MotionCandidates_SceneId_InstanceId_Number", "IX_MotionCandidates_State", "MotionCandidates"];
 
     [Fact]
     public async Task TheLibraryShowsWhatEachActionCoversAndWhyTheOthersAreUnavailable()
@@ -706,6 +708,13 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
                     await using var ledger = migrated.CreateCommand();
                     ledger.CommandText = """SELECT COUNT(*) FROM "SchemaMigrations" WHERE "Id" = '20261217-motion-candidates-v36'""";
                     Assert.Equal(1L, (long)(await ledger.ExecuteScalarAsync() ?? 0L));
+                    // Recording the migration is not the same as running it: the table and its indexes are there.
+                    await using var schema = migrated.CreateCommand();
+                    schema.CommandText = """SELECT name FROM sqlite_master WHERE tbl_name = 'MotionCandidates' AND name NOT LIKE 'sqlite%'""";
+                    var names = new List<string>();
+                    await using (var reader = await schema.ExecuteReaderAsync())
+                        while (await reader.ReadAsync()) names.Add(reader.GetString(0));
+                    Assert.Equal(MotionCandidateSchema, names.Order(StringComparer.Ordinal));
                 }
                 // The performance is as it was, and a candidate can be made from it.
                 Assert.Equal(performanceHash, (await bench.PerformanceAsync()).PayloadHash);
@@ -959,7 +968,8 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
             {
                 var summary = await GetAsync(attempt);
                 if (summary.State is not ("Queued" or "Running")) return summary;
-                if (DateTime.UtcNow > deadline) throw new TimeoutException($"Attempt {summary.Number} is still {summary.State}: {summary.Progress}");
+                // A minute is far longer than any stand-in stage takes: an attempt still waiting then is a failed expectation.
+                if (DateTime.UtcNow > deadline) Assert.Fail($"Attempt {summary.Number} is still {summary.State}: {summary.Progress}");
                 await Task.Delay(40);
             }
         }
@@ -969,7 +979,7 @@ public sealed class DirectedPerformanceP04MotionCandidateTests
             var deadline = DateTime.UtcNow.AddSeconds(60);
             while ((await GetAsync(attempt)).State != state)
             {
-                if (DateTime.UtcNow > deadline) throw new TimeoutException($"Attempt never reached {state}.");
+                if (DateTime.UtcNow > deadline) Assert.Fail($"Attempt never reached {state}.");
                 await Task.Delay(40);
             }
         }
