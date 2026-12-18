@@ -2067,22 +2067,27 @@ test('asset library organizes media and carries it into shot work', async ({ pag
   await expectNoHorizontalPageOverflow(page)
   await page.getByRole('button', { name: /All assets/ }).click()
 
-  const collectionName = `Shot plates ${testInfo.project.name}`
+  // Names and bytes of this run's own: the server keeps collection names
+  // unique and returns the asset it already holds for the same bytes, so
+  // fixed ones only work the first time on a server.
+  const run = `${testInfo.project.name}-${Date.now().toString(36)}`
+  const collectionName = `Shot plates ${run}`
   await page.getByRole('button', { name: 'Create collection' }).click()
   const collectionDialog = page.getByRole('dialog', { name: 'New collection' })
   await collectionDialog.getByLabel('Name').fill(collectionName)
   await collectionDialog.getByRole('button', { name: 'Save collection' }).click()
+  await expect(collectionDialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: new RegExp(collectionName) })).toBeVisible()
 
-  const png = Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'), Buffer.from(testInfo.project.name)])
-  const fileName = `library-${testInfo.project.name}.png`
+  const png = Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'), Buffer.from(run)])
+  const fileName = `library-${run}.png`
   await page.locator('.asset-hero input[type="file"]').setInputFiles({ name: fileName, mimeType: 'image/png', buffer: png })
   await expect(page.getByText(/asset imported into the library/i)).toBeVisible()
   await page.getByRole('button', { name: /All assets/ }).click()
   await expectNoHorizontalPageOverflow(page)
   await page.getByRole('button', { name: `Open ${fileName.replace('.png', '')}` }).click()
   const inspector = page.getByRole('complementary', { name: /details/ })
-  await inspector.getByLabel('Name').fill(`Aerie plate ${testInfo.project.name}`)
+  await inspector.getByLabel('Name').fill(`Aerie plate ${run}`)
   await inspector.getByLabel('Collection').selectOption({ label: collectionName })
   await inspector.getByLabel(/Tags/).fill('architecture, threshold')
   await inspector.getByLabel('Notes').fill('Working plate for threshold proportions; not an approved authority.')
@@ -2102,7 +2107,7 @@ test('asset library organizes media and carries it into shot work', async ({ pag
   await page.getByRole('button', { name: 'Shot', exact: true }).click()
   await page.getByRole('tab', { name: /Media/ }).click()
   const shotWorkspace = page.getByTestId('shot-workspace')
-  await expect(shotWorkspace.getByText(`Aerie plate ${testInfo.project.name}`)).toBeVisible()
+  await expect(shotWorkspace.getByText(`Aerie plate ${run}`)).toBeVisible()
   await expect(shotWorkspace.getByText(/Image guide/).first()).toBeVisible()
 
   await page.getByRole('button', { name: 'Assets' }).click()
