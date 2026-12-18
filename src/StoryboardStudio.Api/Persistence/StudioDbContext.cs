@@ -56,6 +56,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<HostedVideoRunRecord> HostedVideoRuns => Set<HostedVideoRunRecord>();
     public DbSet<ScenePerformanceProposalRecord> ScenePerformanceProposals => Set<ScenePerformanceProposalRecord>();
     public DbSet<MotionCandidateRecord> MotionCandidates => Set<MotionCandidateRecord>();
+    public DbSet<MotionPackageExportRecord> MotionPackageExports => Set<MotionPackageExportRecord>();
     public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -183,6 +184,14 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
         modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => new { x.SceneId, x.InstanceId, x.Number }).IsUnique();
         modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => x.State);
+        modelBuilder.Entity<MotionPackageExportRecord>().HasKey(x => x.Id);
+        // A delivery and a restart each move an export on from the version they read.
+        modelBuilder.Entity<MotionPackageExportRecord>().Property(x => x.Version).IsConcurrencyToken();
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        // One clip revision is one export: two exports racing for a revision cannot both have it.
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => new { x.ProjectId, x.ClipId, x.Revision }).IsUnique();
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => x.AttemptId);
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => x.State);
 
         ApplyProjectScope(modelBuilder);
     }
@@ -246,6 +255,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<HostedVideoRunRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ScenePerformanceProposalRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<MotionCandidateRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<MotionPackageExportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
     }
 
     /// <summary>
@@ -1053,6 +1063,63 @@ public sealed class ScenePerformanceProposalRecord
 /// never starts another. The frozen requests, receipts and result stay here,
 /// on the server; the browser is told identifiers and numbers only.
 /// </summary>
+/// <summary>
+/// G02 · one export of an approved motion candidate as a game-engine motion
+/// package. Its identity, inputs and frozen request are written before the
+/// compiler starts, so a restart reconciles this export and never starts
+/// another. The package folder, request and receipt stay on this machine; the
+/// browser is told package-relative paths, hashes and words.
+/// </summary>
+public sealed class MotionPackageExportRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    /// <summary>The approved motion candidate this package carries.</summary>
+    public Guid AttemptId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    public int AttemptNumber { get; set; }
+    /// <summary>Queued, Running, Completed, Refused, Failed or Interrupted.</summary>
+    public required string State { get; set; }
+    public required string Progress { get; set; }
+    /// <summary>Bumped on every change; the concurrency token.</summary>
+    public int Version { get; set; }
+    public required string RequestId { get; set; }
+    public required string IdempotencyKey { get; set; }
+    /// <summary>The hash of what was asked, so a repeated key with another body is refused.</summary>
+    public required string RequestHash { get; set; }
+    /// <summary>The hash of every input the package is made from; the same inputs are the same package.</summary>
+    public required string InputsHash { get; set; }
+    public required string PackageId { get; set; }
+    public required string ClipId { get; set; }
+    public required string ClipName { get; set; }
+    /// <summary>The clip's revision: one more than any earlier export of the same clip id in this project.</summary>
+    public int Revision { get; set; }
+    public required string SkeletonProfile { get; set; }
+    public required string LicenseId { get; set; }
+    public required string WeightCurve { get; set; }
+    /// <summary>The events as the package carries them: name, kind and exact time.</summary>
+    public required string EventsJson { get; set; }
+    /// <summary>The approved clip's content hash and the attempt receipt's hash, as they were when this export was asked for.</summary>
+    public required string ClipContentHash { get; set; }
+    public required string AttemptReceiptSha256 { get; set; }
+    /// <summary>The compiler request as frozen, with its local paths. Never sent to a browser.</summary>
+    public required string RequestJson { get; set; }
+    public string? ReceiptJson { get; set; }
+    public string? ReceiptSha256 { get; set; }
+    public string? ManifestSha256 { get; set; }
+    /// <summary>Every file of the verified package, package-relative, with its hash and size.</summary>
+    public string? FilesJson { get; set; }
+    public long Bytes { get; set; }
+    public string? Refusal { get; set; }
+    public string? Failure { get; set; }
+    /// <summary>True when a restart found this export's finished package and adopted it.</summary>
+    public bool Adopted { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+
 public sealed class MotionCandidateRecord
 {
     public Guid Id { get; set; }
