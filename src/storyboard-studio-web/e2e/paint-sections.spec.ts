@@ -66,6 +66,13 @@ async function importAsset(page: Page, route: 'models' | 'images', name: string,
 /** A model in the library, linked to its own picture unless told otherwise. */
 async function libraryModel(page: Page, name: string, model: Buffer, link = true) {
   const asset = await importAsset(page, 'models', `${name}.glb`, model, 'model/gltf-binary')
+  // It already has its library thumbnail, as a model opened before does.
+  // Drawing one in headless WebKit holds the page for seconds before the
+  // panel this journey reads can even ask its question.
+  const poster = await page.request.put(`/api/assets/${asset.id}/poster`, {
+    headers: { 'X-Storyboard-Studio': '1' }, data: ownPicture(`${name}-poster`),
+  })
+  expect(poster.ok()).toBe(true)
   if (link) {
     const picture = await importAsset(page, 'images', `${name}-concept.png`, ownPicture(name), 'image/png')
     const linked = await page.request.put(`/api/assets/${asset.id}/reference`, {
@@ -76,7 +83,8 @@ async function libraryModel(page: Page, name: string, model: Buffer, link = true
   return asset
 }
 
-async function openModel(page: Page, name: string) {
+/** Opens the studio on its asset library. */
+async function openLibrary(page: Page) {
   // Opening a new model also renders its library thumbnail. Headless WebKit
   // hands back an image the server rightly refuses, which is a thumbnail
   // matter and not what these journeys are about.
@@ -85,8 +93,13 @@ async function openModel(page: Page, name: string) {
   await page.goto('/')
   await page.getByRole('button', { name: 'Assets', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Asset library' })).toBeVisible()
+}
+
+/** Opens one model from the library's Models view. */
+async function openModel(page: Page, name: string) {
   await page.getByRole('button', { name: /^Models/ }).click()
-  await page.getByRole('button', { name: `Open ${name}` }).click()
+  // Exact: its linked picture is named after it, and must never be the match.
+  await page.getByRole('button', { name: `Open ${name}`, exact: true }).click()
   await expect(page.getByTestId('model-workspace')).toBeVisible()
 }
 
@@ -96,7 +109,6 @@ test('Paint in sections refuses in one sentence, before anything is queued', asy
   const unlinked = `sections-unlinked-${run}`
   const surfaced = `sections-surfaced-${run}`
   const lantern = `sections-lantern-${run}`
-  await page.goto('/')
   await libraryModel(page, unlinked, ownFixture(denseProp, unlinked, { scale: 2, painted: true }), false)
   await libraryModel(page, surfaced, ownFixture(block, surfaced))
   await libraryModel(page, lantern, ownFixture(denseProp, lantern, { scale: 0.5, painted: true }))
@@ -106,7 +118,12 @@ test('Paint in sections refuses in one sentence, before anything is queued', asy
     [surfaced, /carries 2 materials\. .*paint sections before surfacing: pick an earlier revision/],
     [lantern, /0\.6 m at its longest, under 1\.2 m/],
   ]
+  // One page for all three, back to the library between them as the artist
+  // goes: reloading for each model would cut off whatever the last one was
+  // still asking the server, and repeat the whole studio's start-up.
+  await openLibrary(page)
   for (const [name, refusal] of refusals) {
+    if (name !== unlinked) await page.getByRole('button', { name: 'Asset library', exact: true }).click()
     await openModel(page, name)
     const section = page.getByTestId('model-sections-section')
     await expect(section).toHaveAttribute('data-can-queue', 'false')
@@ -132,8 +149,8 @@ test('Paint in sections states its cost, then delivers a revision beside the mod
   test.setTimeout(90_000)
   const verifyConsole = failOnConsoleErrors(page)
   const name = `sections-skiff-${testInfo.project.name}-${Date.now()}`
-  await page.goto('/')
   const model = await libraryModel(page, name, ownFixture(denseProp, name, { scale: 2, painted: true }))
+  await openLibrary(page)
   await openModel(page, name)
 
   const section = page.getByTestId('model-sections-section')
