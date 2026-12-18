@@ -3154,6 +3154,30 @@ receipts and `real-compiler-result.json`). Not run on the assembled package: a
 headless Unreal import. The format and consumer are the ones the single-span
 packages passed, but this clip has not been imported.
 
+### Integration branch checks · 18 December 2026
+
+The integration branch `feat/directed-performance` was checked at `0aab636`,
+with P04's continuous performance and G02's Framewright half merged. Clone
+`scratchpad\p00`, Windows 11, .NET 10.0.203 offline, Node 22.15.0,
+Playwright 1.64.1, port 5180. Logs are in `scratchpad\integration-evidence\`.
+
+| Check | Result | Log |
+| --- | --- | --- |
+| Full backend suite | 764 passed, 2 skipped (the opt-in P04 and G02 real-compiler facts), 0 failed, 10 m 5 s | `backend-full-final-2.log` |
+| Earlier full backend run, at `6440d24` | 763 passed, 1 failed: `WebMcpApiTests.GenerationStatusReadsOnlyTheDurableLedger` saw `Failed` where it wrote `Queued`. The test writes a queued job with no packet straight into the ledger, and under load (16 s, not 5 s) the background job runner claimed and failed it first. It passed 5 of 5 alone and in the next full run; no change here touches it | `backend-full-final.log`, `webmcp-ledger-rerun-1..5.log` |
+| `npm run check` | pass, 227 of 227 unit tests | `npm-check-final.log` |
+| Release build `-t:Rebuild --warnaserror` | 0 warnings, 0 errors | `release-build-final.log` |
+| Public release audit | passed | `audit-final.log` |
+| Full browser journeys, desktop Chromium and iPad WebKit | Run 1 (`6440d24`): 299 passed, 10 skipped, 5 failed. Run 2 (`0aab636`): 301 passed, 10 skipped, 3 failed. Both runs took 44 minutes, against 20.6 for the same suite on `da43f61`, so the workstation was loaded | `e2e-full-final.log`, `e2e-full-final-2.log` |
+| G02 journey, desktop and tablet | Failed in run 1, a real merge interaction: the stand-in now assembles the plan, so the clip is "Directed performance" and the beats sit at 7/4, 2 and 5/2 s. Fixed in `0aab636`: the journey reads the attempt's mode, pins it to the stand-in's offer and asserts exact values for both. Then 2 of 2, and 2 of 2 with `FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE=1` | `e2e-g02-fixed.log`, `e2e-g02-fixed-nosequence.log` |
+| The other failures, rerun alone at `0aab636` | Run 1's three (blockout-motion Max promote, sketch lab, music player on the tablet): 6 of 6 on both devices. Run 2's three (two Paint in sections journeys and the person stand-in, all on the tablet): 3 of 3. Each passed in the other full run as well. They were test timeouts and WebKit "access control checks" errors from requests cancelled mid-flight, in journeys this work does not touch | `e2e-rerun-three.log`, `e2e-rerun-three-2.log` |
+| RAC combined branch `c556544`, full suite | 1817 passed, 62 skipped, 0 failed | `rac-int\rac-suite.log` |
+| Opt-in real-compiler facts against `c556544` | P04: passed in 2 m 23 s, Use answered 200. G02: passed in 1 m 44 s on an assembled candidate (after the expected first failure recorded in G02's section) | `rac-int\p04-real.log`, `rac-int\g02-real-2.log` |
+
+Not achieved: a single full browser run with no failure at `0aab636`. Every
+journey passed at that revision, either in the second full run or rerun on its
+own.
+
 ### P03-P04 · motion candidates
 
 - Add **idle, approach, stop, look, reach, grip, release, step back and pivot** as parameterized action definitions backed by approved source clips or deliberately authored keys. Store source coverage, entry/exit pose, support foot, speed, target and allowed variations. A missing motion shows as unavailable.
