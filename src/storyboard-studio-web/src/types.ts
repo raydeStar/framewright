@@ -574,6 +574,68 @@ export interface ScenePerformanceSummary {
   /** The revision an undo would restore; null when the head is where the performance starts. */
   undoRestores?: number | null
 }
+/**
+ * P04 · the cleared motion libraries this workstation holds, the actions they
+ * cover, and whether the compiler can make a candidate. Feet, speeds and events
+ * are the library's declarations, not measurements.
+ */
+export interface MotionDeclaredEventSummary { name: string; sourceSeconds: number }
+export interface MotionActionSourceSummary {
+  libraryId: string; clip: string; sourceIn: number; sourceOut: number
+  entryFoot: string; exitFoot: string; declaredSpeedCmPerSecond: number
+  declaredEvents: MotionDeclaredEventSummary[]; available: boolean; unavailable: string | null
+}
+export interface MotionActionSummary {
+  id: string; label: string; targetKind: 'None' | 'Point' | 'Anchor'; variations: string[]
+  sources: MotionActionSourceSummary[]; available: boolean; unavailable: string | null
+}
+export interface MotionLibrarySummary {
+  id: string; name: string; licenseId: string; sampleRate: number; rig: string
+  available: boolean; problems: string[]; effectors: string[]
+}
+export interface MotionLibraryOverview {
+  compiler: { available: boolean; unavailable: string | null; version: string | null }
+  libraries: MotionLibrarySummary[]; actions: MotionActionSummary[]
+  maxSpans: number; maxOverlapFrames: number; assemblyNote: string
+}
+export interface MotionPlanSpanRequest { actionId: string; startFrame: number; endFrame: number }
+export interface MotionPlanSpanSummary {
+  index: number; actionId: string; actionLabel: string; startFrame: number; endFrame: number
+  clip: string; sourceIn: number; sourceOut: number; entryFoot: string; exitFoot: string
+  holdsContact: boolean; compiled: boolean
+}
+export interface MotionTransitionSummary { from: number; to: number; label: string; overlapFrames: number; ok: boolean; verdict: string }
+export interface MotionPlanVerdict {
+  ok: boolean; spans: MotionPlanSpanSummary[]; transitions: MotionTransitionSummary[]
+  contactSpan: number | null; problems: string[]; notes: string[]; assemblyNote: string
+}
+export interface MotionContactMeasureSummary {
+  tangentialDriftMm: number; penetrationMm: number; separationMm: number; worstDriftAtSeconds: number
+  samples: number; passed: boolean; driftToleranceMm: number; penetrationToleranceMm: number
+}
+export interface MotionCandidateEventSummary { id: string; name: string; frame: number; sourceSeconds: number; outputFrame: number | null; covered: boolean; note: string | null }
+export interface MotionCandidateInputsSummary {
+  effector: string; effectorName: string; anchorId: string; anchorCm: number[]; adjustCm: number[]; surfaceNormal: number[]
+  clip: string; clipStartFrame: number; sampleRate: number; framesPerSecond: number; blendSeconds: number
+  driftToleranceMm: number; penetrationToleranceMm: number; coordinates: string
+}
+export type MotionCandidateState = 'Queued' | 'Running' | 'Completed' | 'Refused' | 'Failed' | 'Interrupted'
+/** One owned compiler attempt: frozen inputs, the compiler's answer, and the artist's final decision. */
+export interface MotionCandidateSummary {
+  id: string; sceneId: string; instanceId: string; number: number; correctionOf: string | null
+  state: MotionCandidateState; progress: string; refusal: string | null; failure: string | null
+  sceneVersion: number; performanceRevision: number; contactId: string; libraryId: string; libraryName: string
+  plan: MotionPlanSpanSummary[]; transitions: MotionTransitionSummary[]; assemblyNote: string
+  inputs: MotionCandidateInputsSummary
+  baseline: MotionContactMeasureSummary | null; candidate: MotionContactMeasureSummary | null
+  events: MotionCandidateEventSummary[]
+  onlyChainChanged: boolean | null; modelPreserved: boolean | null; skeletonBones: number | null
+  clipAssetId: string | null; clipName: string | null; clipContentHash: string | null; receiptSha256: string | null
+  adopted: boolean; decision: 'Pending' | 'Approved' | 'Rejected'; decisionNote: string | null; decidedAt: string | null
+  stale: boolean; staleReason: string | null; usedInRevision: number | null
+  createdAt: string; updatedAt: string
+}
+export interface UsedMotionCandidateSummary { attempt: MotionCandidateSummary; scene: SceneSummary; performance: ScenePerformanceSummary }
 /** What the artist reads about a stored model, measured from the stored bytes. */
 export interface ModelProfileSummary {
   assetId: string; displayName: string; contentHash: string; bytes: number; contentUrl: string
