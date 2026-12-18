@@ -42,6 +42,7 @@ public static class StudioDatabaseInitializer
     private const string SceneMotionVersionMigration = "20261217-scene-motion-version-v31";
     private const string ShotVideoChoiceMigration = "20261217-shot-video-choice-v32";
     private const string VideoGuideExportMigration = "20261217-video-guide-exports-v34";
+    private const string HostedVideoJobsMigration = "20261217-hosted-video-jobs-v35";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -498,6 +499,16 @@ public static class StudioDatabaseInitializer
             await RunMigrationAsync(db, VideoGuideExportMigration, () => EnsureVideoGuideExportTablesAsync(db, cancellationToken), cancellationToken);
         }
 
+        if (!await HasMigrationAsync(db, HostedVideoJobsMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, HostedVideoJobsMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, HostedVideoJobsMigration, () => EnsureHostedVideoTablesAsync(db, cancellationToken), cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -659,6 +670,7 @@ public static class StudioDatabaseInitializer
             SceneMotionVersionMigration => "scene-instance-clip-bindings-record-their-scene-motion-version-existing-rows-are-legacy-version-1",
             ShotVideoChoiceMigration => "shot-pins-the-blockout-take-its-video-follows-and-a-destination-profile-existing-shots-have-no-choice",
             VideoGuideExportMigration => "guide-exports-with-return-ids-and-manually-imported-takes-existing-shots-have-none",
+            HostedVideoJobsMigration => "hosted-video-approvals-provider-files-and-runs-existing-jobs-have-none",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")
@@ -1622,6 +1634,58 @@ public static class StudioDatabaseInitializer
         await EnsureColumnAsync(db, "SceneInstances", "MotionTo", "REAL NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnAsync(db, "SceneInstances", "MotionSeconds", "REAL NOT NULL DEFAULT 0", cancellationToken);
         await EnsureColumnAsync(db, "SceneInstances", "MotionPingPong", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+    }
+
+    private static async Task EnsureHostedVideoTablesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "HostedVideoApprovals" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_HostedVideoApprovals" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "ShotId" TEXT NOT NULL,
+                "ManifestId" TEXT NOT NULL,
+                "ManifestHash" TEXT NOT NULL,
+                "AdapterId" TEXT NOT NULL,
+                "ConsentDigest" TEXT NOT NULL,
+                "FilesJson" TEXT NOT NULL,
+                "EstimatedUsdCents" INTEGER NOT NULL,
+                "JobId" TEXT NULL,
+                "ApprovedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_HostedVideoApprovals_ManifestId"
+                ON "HostedVideoApprovals" ("ManifestId");
+            CREATE TABLE IF NOT EXISTS "HostedProviderFiles" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_HostedProviderFiles" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "ManifestId" TEXT NOT NULL,
+                "JobId" TEXT NOT NULL,
+                "Provider" TEXT NOT NULL,
+                "CredentialSlotId" TEXT NOT NULL,
+                "Role" TEXT NOT NULL,
+                "AssetId" TEXT NOT NULL,
+                "ContentHash" TEXT NOT NULL,
+                "RemoteFileId" TEXT NOT NULL,
+                "UploadedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_HostedProviderFiles_ProjectId_Provider_CredentialSlotId_ContentHash"
+                ON "HostedProviderFiles" ("ProjectId", "Provider", "CredentialSlotId", "ContentHash");
+            CREATE TABLE IF NOT EXISTS "HostedVideoRuns" (
+                "JobId" TEXT NOT NULL CONSTRAINT "PK_HostedVideoRuns" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "ShotId" TEXT NOT NULL,
+                "ManifestId" TEXT NOT NULL,
+                "Provider" TEXT NOT NULL,
+                "SubmissionStartedAt" TEXT NULL,
+                "RemoteVideoId" TEXT NULL,
+                "RemoteStatus" TEXT NULL,
+                "ActualUsageJson" TEXT NULL,
+                "OriginalAssetId" TEXT NULL,
+                "EditingAssetId" TEXT NULL,
+                "UpdatedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_HostedVideoRuns_ShotId"
+                ON "HostedVideoRuns" ("ShotId");
+            """, cancellationToken);
     }
 
     private static async Task EnsureVideoGuideExportTablesAsync(StudioDbContext db, CancellationToken cancellationToken)

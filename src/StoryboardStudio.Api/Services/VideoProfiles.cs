@@ -97,12 +97,13 @@ public static class VideoProfiles
 }
 
 /// <summary>
-/// Meta Muse Video 2, planning only. The figures are the goal's planning
-/// assumptions dated 2026-12-17: 1280 × 720 at 24 fps (16:9 only), one silent
-/// guide of at least 4 s plus a look and a cast picture, output of 4 to 30
-/// whole seconds, no seed, 8 cents a second for the guide and for the output.
-/// There is no adapter, credential or upload in this build (V01b adds them),
-/// so it plans and never prepares.
+/// Meta Muse Video 2. The figures are the goal's planning assumptions dated
+/// 2026-12-17: 1280 × 720 at 24 fps (16:9 only), one silent guide of at least
+/// 4 s plus a look and a cast picture, output of 4 to 30 whole seconds, no
+/// seed, 8 cents a second for the guide and for the output. V01b connects it
+/// to <see cref="MetaMuseVideoAdapter"/>; while that is off or has no Meta key
+/// it stays planning only, and it never sends anything without the artist's
+/// explicit upload approval.
 /// </summary>
 public sealed class MuseVideo2Profile : IVideoProfileSource
 {
@@ -110,7 +111,7 @@ public sealed class MuseVideo2Profile : IVideoProfileSource
 
     public VideoProfileV1 DestinationProfile { get; } = new(
         Id, "Meta Muse Video 2 · edit this performance", "Muse Video 2",
-        "Meta Muse Video 2 (planning assumptions, 2026-12-17)", AdapterId: null, Provider: "Meta",
+        "Meta Muse Video 2 (planning assumptions, 2026-12-17)", AdapterId: Id, Provider: "Meta",
         FollowsPerformance: true, VideoProfileV1.Remote,
         MaxPictures: 2, FirstPictureRole: "look", Tagged: false, GuideFirst: true,
         NativeWidth: 1280, NativeHeight: 720, AspectRatio: "16:9", FramesPerSecond: 24,

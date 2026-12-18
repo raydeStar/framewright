@@ -140,7 +140,7 @@ public sealed class VideoPlanningService(
         });
 
         var context = new VideoPlanner.Context(
-            intentDigest, refusal, followed is null ? null : new VideoPlanner.Guide(followed.Video.ContentHash, followed.Packet.FramesPerSecond, followed.Packet.FrameCount),
+            intentDigest, refusal, followed is null ? null : new VideoPlanner.Guide(followed.Video.ContentHash, followed.Packet.FramesPerSecond, followed.Packet.FrameCount, followed.Packet.Width, followed.Packet.Height),
             shot.DurationFrames, project.FramesPerSecond, project.DeliveryWidth, project.DeliveryHeight, quality,
             resolved.Start is null ? null : new VideoPlanner.Picture("Start frame", "start", resolved.Start.ContentHash),
             [.. cast.Select(item => new VideoPlanner.CastMember(item.Name, item.Picture ? pictureHashes.GetValueOrDefault(item.ImageAssetId!.Value) : null))]);
@@ -181,7 +181,8 @@ public static class VideoPlanner
     public const string NeedsDecision = "NeedsDecision";
     public const string Unavailable = "Unavailable";
 
-    public sealed record Guide(string ContentHash, int FramesPerSecond, int FrameCount);
+    /// <param name="Width">The take's picture size; 0 when unknown, and then no resize is planned.</param>
+    public sealed record Guide(string ContentHash, int FramesPerSecond, int FrameCount, int Width = 0, int Height = 0);
     public sealed record Picture(string Name, string Role, string? ContentHash);
     public sealed record CastMember(string Name, string? PictureHash);
     public sealed record Context(
@@ -194,8 +195,13 @@ public static class VideoPlanner
         var (width, height) = profile.NativeWidth is { } fixedWidth && profile.NativeHeight is { } fixedHeight
             ? (fixedWidth, fixedHeight)
             : ProductionVideoContract.VideoCanvas(context.DeliveryWidth, context.DeliveryHeight, context.Quality);
-        var canPrepare = profile.AdapterId is not null;
-        var prepareNote = canPrepare ? null : $"Planning only: this build has no connection to {profile.Provider ?? profile.ShortName}, so nothing can be prepared or sent there yet.";
+        // V01b · a paid route that is switched off, or has no key, still plans: it says what would be
+        // sent and how to turn it on, and it prepares nothing.
+        var planningOnly = route is { CanDispatch: false, State: MetaMuseVideoAdapter.PlanningOnly };
+        var canPrepare = profile.AdapterId is not null && !planningOnly;
+        var prepareNote = canPrepare ? null
+            : planningOnly ? route!.Detail
+            : $"Planning only: this build has no connection to {profile.Provider ?? profile.ShortName}, so nothing can be prepared or sent there yet.";
         var exposure = profile.Locality == VideoProfileV1.Remote
             ? $"Would upload media to {profile.Provider ?? profile.ShortName}. {profile.Retention}".Trim()
             : "Stays on this computer: the local ComfyUI reads the guide and pictures.";
@@ -216,8 +222,15 @@ public static class VideoPlanner
         if (guideSeconds < profile.MinGuideSeconds || guideSeconds > profile.MaxGuideSeconds)
             return Empty(string.Create(CultureInfo.InvariantCulture,
                 $"The blockout take runs {guide.FrameCount / (double)guide.FramesPerSecond:0.##} seconds. {profile.ShortName} follows a reference video of {profile.MinGuideSeconds:0} to {profile.MaxGuideSeconds:0} seconds; change the shot's length and render a new take."), guide.ContentHash);
-        var transformation = guide.FramesPerSecond == profile.FramesPerSecond ? null
-            : string.Create(CultureInfo.InvariantCulture, $"Re-encoded from {guide.FramesPerSecond} to {profile.FramesPerSecond} fps as a new library copy; the take itself is unchanged.");
+        // A fixed-size destination gets the take at its own size: a scaled library copy, never the take changed.
+        var resize = profile.NativeWidth is { } nativeWidth && profile.NativeHeight is { } nativeHeight && guide.Width > 0 && guide.Height > 0
+            && (guide.Width != nativeWidth || guide.Height != nativeHeight)
+            ? string.Create(CultureInfo.InvariantCulture, $"Scaled from {guide.Width} × {guide.Height} to {nativeWidth} × {nativeHeight}")
+            : null;
+        var rate = guide.FramesPerSecond == profile.FramesPerSecond ? null
+            : string.Create(CultureInfo.InvariantCulture, $"Re-encoded from {guide.FramesPerSecond} to {profile.FramesPerSecond} fps");
+        var transformation = resize is null && rate is null ? null
+            : $"{(resize is not null && rate is not null ? $"{rate} and {char.ToLowerInvariant(resize[0])}{resize[1..]}" : rate ?? resize)} as a new library copy; the take itself is unchanged.";
 
         // What it renders, and how much of the guide it reads.
         var shotFrames = Conform(context.ShotFrames, context.ProjectFramesPerSecond, profile.FramesPerSecond);
