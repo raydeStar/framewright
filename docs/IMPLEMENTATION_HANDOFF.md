@@ -1,5 +1,59 @@
 # Framewright implementation handoff
 
+## Performance proposals for one actor and range (P05, 2026-12-17)
+
+- A **performance proposal** is a staged change to one actor's performance
+  over one frame range, bound to the scene version, the performance revision
+  and that revision's payload hash (the state token) it was read at. Table
+  `ScenePerformanceProposals` (migration `20261217-performance-proposals-v37`,
+  pre-migration backup; v35 and v36 left to other branches), filtered to the
+  active project, unique idempotency key per project. States: Pending,
+  Applied, Rejected, Stale. Origins: `manual`, `mcp`, `webmcp`.
+- `ScenePerformanceProposalService` is the one path for every origin. Staging
+  runs the checks a save makes (`ScenePerformanceService.CheckChangeAsync`,
+  now shared with `SaveAsync`: clip, scene, locks), then refuses a no-op, any
+  lock or unlock, and anything that touches a frame outside the range, named
+  ("Rear foot plant (frame 82 → 90)"). A beat touches its old and new frame;
+  a contact its whole window when what or where it holds changes, only the
+  moved edges when just its window moves; rate, length, span, cast and note
+  touch every frame. Staging writes no revision. The server computes the diff
+  (change lines, beats/contacts/spans before and after, locks held before and
+  after, unchanged outside range) on every read.
+- Apply (`POST /api/performance-proposals/{id}/apply`, artist only) writes
+  one revision through `ScenePerformanceService.SaveAsync` with the proposal's
+  base as the expected revision and key `performance-proposal:{id:N}`; the
+  decision commits in the same transaction. Applying again, or after a lost
+  answer, returns the revision the key owns. A base that moved on is 409 and
+  marks the proposal Stale. Reject writes only the decision; an applied
+  proposal is undone in the panel, not rejected. Neither approves, renders,
+  dispatches nor ships. Revision origin reads `Proposal (manual|mcp|webmcp)`.
+- Routes: `GET /api/webmcp/director/performance-context`,
+  `POST /api/webmcp/performance-proposals` (closed schema, origin webmcp),
+  `GET`/`POST /api/scenes/{sceneId}/instances/{instanceId}/performance/proposals`
+  (list; manual stage of a full payload), apply and reject above. Server MCP:
+  `get_performance_context` (read-only) and `propose_performance_change`
+  (ReadOnly=false, Destructive=false, Idempotent=false; stages only). No tool
+  applies or rejects. A change set names beats and contacts by id (≤16/≤8);
+  a contact's model revision is the one the scene holds for the object.
+- Browser WebMCP: the same two tools (now 14 registered), bound to the open
+  scene, the selected actor and the range in its Performance panel. Refused
+  with `no_scene_open`, `wrong_surface`, `unsaved_scene`, `no_actor_selected`,
+  `unsaved_performance`, `wrong_target` (another actor) and `stale_context`
+  (a revision or token no longer on screen; the server checks again).
+- Performance panel: **Propose instead of saving** (From/To frames, **Fit
+  range to my changes**, an optional why) and **Proposals** for the selected
+  actor (origin, range, why, change lines, before/after, preserved locks,
+  unchanged-outside line, Apply as revision N / Reject; Stale shows its reason
+  and cannot be applied; Apply waits while the panel has unsaved edits).
+  Decided proposals fold under **Decided**. Proposals are server state, so a
+  reload, a restart or a page without WebMCP shows the same list.
+- Working packages carry proposals (both payloads rewritten to the copy's ids,
+  hashes recomputed, `SourcePayloadHash` kept); a package from before P05
+  imports with none. Project deletion deletes them. Asset usage does not count
+  a proposal as a use.
+- Not proven: an actual MCP or WebMCP host (only a JSON-RPC test client and a
+  `document.modelContext` shim), human review of the panel, a physical stylus.
+
 ## Meta Muse Video 2 on a mocked protocol (V01b, 2026-12-17)
 
 - Muse is a hosted, paid route behind two switches: `Integrations:Meta:MuseVideoEnabled` (saved with generation settings, off by default) and a Meta key in its own Windows DPAPI slot, `<DataRoot>/credentials/meta.dpapi`, managed by `GET`/`PUT`/`DELETE /api/integrations/meta/credential` (trusted-local, writes need `X-Storyboard-Studio: 1`, only a status is returned). Without both, Muse stays planning only and Prepare is refused.

@@ -400,7 +400,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | NOT_STARTED |
 | V02 · Framewright | P04, V01a, V01b | Compare H3 and Muse on the same guide. Verify reviewed production sources, preserve Max and cut LOOK-030 with the wide shot. | Event and appearance comparisons at source and final resolution. Human picture and sound review, then final export. | NOT_STARTED |
 | G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | NOT_STARTED |
-| P05 · Framewright | P04 | Add context-bound proposals for a selected actor and range. Show preserved locks and changed spans. | Real host and manual paths produce equivalent saved state. Reject and reconnect without losing work. | NOT_STARTED |
+| P05 · Framewright | P04 | Add context-bound proposals for a selected actor and range. Show preserved locks and changed spans. | Real host and manual paths produce equivalent saved state. Reject and reconnect without losing work. | `CONTRACT_VERIFIED` 2026-12-17 · context-bound proposals for one actor and one frame range (migration v37): staged by hand, by server MCP or by browser WebMCP through one service, bound to the scene version, revision and payload hash they read, refused by name when they reach outside their range, touch a lock or come from a stale context. The diff shows changed beats, contacts and spans, before and after, and the locks kept. Only the artist applies (one revision through the ordinary save, idempotent, stale → 409 and marked stale) or rejects (nothing written). Manual and assisted applies of the same change store the same hash. Proposals survive reload, restart, upgrade and a working package, and a page without WebMCP reviews and applies them. 26 of 26 deliberate defects caught. See [P05 results](#p05-results--proposals-for-one-actor-and-range). **Actual-host check: not run** (no real MCP or WebMCP host; only an in-process JSON-RPC test client and a labelled `document.modelContext` shim), so the exit criterion's "real host" half stays open. No human or live evidence. |
 | P06 · All owners | V02, G02, P05 | Repeat TURN-020 and LOOK-030 across the three outputs. Add a second proportionally different compatible rig. | Independent decisions in every applicable column. Recovery and packaging checks pass. List blocked capabilities. | NOT_STARTED |
 
 **Order for one developer.** Take P00 first. Rotate through P01, V01 and G01 before building the larger UI. Try the manual return in V01a and Meta in V01b on existing sources while P02-P04 connect the motion tooling. Keep the two provider increments independent. Alternate V02 and G02 against the very same candidate. Split cross-repository work into separately reviewed changes. P05 is optional for a manual pilot. No release inherits a pass from another column.
@@ -1917,6 +1917,118 @@ it.
 - **Human checks.** There was no hands-on visual or artistic check, no Unreal
   rendering and no cooked build.
 - **Push.** Nothing was pushed.
+
+### P05 results · proposals for one actor and range
+
+Recorded on 17 December 2026.
+
+**Run record (2026-12-17).**
+- **Code tested:** branch `feat/directed-performance-p05` in its own plain clone, cut from `9063e56` ("merge: P02 performances into V01a for P04"). Commits `76a2237` (server and backend tests) and `641826d` (web, unit and e2e). The artist's checkout and its uncommitted edits on `feat/blockout-to-frame` were not touched. P04's output is **not** in this base (see dependency impact below). Merged into the integration branch `feat/directed-performance` as `6f415d4`, after V01b; both migrations (v35 hosted video, v37 proposals) kept in order. After that merge: focused backend (directed performance, portable project, migration, MCP, Meta Muse, hosted) 117 passed of 117, `npm run check` 227 passed, 0 failed.
+- **Tools, packages and isolation:** .NET 10.0.203, Node 22.15.0, Playwright 1.64.1, ModelContextProtocol.AspNetCore 2.2.0. `node_modules` is the real checkout's, through a junction; nothing was installed or downloaded (`dotnet restore` was satisfied from the local NuGet cache with every proxy pointed at a closed port). Every browser run used its own server on port 5186 and its own temporary data root. No credential, provider, GPU, login or ComfyUI queue was touched; every outbound proxy pointed at `127.0.0.1:9`, and the journey asserts that no request left the loopback host.
+- **Fixtures:** no new committed fixtures. HALL-010 is built through the ordinary routes from `rigged-figure.glb` and `clip-arm-raise.glb`, as in P02: "Hall actor" plays "Step forward"; a door is a box stand-in; revision 1 holds grip 42, knock 48, release 60, rear foot plant 82 at 24 fps over 120 frames and the right hand on the handle from 42 to 60. The browser journey adds a second actor, "Hall extra", so a proposal for the wrong actor is a real possibility rather than an invalid id.
+
+**Decisions.** The goal left these open. They were made in this session without the artist and can be revisited.
+
+1. **A proposal is a record of its own, not a revision.** `ScenePerformanceProposals` (migration `20261217-performance-proposals-v37`, with the usual pre-migration backup; v35 and v36 are left to other branches) holds the project, scene, actor instance, base scene version, base revision, base payload hash and the base payload itself, the range, the observed scene time and camera, the origin (`manual`, `mcp`, `webmcp`), the rationale (untrusted text, at most 600 characters), the proposed payload and its hash, the state (Pending, Applied, Rejected, Stale), the stale reason, the applied revision, an idempotency key unique per project, and timestamps. It is filtered to the active project.
+2. **The state token is the head's payload hash** (the projection's hash for an actor with only a clip, revision 0). A proposal must also carry the scene version and revision it read. Any of the three moving on is a conflict (`stale_scene` or `stale_context`, retryable).
+3. **One staging path for every origin.** `ScenePerformanceProposalService` stages through the checks a save makes, now one shared method (`ScenePerformanceService.CheckChangeAsync`: the clip is still bound, the payload fits the scene, no locked value changes), then the proposal's own rules: something must change; no lock may be put on or taken off; and nothing outside the range may change. Staging writes no revision and no performance row.
+4. **The range rule is strict and named.** Range is `[start, end]`, inclusive, inside `0 … max(base, proposed length)`. A beat touches its old and new frame. A contact touches its whole window when what or where it holds changes, and only the frames between each moved edge when just its window moves. The rate, length, clip span, cast and note touch every frame. Every element outside the range is named ("Rear foot plant (frame 82 → 90)").
+5. **Agents send change sets, not payloads.** MCP and WebMCP name beats and contacts by id (add, move, rename, re-anchor, retime, remove; at most 16 and 8), laid over the base the proposal is bound to. A contact's model revision is the one the scene holds for the object it names. Agents cannot touch spans, cast, note, length or locks. The manual path stages a full payload from the panel, under the same rules.
+6. **The diff is the server's.** Change lines (the same wording as revision history), each beat, contact and span before and after, the locks held both before and after ("preserved"), and whether everything outside the range is unchanged. It is computed on every read from the stored base and proposed payloads. A pending proposal whose base moved on reads as Stale with its reason; reading writes nothing.
+7. **Apply is the artist's, writes one revision, and is idempotent.** Only `POST /api/performance-proposals/{id}/apply` applies, and only the panel calls it. It calls `ScenePerformanceService.SaveAsync` with the proposal's base scene version and revision as expected values and the key `performance-proposal:{id:N}`; the decision is written in the same transaction as the revision. Applying again returns the same revision. If the revision exists but the decision was lost, applying records that revision instead of writing a second one or calling it stale. A base that moved on is refused with 409, writes nothing and marks the proposal Stale. The revision's origin is `Proposal (manual|mcp|webmcp)`. Apply approves, renders, dispatches and ships nothing.
+8. **Reject writes only the decision.** A rejected proposal cannot be applied (400). An applied proposal cannot be rejected (400, "undo instead"). A stale one can be rejected.
+9. **MCP: one read, one stage, nothing else.** `get_performance_context` (read-only) and `propose_performance_change` (ReadOnly=false, Destructive=false, Idempotent=false, OpenWorld=false). There is deliberately no MCP or WebMCP tool that applies or rejects.
+10. **WebMCP is bound to what is on screen.** The two browser tools (appended, 14 registered) take the scene from the open workspace and the actor, revision, token and range from the selected actor's Performance panel, which publishes them through the director view. They refuse `no_scene_open`, `wrong_surface`, `unsaved_scene`, `no_actor_selected`, `unsaved_performance`, `wrong_target` (an actor other than the selected one) and `stale_context` (a revision or token no longer on screen; the server checks again against the newest). The range comes from the panel, never from the agent.
+11. **The panel.** Under the editor: **Propose instead of saving** (From/To frames, **Fit range to my changes**, an optional why). Below it, **Proposals** for the selected actor, also shown when the actor has no performance yet: origin, range, why, change lines, before/after for beats, contacts and spans, preserved locks, an unchanged-outside line, **Apply as revision N** and **Reject**. A stale proposal shows its reason and "Stale · cannot apply". Apply waits while the panel has unsaved edits or the scene is unsaved. Decided proposals fold under **Decided**. All controls are native buttons and inputs (keyboard reachable; the journey applies one with Enter) and at least 44 px tall on coarse pointers.
+12. **Packages and deletion.** The working package carries proposals, decided or not. Import rewrites both payloads to the copy's ids with the same remapping as revisions, recomputes both hashes and keeps `SourcePayloadHash`; a pending proposal whose base was the imported head stays current in the copy and applies there. A package from before P05 imports with none. Deleting a project deletes its proposals. Asset usage does not count a proposal as a use (a proposal can only be applied while its clip and props still validate).
+13. **P02's upgrade test was corrected, not weakened.** It simulates a database from before performances by dropping their tables and migration row; it now also drops the proposals table and its row, since such a database has neither. Otherwise its `LIKE 'ScenePerformance%'` count would see the new table in the backup.
+
+**Tests.**
+- `DirectedPerformanceP05ProposalTests` (9):
+  - Staging: diff and preserved locks (camera, casting), before/after text for a moved beat and a re-anchored contact, no revision and no change to playback; a retried key returns the same proposal; the same key for another change is 409.
+  - Refusals, nothing staged: beats and contacts outside the range named (moved, added, removed, retimed, re-held), two at once, note and length; lock on/off, a timing-locked value (also with unlock in the same proposal), a contact on the actor itself, no change, reversed and over-long ranges, an over-long rationale; stale revision, token and scene version (409); the same refusals as envelopes (`out_of_range`, `stale_context` retryable).
+  - Apply: one revision equal by hash and change lines to a manual save of the same payload; no job, shot, approval or scene change; applying again and after a lost decision return revision 2 with no second revision; from a clip-only actor it writes revision 1.
+  - Stale and reject: a second proposal reads Stale without being written as such; applying it is 409, writes nothing and stores Stale; a newer scene version does the same; reject writes nothing; a rejected one cannot be applied; an applied one cannot be rejected.
+  - Another project can neither list, stage, apply, reject nor read context (404 / `scene_not_found`); the row stays scoped.
+  - A new host on the same data root lists the same proposals and diff; the working package carries them on new ids and the copy applies one; a pre-P05 package imports with none.
+  - A database without the table upgrades with a backup (`framewright-before-20261217-performance-proposals-v37-*.db` + `.sha256`), keeps its two revisions and then stages and applies.
+  - Server MCP over its real `/mcp` endpoint with a JSON-RPC test client: exactly the ten expected tools, the two performance tools' annotations, context with token, locks and range, staging with origin `mcp` and no revision, a locked anchor refused (`locked`), a stale context refused.
+  - The browser route: context with time, invalid range, a prop instead of an actor; an added contact on a stand-in; a field outside the closed schema is 400; empty, unknown and duplicate change sets refused.
+- `unit/performanceProposals.test.ts` (7): the range a change needs (beats, contacts, whole-timeline values), lock changes, range problems, origin, headline, state, preserved-locks line and review order.
+- `e2e/directed-performance-p05.spec.ts`, one journey on desktop Chromium and iPad Pro 11 WebKit (taps on the tablet):
+  - (a) by hand: move the knock, Fit range (48–50), set 40–64, Propose; the panel stays on revision 1 and the card shows origin, why, before/after, `Keeps every locked value: casting.`; a plant move to 90 is refused by name; a second proposal; Apply is held back by unsaved edits, then applied from the keyboard as revision 2 (`Proposal (manual)`); the other goes Stale and cannot be applied; Reject writes nothing; Undo and a manual Save of the same change store the same hash.
+  - (b) synthetic WebMCP client (a `document.modelContext` shim installed by the test, **not** an actual host): 14 tools; context reads revision 5, the panel's 40–64 range and the casting lock; the same change proposed with origin `webmcp` appears in the panel without a reload and, applied, stores the same hash again. Refused: no actor selected; another actor than the selected one (`wrong_target`, nothing staged for it); unsaved panel edits even with a context read just before them; a revision no longer on screen (`stale_context`).
+  - (c) a proposal over 76–90 survives a reload; a second page with no `modelContext` at all lists it and applies it as revision 8; no job exists.
+  - (d) no browser errors and no request off the loopback host.
+
+**Results (exact).**
+- Backend, focused (`DirectedPerformanceP05|DirectedPerformanceP02`): 16 passed, 0 failed (`logs/sabotage-server.log`, restored run).
+- Backend, full suite, run 1: 679 passed, 1 failed of 680 (`logs/backend-full-1.log`). The failure is `ProjectInterviewTests.InterviewReportsADeliveryCanvasConsistentWithItsOwnRationale`, its own 10 s client timeout under full-suite load; the four `ProjectInterviewTests` pass alone (`logs/backend-interview-rerun.log`). P05 does not touch that path. Run 2, on the committed tree `641826d`: 680 passed, 0 failed of 680 (`logs/backend-full-2.log`).
+- Frontend `npm run check` (typecheck, lint, format, 222 unit tests): passed (`logs/web-check-final.log`).
+- Browser: `directed-performance-p05`, `-p02`, `-v01a` and `webmcp` specs on both projects, 24 passed, 0 failed (`logs/e2e-set-final.log`). An earlier run (`logs/e2e-set-1.log`) had 3 failures: two were the WebMCP registration-order assertion (fixed by appending the two tools after the existing twelve), and one was P02 on the tablet failing its console check with WebKit's "Fetch API cannot load …/api/studio due to access control checks" during navigation. That did not recur in two further runs (`logs/e2e-set-2.log`, `logs/e2e-set-final.log`); it is not root-caused and may predate P05.
+- `.\scripts\public-release-audit.ps1`: passed (`logs/audit.log`).
+
+**Sabotage sweep** (`sabotage.py`, copied from V01a: one break per case, the tests that should catch it, exact bytes restored and touched; a case is caught only on an assertion failure, and a compile error or busy port is INVALID). 26 of 26 caught.
+
+| Group | Deliberate defect | Result | Caught by |
+| --- | --- | --- | --- |
+| server | staging ignores a stale revision | CAUGHT | refusals test |
+| server | staging ignores a stale state token | CAUGHT | refusals test |
+| server | staging skips the range check | CAUGHT | refusals test |
+| server | a contact point compared by reference | CAUGHT | staging, stale/reject, browser-route tests |
+| server | the shared lock check skipped | CAUGHT | P02 lock test, P05 refusals and MCP tests |
+| server | a proposal may lock or unlock | CAUGHT | refusals test |
+| server | apply ignores its base revision | CAUGHT | stale/reject test |
+| server | a refused apply does not mark the proposal stale | CAUGHT | stale/reject test |
+| server | the apply key is not derived from the proposal | CAUGHT | apply test (lost decision) |
+| server | reject writes a revision | CAUGHT | stale/reject and restart/package tests |
+| server | reject reaches another project | CAUGHT | cross-project test |
+| server | the diff omits the preserved locks | CAUGHT | staging and MCP tests |
+| server | the MCP propose tool also applies | CAUGHT | MCP test |
+| server | the MCP propose tool claims to be read-only | CAUGHT | MCP test |
+| server | the upgrade never creates the proposals table | CAUGHT | upgrade test |
+| server | the working package leaves proposals behind | CAUGHT | restart/package test |
+| web | a moved contact edge counts its whole window | CAUGHT (second sweep) | unit: contact windows |
+| web | an unknown origin is passed off as the artist | CAUGHT | unit: labels |
+| web | a stale proposal sorts before a waiting one | CAUGHT | unit: review order |
+| web | a range may run past the performance | CAUGHT | unit: range problems |
+| e2e | the browser tool proposes for an actor not selected | CAUGHT | journey: `wrong_target` |
+| e2e | the browser tool proposes over unsaved edits | CAUGHT (second sweep) | journey: `unsaved_performance` |
+| e2e | the browser tool ignores the panel's range | CAUGHT | journey: assisted range 40–64 |
+| e2e | a staged proposal does not reach the panel until a reload | CAUGHT (second sweep) | journey: card appears |
+| e2e | a stale proposal can still be applied | CAUGHT (second sweep) | journey: Apply disabled |
+| e2e | the panel stages over the whole performance, not the artist's range | CAUGHT | journey: manual range 40–64 |
+
+Notes on the sweep, so the totals are not overstated:
+- First web sweep: "a moved contact edge counts its whole window" was **MISSED**. The unit test only moved an end edge, or both. A start-only case was added (`[42, 44]`), and the second sweep caught it (`sabotage-web.json`).
+- First e2e sweep: two sabotages did not compile (TypeScript), and the harness recorded them as INVALID, not caught. They were rewritten to compile and caught in the second sweep (`sabotage-e2e-retry.json`). "Proposes over unsaved edits" was caught in the first sweep only because the journey's call carried an older token (it failed with `stale_context`); the step now uses a token read just before the edits, so without the guard it would really stage, and the second sweep caught it for that reason.
+- Every case was restored byte for byte and the focused suite passed after each group (`restored` rows). The tree is clean at `641826d`.
+
+**Evidence** (all under `scratchpad\p05-evidence\`):
+- `logs\` — baseline P02 run, focused and full backend runs, interview rerun, web checks, every e2e run, sabotage logs, audit.
+- `screens\` — `p05-manual-staged`, `p05-applied-and-stale`, `p05-agent-proposal`, `p05-reconnected-without-webmcp`, each `-desktop.png` and `-tablet.png` (from the final run).
+- `sabotage.py`, `sabotage-server.json`, `sabotage-web.json`, `sabotage-e2e.json`, `sabotage-e2e-retry.json`.
+- `commit1.txt`, `commit2.txt` — the commit messages.
+
+**Not run, and why.**
+- **Actual-host check: not run.** No real MCP or WebMCP host is configured on this workstation and login flows were not authorized. The server MCP evidence is an in-process JSON-RPC client against the real `/mcp` endpoint; the browser evidence is a test-installed `document.modelContext` shim. Neither proves a real host discovers the tools, shows the context or reconnects. This is the open half of the exit criterion "Real host and manual paths produce equivalent saved state".
+- `.\scripts\verify.ps1` (full gate): not run, because it reinstalls dependencies and `node_modules` here is a junction to the artist's checkout. Its parts that apply were run individually (backend suite, `npm run check`, audit), but not the whole Playwright suite: only the P05, P02, V01a and WebMCP specs.
+- Human acceptance of the panel, physical stylus, packaged runtime: not run. AI inspection of the screenshots is not human acceptance.
+- Old-schema migration uses the current schema with the new table and migration row removed, as P02 did; no database written by a v35/v36 branch was available.
+
+**Dependency impact.**
+- P05's row depends on P04, which is not in this base. P05 does not use P04's action spans: agents change beats and contacts only, and the single span must still equal the clip binding. When P04 lands (it reserves v36), rebase P05 onto it, re-run the migration chain and the P05/P02 suites, and decide whether proposals may change P04's action spans (the range rule already treats any span change as touching every frame).
+- P06 may build on the contract (shared service, routes, tools, panel) but not on actual-host behaviour until it is checked.
+
+**Checkpoint and next action.** Two local commits on `feat/directed-performance-p05` (`76a2237`, `641826d`); nothing pushed. Next: an authorized actual-host check (a real MCP client on `/mcp`, and a browser exposing WebMCP) for discovery, context on screen, a proposal reviewed in the panel and reconnect; then rebase onto P04 and repeat the evidence.
+
+**Commands** (from the repository root unless noted; every command with `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:9`, `NO_PROXY=localhost,127.0.0.1,::1`):
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore --filter "FullyQualifiedName~DirectedPerformanceP05|FullyQualifiedName~DirectedPerformanceP02"`
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore`
+- `npm --prefix src/storyboard-studio-web run check`
+- `npx playwright test e2e/directed-performance-p05.spec.ts e2e/directed-performance-p02.spec.ts e2e/directed-performance-v01a.spec.ts e2e/webmcp.spec.ts`, from `src/storyboard-studio-web`, with `STUDIO_E2E_PORT=5186` (and `P05_EVIDENCE_DIR` to copy screenshots)
+- `.\scripts\public-release-audit.ps1`
+- `python -I sabotage.py <clone> server|web|e2e|e2e-retry`
 
 ### P03-P04 · motion candidates
 
