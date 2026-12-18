@@ -139,12 +139,13 @@ public sealed class DirectedPerformanceV01bMuseTests(ITestOutputHelper output)
             Assert.Equal(1, run.Tools.Conforms);
 
             var json = await ManifestJsonAsync(factory, manifest.Id);
-            Evidence("packet", JsonNode.Parse(json)!["museVideo"]!);
+            Evidence("packet", JsonNode.Parse(json)!["hostedVideo"]!);
             var root = JsonNode.Parse(json)!.AsObject();
             Assert.Equal(4, (int)root["schemaVersion"]!);
             Assert.False(root.ContainsKey("followBlockout"));
             Assert.False(root.ContainsKey("videoSeed"));
-            var muse = root["museVideo"]!.AsObject();
+            Assert.False(root.ContainsKey("museVideo"));
+            var muse = root["hostedVideo"]!.AsObject();
             Assert.Equal(("muse-video-2.0", 5, "16:9", "720p"), ((string)muse["model"]!, (int)muse["duration"]!, (string)muse["ratio"]!, (string)muse["resolution"]!));
             Assert.Equal((80, "2026-12-17", plan.PlanDigest, plan.IntentDigest), ((int)muse["estimatedUsdCents"]!, (string?)muse["pricingDate"], (string)muse["planDigest"]!, (string)muse["intentDigest"]!));
             var uploads = muse["uploads"]!.AsArray();
@@ -187,6 +188,7 @@ public sealed class DirectedPerformanceV01bMuseTests(ITestOutputHelper output)
                 var h3Json = JsonNode.Parse(await ManifestJsonAsync(factory, (await h3.Content.ReadFromJsonAsync<GenerationManifestSummary>(RenderFromBlockoutTests.WebJson))!.Id))!.AsObject();
                 Assert.True(h3Json.ContainsKey("followBlockout"));
                 Assert.True(h3Json.ContainsKey("videoSeed"));
+                Assert.False(h3Json.ContainsKey("hostedVideo"));
                 Assert.False(h3Json.ContainsKey("museVideo"));
             }
 
@@ -226,7 +228,7 @@ public sealed class DirectedPerformanceV01bMuseTests(ITestOutputHelper output)
                 Assert.Equal(["guide.mp4", "look.png", "cast.png"], consent.Files.Select(file => file.SentAs));
                 Assert.All(consent.Files, file => Assert.True(file.Bytes > 0));
                 Assert.Equal(consent.Files.Sum(file => file.Bytes), consent.TotalBytes);
-                var packet = JsonNode.Parse(await ManifestJsonAsync(factory, manifest.Id))!["museVideo"]!;
+                var packet = JsonNode.Parse(await ManifestJsonAsync(factory, manifest.Id))!["hostedVideo"]!;
                 Assert.Equal(packet["uploads"]!.AsArray().Select(item => (string)item!["asset"]!["contentHash"]!), consent.Files.Select(file => file.Sha256));
                 Assert.Contains(consent.Notices, notice => notice.Contains("30 days", StringComparison.Ordinal));
                 Assert.Contains(consent.Notices, notice => notice.Contains("outside zero data retention", StringComparison.Ordinal));
@@ -972,7 +974,7 @@ public sealed class DirectedPerformanceV01bMuseTests(ITestOutputHelper output)
         => (await PlansAsync(client, hall)).Plans.Single(plan => plan.ProfileId == Muse);
 
     private static Task<HttpResponseMessage> PrepareAsync(HttpClient client, Hall hall, int version, string? planDigest, string brief = Direction, string? takeId = null)
-        => client.PostAsJsonAsync($"/api/shots/{hall.ShotId}/muse-video", new PrepareMuseVideoRequest(version, brief, hall.StartCandidateId, hall.TakeJobId, planDigest, takeId));
+        => client.PostAsJsonAsync($"/api/shots/{hall.ShotId}/muse-video", new PrepareHostedVideoRequest(version, brief, hall.StartCandidateId, hall.TakeJobId, planDigest, takeId));
 
     private static async Task<GenerationManifestSummary> PreparedAsync(HttpClient client, Hall hall, int version, string planDigest, string brief = Direction, string? takeId = null)
     {

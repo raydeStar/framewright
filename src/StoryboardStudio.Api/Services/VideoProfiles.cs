@@ -101,15 +101,15 @@ public static class VideoProfiles
 /// 2026-12-17: 1280 × 720 at 24 fps (16:9 only), one silent guide of at least
 /// 4 s plus a look and a cast picture, output of 4 to 30 whole seconds, no
 /// seed, 8 cents a second for the guide and for the output. V01b connects it
-/// to <see cref="MetaMuseVideoAdapter"/>; while that is off or has no Meta key
-/// it stays planning only, and it never sends anything without the artist's
-/// explicit upload approval.
+/// to <see cref="MetaMuseVideoDestination"/>, whose hosted adapter registers
+/// it; while that is off or has no Meta key it stays planning only, and it
+/// never sends anything without the artist's explicit upload approval.
 /// </summary>
-public sealed class MuseVideo2Profile : IVideoProfileSource
+public static class MuseVideo2Profile
 {
     public const string Id = "meta-muse-video-2";
 
-    public VideoProfileV1 DestinationProfile { get; } = new(
+    public static VideoProfileV1 Profile { get; } = new(
         Id, "Meta Muse Video 2 · edit this performance", "Muse Video 2",
         "Meta Muse Video 2 (planning assumptions, 2026-12-17)", AdapterId: Id, Provider: "Meta",
         FollowsPerformance: true, VideoProfileV1.Remote,

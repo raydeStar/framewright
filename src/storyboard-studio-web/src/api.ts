@@ -241,15 +241,15 @@ export const studioApi = {
     if (!response.ok) { const text = await response.text(); let problem: { error?: string; title?: string } | undefined; try { problem = JSON.parse(text) } catch { /* keep text */ } throw new ApiError(problem?.error || problem?.title || text || `${response.status} ${response.statusText}`, response.status) }
     return response.json() as Promise<VideoTakeImportSummary>
   },
-  // V01b · freezes a Meta Muse Video 2 packet from the reviewed plan; nothing is uploaded.
-  prepareMuseVideo: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; firstFrameCandidateId?: string; guideRenderJobId?: string; planDigest?: string; takeId?: string }) =>
-    request<GenerationManifestSummary>(`/api/shots/${shotId}/muse-video`, { method: 'POST', body: JSON.stringify(body) }),
+  // V01b · freezes a packet for one hosted destination from its reviewed plan; nothing is uploaded.
+  prepareHostedVideo: (shotId: string, profileId: string, body: { expectedShotVersion: number; motionBrief: string; firstFrameCandidateId?: string; guideRenderJobId?: string; planDigest?: string; takeId?: string }) =>
+    request<GenerationManifestSummary>(`/api/shots/${shotId}/hosted-video/${encodeURIComponent(profileId)}`, { method: 'POST', body: JSON.stringify(body) }),
   // V01b · every file, the estimate and the notices for one frozen packet. Reading it sends nothing.
   hostedConsent: (manifestId: string) => request<HostedVideoConsentSummary>(`/api/manifests/${manifestId}/hosted-consent`),
   // V01b · the artist's approval of that exact list: uploading and creating the video happen together, or not at all.
   hostedGenerate: (manifestId: string, body: { expectedManifestHash: string; consentDigest: string }) =>
     request<JobSummary>(`/api/manifests/${manifestId}/hosted-generate`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
-  museTakes: (shotId: string) => request<ShotHostedVideoTakesSummary>(`/api/shots/${shotId}/muse-takes`),
+  hostedTakes: (shotId: string) => request<ShotHostedVideoTakesSummary>(`/api/shots/${shotId}/hosted-takes`),
   h3Diagnostics: (shotId: string, manifestId: string) => request<H3PacketDiagnosticsSummary>(`/api/shots/${shotId}/video-manifests/${manifestId}/h3-diagnostics`),
   // P02: an actor's performance. Reading writes nothing; save and undo each write one revision.
   scenePerformance: (sceneId: string, instanceId: string) =>

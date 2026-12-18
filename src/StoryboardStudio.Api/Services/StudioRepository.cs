@@ -1698,15 +1698,15 @@ public sealed class StudioRepository(
     /// cast's references lead the authorities, there is no last frame, and the
     /// take, its 24 fps copy, the pictures in tag order, and the tagged prompt are
     /// frozen as <c>followBlockout</c>.
-    /// With <paramref name="muse"/> as well (V01b), the same take is frozen for
-    /// Meta Muse Video 2 instead, as its own <c>museVideo</c> section: the guide
-    /// at Muse's size, the look and at most one cast picture in upload order,
-    /// the tagged prompt and the estimate. It has no seed and no
-    /// <c>followBlockout</c> section, so no H3 packet is changed by it.
+    /// With <paramref name="hosted"/> as well (V01b), the same take is frozen for
+    /// a hosted destination instead, as the <c>hostedVideo</c> section: the guide
+    /// at the destination's size, the look and the cast pictures it takes in
+    /// upload order with its own tags, its prompt and the estimate. It has no
+    /// seed and no <c>followBlockout</c> section, so no H3 packet is changed by it.
     /// </summary>
-    internal async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoManifestAsync(Guid shotId, PrepareVideoManifestRequest request, BlockoutMotionSource? motion, CancellationToken cancellationToken, MuseVideoSource? muse = null)
+    internal async Task<RepositoryResult<GenerationManifestSummary>> PrepareVideoManifestAsync(Guid shotId, PrepareVideoManifestRequest request, BlockoutMotionSource? motion, CancellationToken cancellationToken, HostedVideoSource? hosted = null)
     {
-        if (muse is not null && motion is null) return RepositoryResult<GenerationManifestSummary>.Invalid("A Muse packet follows a blockout take.");
+        if (hosted is not null && motion is null) return RepositoryResult<GenerationManifestSummary>.Invalid("A hosted packet follows a blockout take.");
         var project = await db.Projects.AsNoTracking().SingleAsync(x => x.Id == projectScope.ProjectId, cancellationToken);
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
         if (shot is null) return RepositoryResult<GenerationManifestSummary>.NotFound();
@@ -1785,7 +1785,7 @@ public sealed class StudioRepository(
                 : null)).ToArray();
         var constraints = JsonSerializer.Deserialize<string[]>(shot.ConstraintsJson) ?? [];
         var motionBrief = WorldPromptContract.Build(project) + "\n\nVIDEO MOTION BRIEF:\n" + request.MotionBrief.Trim() + "\n\nVISUAL MOTION ONLY. Do not generate background music, dialogue, voices, narration, or sound effects. Preserve the selected first frame and locked world canon. A last frame is an optional compatibility-tested target, not permission to leap or ignore intermediate continuity.";
-        if (muse is not null) motionBrief += "\n\n" + MetaMuse.Contract(motion!.ReferenceFrames, motion.Reencoded);
+        if (hosted is not null) motionBrief += "\n\n" + hosted.Destination.Contract(motion!.ReferenceFrames, motion.Reencoded);
         else if (motion is not null) motionBrief += "\n\n" + BlockoutMotion.Contract(motion.ReferenceFrames, motion.FramesRead, motion.Reencoded, motion.TakeFramesPerSecond);
         var takeId = NormalizeTakeId(request.TakeId);
         var proxy = ProductionVideoContract.VideoCanvas(project.DeliveryWidth, project.DeliveryHeight, request.Quality);
@@ -1795,31 +1795,36 @@ public sealed class StudioRepository(
         var videoSeed = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes(seedPacket)), 0) & long.MaxValue;
         var payload = new { schemaVersion = 4, projectId = projectScope.ProjectId, projectFormat = new { project.AspectRatio, project.FramesPerSecond, deliveryWidth = project.DeliveryWidth, deliveryHeight = project.DeliveryHeight, project.ColorSpace, project.AudioSampleRate, fit = "cover-center-crop" }, videoCanvas = new { proxy.Width, proxy.Height }, worldSettings = WorldPromptContract.Snapshot(project), shot = new { shot.Id, shot.Code, version = shot.Version, shot.Description, shot.DurationFrames, shot.Camera, shot.Action }, firstFrame = new { firstFrame.Id, candidateId = firstCandidate?.Id, candidateVersion = firstCandidate?.Version, firstFrame.ContentHash, firstFrame.Width, firstFrame.Height }, lastFrame = lastFrame is null ? null : new { lastFrame.Id, candidateId = lastCandidate?.Id, candidateVersion = lastCandidate?.Version, lastFrame.ContentHash, lastFrame.Width, lastFrame.Height }, route = GenerationRoute.FastDraft.ToString(), purpose = GenerationPurpose.Video.ToString(), creativeBrief = motionBrief, authorities, constraints, endpointCompatibilityConfirmed = lastFrame is not null && request.ConfirmEndpointCompatibility, videoQuality = request.Quality.ToString(), videoSeed, videoTakeId = takeId, frozenInputs = new FrozenGenerationInputs(GenerationFrozenInputContract.Capture(firstFrame), lastFrame is null ? null : GenerationFrozenInputContract.Capture(lastFrame), frozenAuthorityInputs) };
         var manifestJson = JsonSerializer.Serialize(payload, CanonicalJson);
-        if (muse is not null)
+        if (hosted is not null)
         {
+            var (destination, terms, profile) = (hosted.Destination, hosted.Destination.Terms, hosted.Destination.Profile);
             var node = JsonNode.Parse(manifestJson)!.AsObject();
-            // Muse takes no seed: another attempt is a new take, and the packet says so by having none.
+            // A hosted destination takes no seed: another attempt is a new take, and the packet says so by having none.
             node.Remove("videoSeed");
-            var take = new MuseTakeRecord(motion!.TakeJobId, motion.Take.Id, motion.Take.ContentHash, motion.BindingId, motion.TakeFramesPerSecond, motion.TakeFrameCount);
-            var uploads = new List<MuseUpload> { new("guide", "@Video1", "video", null, GenerationFrozenInputContract.Capture(motion.Reference)), new("look", "@Image1", "image", null, GenerationFrozenInputContract.Capture(firstFrame)) };
-            string? castLine = null;
-            if (muse.CastReferenceId is { } castId)
+            var take = new HostedTakeRecord(motion!.TakeJobId, motion.Take.Id, motion.Take.ContentHash, motion.BindingId, motion.TakeFramesPerSecond, motion.TakeFrameCount);
+            // The guide, the look, then the cast in the order the take frames it; each kind is counted for its tag.
+            var guide = new HostedUploadRecord("guide", destination.Tag("video", 1), "video", null, GenerationFrozenInputContract.Capture(motion.Reference));
+            var pictures = new List<(HostedUploadRecord Upload, string? Line)> { (new(profile.FirstPictureRole, destination.Tag("image", 1), "image", null, GenerationFrozenInputContract.Capture(firstFrame)), null) };
+            foreach (var (castId, castLine) in hosted.Cast)
             {
                 var authority = selectedAuthorityVersions.SingleOrDefault(item => string.Equals(item.Authority.Id, castId, StringComparison.OrdinalIgnoreCase));
-                if (authority?.Version.ImageAssetId is not { } castImage) return RepositoryResult<GenerationManifestSummary>.Conflict("The cast picture is no longer among the shot's references. Review the Muse plan again.");
-                uploads.Add(new("cast", "@Image2", "image", authority.Authority.Id, GenerationFrozenInputContract.Capture(authorityImageAssets[castImage])));
-                castLine = muse.CastLine;
+                if (authority?.Version.ImageAssetId is not { } castImage) return RepositoryResult<GenerationManifestSummary>.Conflict($"The cast picture is no longer among the shot's references. Review the {terms.Label} plan again.");
+                pictures.Add((new("cast", destination.Tag("image", pictures.Count + 1), "image", authority.Authority.Id, GenerationFrozenInputContract.Capture(authorityImageAssets[castImage])), castLine));
             }
-            var prompt = MetaMuse.Prompt(request.MotionBrief, shot.Description, castLine,
+            (HostedUploadRecord Upload, string? Line)[] ordered = profile.GuideFirst ? [(guide, null), .. pictures] : [.. pictures, (guide, null)];
+            var uploads = ordered.Select(item => item.Upload).ToArray();
+            var prompt = destination.Prompt(new HostedPromptInput(request.MotionBrief, shot.Description,
+                [.. ordered.Select(item => new HostedPromptUpload(item.Upload.Role, item.Upload.Tag, item.Upload.Kind, item.Line))],
                 [.. selectedAuthorityVersions
-                    .Where(item => !string.Equals(item.Authority.Id, muse.CastReferenceId, StringComparison.OrdinalIgnoreCase))
+                    .Where(item => !hosted.Cast.Any(cast => string.Equals(cast.ReferenceId, item.Authority.Id, StringComparison.OrdinalIgnoreCase)))
                     .Select(item => $"{item.Authority.Name} ({item.Authority.Category}) v{item.Authority.Version}: {item.Version.Description} LOCKED: {item.Version.LockedConstraint}")],
-                constraints);
-            if (MetaMuse.CheckTags(prompt, [.. uploads.Select(item => item.Tag)]) is { } tagProblem) return RepositoryResult<GenerationManifestSummary>.Invalid(tagProblem);
-            node["museVideo"] = JsonSerializer.SerializeToNode(new MuseVideoPacket(
-                MetaMuseVideoAdapter.AdapterId, MuseVideo2Profile.Id, muse.PlanDigest, muse.IntentDigest,
-                MetaMuse.Model, muse.OutputFrames / MetaMuse.FramesPerSecond, MetaMuse.Ratio, MetaMuse.Resolution, MetaMuse.Width, MetaMuse.Height, MetaMuse.FramesPerSecond, muse.OutputFrames,
-                take, motion.Reencoded, [.. uploads], prompt, muse.EstimatedUsdCents, muse.PricingDate, muse.Retention), CanonicalJson);
+                constraints));
+            if (destination.CheckTags(prompt, [.. uploads.Select(item => item.Tag)]) is { } tagProblem) return RepositoryResult<GenerationManifestSummary>.Invalid(tagProblem);
+            var (width, height, rate) = (profile.NativeWidth!.Value, profile.NativeHeight!.Value, profile.FramesPerSecond);
+            node[HostedVideoPackets.Section] = JsonSerializer.SerializeToNode(new HostedVideoPacket(
+                profile.Id, profile.Id, hosted.PlanDigest, hosted.IntentDigest,
+                terms.Model, hosted.OutputFrames / rate, terms.Ratio, terms.Resolution, width, height, rate, hosted.OutputFrames,
+                take, motion.Reencoded, uploads, prompt, hosted.EstimatedUsdCents, hosted.PricingDate, hosted.Retention), CanonicalJson);
             manifestJson = node.ToJsonString(CanonicalJson);
         }
         else if (motion is not null)
@@ -1848,9 +1853,9 @@ public sealed class StudioRepository(
         var existing = await db.GenerationManifests.AsNoTracking().SingleOrDefaultAsync(x => x.ManifestHash == manifestHash, cancellationToken); if (existing is not null) return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(existing));
         var record = new GenerationManifestRecord { Id = Guid.NewGuid(), ShotId = shot.Id, ShotCode = shot.Code, ShotVersion = shot.Version, SketchId = Guid.Empty, SketchRevision = 0, Route = GenerationRoute.FastDraft.ToString(), Purpose = GenerationPurpose.Video.ToString(), State = ManifestState.Prepared.ToString(), CreativeBrief = motionBrief, AuthoritiesJson = JsonSerializer.Serialize(authorities, CanonicalJson), ConstraintsJson = JsonSerializer.Serialize(constraints, CanonicalJson), ManifestJson = manifestJson, ManifestHash = manifestHash, ProviderCallMade = false, CompositionAssetId = firstFrame.Id, CompositionAssetHash = firstFrame.ContentHash, LastFrameAssetId = lastFrame?.Id, LastFrameAssetHash = lastFrame?.ContentHash, CreatedAt = timeProvider.GetUtcNow() };
         db.GenerationManifests.Add(record);
-        AddAudit("VideoManifestPrepared", "Shot", shotId.ToString(), muse is null
+        AddAudit("VideoManifestPrepared", "Shot", shotId.ToString(), hosted is null
             ? new { record.Id, record.ManifestHash, firstFrame = firstFrame.Id, firstFrameCandidate = firstCandidate?.Id, lastFrame = lastFrame?.Id, lastFrameCandidate = lastCandidate?.Id, quality = request.Quality, videoSeed, takeId, providerCallMade = false }
-            : (object)new { record.Id, record.ManifestHash, firstFrame = firstFrame.Id, firstFrameCandidate = firstCandidate?.Id, quality = request.Quality, takeId, engine = MetaMuseVideoAdapter.AdapterId, providerCallMade = false });
+            : (object)new { record.Id, record.ManifestHash, firstFrame = firstFrame.Id, firstFrameCandidate = firstCandidate?.Id, quality = request.Quality, takeId, engine = hosted.Destination.Profile.Id, providerCallMade = false });
         await db.SaveChangesAsync(cancellationToken);
         return RepositoryResult<GenerationManifestSummary>.Ok(MapManifest(record));
     }
@@ -1871,8 +1876,8 @@ public sealed class StudioRepository(
         if (source is null || source.State != ManifestState.Completed.ToString()) return RepositoryResult<GenerationManifestSummary>.Conflict("The selected take no longer has a completed frozen video packet.");
         if (!string.Equals(source.ManifestHash, Hash(source.ManifestJson), StringComparison.Ordinal))
             return RepositoryResult<GenerationManifestSummary>.Conflict("The selected take's frozen packet failed its integrity check.");
-        if (MetaMuse.Read(source.ManifestJson) is not null)
-            return RepositoryResult<GenerationManifestSummary>.Invalid("A Meta Muse take is reviewed beside the shot; it is not promoted to Max here.");
+        if (HostedVideoPackets.Read(source.ManifestJson) is { } hostedTake)
+            return RepositoryResult<GenerationManifestSummary>.Invalid($"A hosted take ({hostedTake.AdapterId}) is reviewed beside the shot; it is not promoted to Max here.");
         // A follow-motion take is promoted like any other (B10, after the
         // artist's positive verdict on B09). Its Max packet copies the frozen
         // followBlockout section unchanged, so the same take, pictures and

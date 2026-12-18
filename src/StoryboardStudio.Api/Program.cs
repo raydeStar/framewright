@@ -130,16 +130,17 @@ builder.Services.AddScoped<AssetImageGenerationService>();
 builder.Services.AddScoped<ImageCutoutService>();
 builder.Services.AddScoped<NewAngleService>();
 builder.Services.AddScoped<BlockoutMotionService>();
-// V01: video destinations with no adapter yet register a profile on their own.
-builder.Services.AddSingleton<IVideoProfileSource, MuseVideo2Profile>();
+// V01: video destinations with no adapter yet register a profile on their own;
+// hosted destinations are registered with their adapter below.
 builder.Services.AddScoped<VideoPlanningService>();
 builder.Services.AddScoped<VideoGuideExchangeService>();
 builder.Services.AddScoped<H3PacketDiagnosticsService>();
-// V01b: Meta Muse Video 2, a paid hosted route. Its key has its own slot, and
-// nothing is uploaded until the artist approves the exact files and estimate.
+// V01b: hosted video destinations share one service, one set of routes and one
+// job runner; nothing is uploaded until the artist approves the exact files and
+// estimate. Meta Muse Video 2, a paid route, is the first; its key has its own slot.
 builder.Services.AddSingleton<IMetaCredentialStore, MetaCredentialStore>();
 builder.Services.AddSingleton<IHostedVideoTools, FfmpegHostedVideoTools>();
-builder.Services.AddScoped<MuseVideoService>();
+builder.Services.AddScoped<HostedVideoService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -155,7 +156,7 @@ builder.Services.AddSingleton<IGenerationAdapter, ComfyUiNewAngleAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiBlockoutMotionAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
-builder.Services.AddSingleton<IGenerationAdapter, MetaMuseVideoAdapter>();
+builder.Services.AddHostedVideoDestination<MetaMuseVideoDestination>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddHttpClient("comfyui-generation", client => client.Timeout = TimeSpan.FromMinutes(12));
 builder.Services.AddHttpClient("openai-generation", client => client.Timeout = TimeSpan.FromMinutes(8));
@@ -874,28 +875,36 @@ app.MapPost("/api/shots/{shotId:guid}/video-guide-exports/{returnId:guid}/takes"
     var form = await context.Request.ReadFormAsync(cancellationToken);
     return ToHttpResult(await exchange.ImportAsync(shotId, returnId, form.Files.GetFile("file"), form["tool"], form["settings"], cancellationToken));
 }).DisableAntiforgery();
-// V01b: Meta Muse Video 2. Preparing freezes a packet and sends nothing;
-// the consent view lists exactly what would be uploaded; Upload and generate
-// records that approval and starts the job together, from the workstation only.
-app.MapPost("/api/shots/{shotId:guid}/muse-video", async Task<IResult> (
-    Guid shotId, PrepareMuseVideoRequest request, MuseVideoService muse, CancellationToken cancellationToken)
-    => ToHttpResult(await muse.PrepareAsync(shotId, request, cancellationToken)));
+// V01b: hosted video destinations, by profile id. Preparing freezes a packet
+// and sends nothing; the consent view lists exactly what would be uploaded;
+// Upload and generate records that approval and starts the job together, from
+// the workstation only.
+app.MapPost("/api/shots/{shotId:guid}/hosted-video/{profileId}", async Task<IResult> (
+    Guid shotId, string profileId, PrepareHostedVideoRequest request, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.PrepareAsync(shotId, profileId, request, cancellationToken)));
 app.MapGet("/api/manifests/{manifestId:guid}/hosted-consent", async Task<IResult> (
-    Guid manifestId, MuseVideoService muse, CancellationToken cancellationToken)
-    => ToHttpResult(await muse.ConsentAsync(manifestId, cancellationToken)));
+    Guid manifestId, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.ConsentAsync(manifestId, cancellationToken)));
 app.MapPost("/api/manifests/{manifestId:guid}/hosted-generate", async Task<IResult> (
-    Guid manifestId, HostedVideoGenerateRequest request, HttpContext context, MuseVideoService muse, GenerationJobSignal queue, CancellationToken cancellationToken) =>
+    Guid manifestId, HostedVideoGenerateRequest request, HttpContext context, HostedVideoService hosted, GenerationJobSignal queue, CancellationToken cancellationToken) =>
 {
     var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
     if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
-    var result = await muse.GenerateAsync(manifestId, request, cancellationToken);
+    var result = await hosted.GenerateAsync(manifestId, request, cancellationToken);
     if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
     await queue.QueueAsync(result.Value.Id, cancellationToken);
     return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
 });
+app.MapGet("/api/shots/{shotId:guid}/hosted-takes", async Task<IResult> (
+    Guid shotId, string? profileId, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.TakesAsync(shotId, profileId, cancellationToken)));
+// V01b's Meta routes, kept as thin aliases of the hosted routes for Meta Muse Video 2.
+app.MapPost("/api/shots/{shotId:guid}/muse-video", async Task<IResult> (
+    Guid shotId, PrepareHostedVideoRequest request, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.PrepareAsync(shotId, MuseVideo2Profile.Id, request, cancellationToken)));
 app.MapGet("/api/shots/{shotId:guid}/muse-takes", async Task<IResult> (
-    Guid shotId, MuseVideoService muse, CancellationToken cancellationToken)
-    => ToHttpResult(await muse.TakesAsync(shotId, cancellationToken)));
+    Guid shotId, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.TakesAsync(shotId, MuseVideo2Profile.Id, cancellationToken)));
 // V01a: what a frozen H3 follow packet would give H3, read offline.
 app.MapGet("/api/shots/{shotId:guid}/video-manifests/{manifestId:guid}/h3-diagnostics", async Task<IResult> (
     Guid shotId, Guid manifestId, H3PacketDiagnosticsService diagnostics, CancellationToken cancellationToken)

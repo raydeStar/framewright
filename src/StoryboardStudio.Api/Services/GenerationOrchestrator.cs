@@ -133,9 +133,9 @@ public sealed class GenerationOrchestrator(
             return RepositoryResult<JobSummary>.Invalid("This video follows the blockout take's motion. Only ComfyUI H3 · follow blockout motion can make it; another engine would ignore the take.");
         if (!followsBlockout && motionEngine)
             return RepositoryResult<JobSummary>.Invalid("ComfyUI H3 · follow blockout motion makes only videos prepared with Follow blockout motion.");
-        // V01b · a Muse packet has exactly one engine, and that engine uploads only what the artist approved.
-        var museCheck = HostedCheck(manifest, adapter.Describe().Id, approval);
-        if (museCheck is not null) return museCheck;
+        // V01b · a hosted packet has exactly one engine, its destination's, and that engine uploads only what the artist approved.
+        var hostedCheck = HostedCheck(manifest, adapter.Describe().Id, approval);
+        if (hostedCheck is not null) return hostedCheck;
         var descriptor = adapter.Describe();
         var route = Enum.Parse<GenerationRoute>(manifest.Route);
         var purpose = Enum.Parse<GenerationPurpose>(manifest.Purpose);
@@ -180,26 +180,29 @@ public sealed class GenerationOrchestrator(
     }
 
     /// <summary>
-    /// V01b · refuses a Muse packet on any other engine, the Muse engine on any
-    /// other packet, and either without an approval bound to this very manifest
-    /// and hash. Ordinary packets pass untouched.
+    /// V01b · refuses a hosted packet on any engine but its own destination's, a
+    /// hosted engine on any other packet, and either without an approval bound
+    /// to this very manifest, hash and destination. Ordinary packets pass untouched.
     /// </summary>
-    private static RepositoryResult<JobSummary>? HostedCheck(GenerationManifestRecord manifest, string adapterId, HostedVideoApprovalRecord? approval)
+    private RepositoryResult<JobSummary>? HostedCheck(GenerationManifestRecord manifest, string adapterId, HostedVideoApprovalRecord? approval)
     {
-        var musePacket = MetaMuse.Read(manifest.ManifestJson) is not null;
-        var museEngine = string.Equals(adapterId, MetaMuseVideoAdapter.AdapterId, StringComparison.OrdinalIgnoreCase);
-        if (musePacket && !museEngine)
-            return RepositoryResult<JobSummary>.Invalid("This video was prepared for Meta Muse Video 2. Only that route can make it.");
-        if (!musePacket && museEngine)
-            return RepositoryResult<JobSummary>.Invalid("Meta Muse Video 2 makes only videos prepared for it.");
-        if (!museEngine) return approval is null ? null : RepositoryResult<JobSummary>.Invalid("Only a hosted packet takes an upload approval.");
+        var packet = HostedVideoPackets.MayContain(manifest.ManifestJson) ? HostedVideoPackets.Read(manifest.ManifestJson) : null;
+        var engine = Hosted(adapterId);
+        if (packet is not null && !string.Equals(packet.AdapterId, adapterId, StringComparison.OrdinalIgnoreCase))
+            return RepositoryResult<JobSummary>.Invalid($"This video was prepared for {Hosted(packet.AdapterId)?.Destination.Terms.Name ?? packet.AdapterId}. Only that route can make it.");
+        if (packet is null && engine is not null)
+            return RepositoryResult<JobSummary>.Invalid($"{engine.Destination.Terms.Name} makes only videos prepared for it.");
+        if (engine is null) return approval is null ? null : RepositoryResult<JobSummary>.Invalid("Only a hosted packet takes an upload approval.");
         if (approval is null)
-            return RepositoryResult<JobSummary>.Conflict("Nothing was uploaded: Meta Muse Video 2 needs your approval of exactly what will be uploaded. Review it and choose Upload and generate.");
+            return RepositoryResult<JobSummary>.Conflict($"Nothing was uploaded: {engine.Destination.Terms.Name} needs your approval of exactly what will be uploaded. Review it and choose Upload and generate.");
         if (approval.ManifestId != manifest.Id || !string.Equals(approval.ManifestHash, manifest.ManifestHash, StringComparison.Ordinal) || approval.JobId is not null
-            || !string.Equals(approval.AdapterId, MetaMuseVideoAdapter.AdapterId, StringComparison.OrdinalIgnoreCase))
+            || !string.Equals(approval.AdapterId, adapterId, StringComparison.OrdinalIgnoreCase))
             return RepositoryResult<JobSummary>.Conflict("Nothing was uploaded: that approval is for another packet or was already used. Review the upload again.");
         return null;
     }
+
+    /// <summary>The hosted adapter registered under this id, or null for any other engine.</summary>
+    private HostedVideoAdapter? Hosted(string adapterId) => adapters.TryGetValue(adapterId, out var adapter) ? adapter as HostedVideoAdapter : null;
 
     private void ConsumeApproval(HostedVideoApprovalRecord? approval, JobRecord job, GenerationManifestRecord manifest)
     {
@@ -208,7 +211,7 @@ public sealed class GenerationOrchestrator(
         approval.ProjectId = manifest.ProjectId;
         approval.ShotId = manifest.ShotId;
         db.HostedVideoApprovals.Add(approval);
-        db.HostedVideoRuns.Add(new HostedVideoRunRecord { JobId = job.Id, ProjectId = manifest.ProjectId, ShotId = manifest.ShotId, ManifestId = manifest.Id, Provider = MetaMuse.Provider, UpdatedAt = job.CreatedAt });
+        db.HostedVideoRuns.Add(new HostedVideoRunRecord { JobId = job.Id, ProjectId = manifest.ProjectId, ShotId = manifest.ShotId, ManifestId = manifest.Id, Provider = Hosted(approval.AdapterId)?.Destination.Terms.Provider ?? approval.AdapterId, UpdatedAt = job.CreatedAt });
         AddAudit("HostedUploadApproved", "GenerationManifest", manifest.Id.ToString(), new { approvalId = approval.Id, jobId = job.Id, approval.ManifestHash, approval.ConsentDigest, approval.EstimatedUsdCents });
     }
 
@@ -258,8 +261,8 @@ public sealed class GenerationOrchestrator(
         var shot = await db.Shots.SingleOrDefaultAsync(x => x.Id == failed.ShotId, cancellationToken);
         if (manifest is null || shot is null) return RepositoryResult<JobSummary>.NotFound();
         // Another hosted attempt uploads and pays again, so it needs its own approval.
-        var museCheck = HostedCheck(manifest, descriptor.Id, approval);
-        if (museCheck is not null) return museCheck;
+        var hostedCheck = HostedCheck(manifest, descriptor.Id, approval);
+        if (hostedCheck is not null) return hostedCheck;
         if (shot.Version != manifest.ShotVersion)
             return RepositoryResult<JobSummary>.Conflict("The shot changed after this attempt. Generate again from the current frame so an old packet cannot replace newer work.");
         try { await ResolveFrozenManifestAsync(manifest, cancellationToken); }
@@ -502,7 +505,7 @@ public sealed class GenerationOrchestrator(
             }
 
             var shot = await db.Shots.SingleAsync(x => x.Id == job.ShotId, cancellationToken);
-            if (context.MuseVideo is not null)
+            if (context.HostedVideo is { } hostedVideo)
             {
                 // V01b · a hosted take is reviewed beside the shot, never made current or approved by
                 // arriving: the shot, its versions and its current take are left exactly as they are.
@@ -511,7 +514,8 @@ public sealed class GenerationOrchestrator(
                 job.OutputAssetId = outputAsset.Id;
                 job.ProviderRequestId = output.ProviderRequestId;
                 job.State = JobState.Completed.ToString(); job.Progress = 100; job.Warning = null;
-                job.Phase = stale ? "Muse take ready for review · the shot changed after it was sent" : "Muse take ready for review · not current";
+                var label = Hosted(hostedVideo.AdapterId)?.Destination.Terms.Label ?? "Hosted";
+                job.Phase = stale ? $"{label} take ready for review · the shot changed after it was sent" : $"{label} take ready for review · not current";
                 job.CompletedAt = timeProvider.GetUtcNow(); job.LastHeartbeatAt = job.CompletedAt;
                 manifest.State = ManifestState.Completed.ToString(); manifest.ProviderCallMade = output.ProviderCallMade;
                 AddAudit("GenerationCompleted", "GenerationManifest", manifest.Id.ToString(), new { job.Id, outputAssetId = outputAsset.Id, promoted = false, stale, output.ProviderCallMade, output.ProviderRequestId });
@@ -703,7 +707,7 @@ public sealed class GenerationOrchestrator(
         var videoQuality = VideoQuality.Low; long? videoSeed = null; int? videoWidth = null; int? videoHeight = null; int? deliveryWidth = null; int? deliveryHeight = null; int? videoFramesPerSecond = null; int? videoFrameCount = null; string? deliveryColorSpace = null;
         string? newAnglePrompt = null;
         BlockoutMotionInput? blockoutMotion = null;
-        MuseVideoInput? museVideo = null;
+        HostedVideoInput? hostedVideo = null;
         IHostedJobLedger? ledger = null;
         try
         {
@@ -743,29 +747,32 @@ public sealed class GenerationOrchestrator(
                 throw new GenerationDispatchException("A cast picture in this packet is not among its frozen authorities. Prepare the video again; the provider was not called.");
             blockoutMotion = new(follow.Prompt, video.Asset, video.Path, castIds);
         }
-        // V01b · every Muse upload is checked by its frozen hash, in its frozen order.
-        if (MetaMuse.Read(manifest.ManifestJson) is { } muse)
+        // V01b · every hosted upload is checked by its frozen hash, in its frozen order, for the destination it was frozen for.
+        if (HostedVideoPackets.MayContain(manifest.ManifestJson) && HostedVideoPackets.Read(manifest.ManifestJson) is { } hosted)
         {
-            var uploads = new List<MuseUploadInput>();
-            foreach (var upload in muse.Uploads)
+            var destination = Hosted(hosted.AdapterId)?.Destination
+                ?? throw new GenerationDispatchException($"This packet was prepared for {hosted.AdapterId}, which is not installed. Nothing was uploaded.");
+            var uploads = new List<HostedVideoUpload>();
+            foreach (var upload in hosted.Uploads)
             {
+                var label = $"{destination.Terms.Label} {upload.Role}";
                 if (upload.Kind == "video")
                 {
-                    var video = await ResolveFrozenVideoAsync(upload.Asset, $"Muse {upload.Role}", manifest.ProjectId, cancellationToken);
+                    var video = await ResolveFrozenVideoAsync(upload.Asset, label, manifest.ProjectId, cancellationToken);
                     uploads.Add(new(upload.Role, upload.Tag, upload.Kind, video.Asset, video.Path));
                 }
                 else
                 {
-                    var image = await ResolveFrozenImageAsync(upload.Asset, $"Muse {upload.Role}", manifest.ProjectId, cancellationToken);
+                    var image = await ResolveFrozenImageAsync(upload.Asset, label, manifest.ProjectId, cancellationToken);
                     uploads.Add(new(upload.Role, upload.Tag, upload.Kind, image.Asset, image.Path));
                 }
             }
-            if (MetaMuse.CheckTags(muse.Prompt, [.. uploads.Select(item => item.Tag)]) is { } tagProblem)
+            if (destination.CheckTags(hosted.Prompt, [.. uploads.Select(item => item.Tag)]) is { } tagProblem)
                 throw new GenerationDispatchException(tagProblem + " Nothing was uploaded.");
-            museVideo = new(muse.Model, muse.Duration, muse.Ratio, muse.Resolution, muse.Prompt, uploads, muse.Width, muse.Height, muse.FramesPerSecond, muse.OutputFrames, manifest.ShotCode);
-            ledger = new HostedJobLedger(db, assets, job, manifest, MetaMuse.Provider, timeProvider);
+            hostedVideo = new(hosted.AdapterId, hosted.Model, hosted.Duration, hosted.Ratio, hosted.Resolution, hosted.Prompt, uploads, hosted.Width, hosted.Height, hosted.FramesPerSecond, hosted.OutputFrames, manifest.ShotCode);
+            ledger = new HostedJobLedger(db, assets, job, manifest, destination.Terms, timeProvider);
         }
-        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace, sceneBlockout, newAnglePrompt, blockoutMotion, museVideo, ledger);
+        return new(job.Id, manifest.Id, manifest.ShotCode, Enum.Parse<GenerationRoute>(packet.Route), Enum.Parse<GenerationPurpose>(packet.Purpose), prompt.ToString(), manifest.ManifestHash, composition, compositionPath, referenceImages, lastFrame, lastFramePath, Report, videoQuality, videoSeed, videoWidth, videoHeight, deliveryWidth, deliveryHeight, job.ProviderRequestId, currentFrameEdit, videoFramesPerSecond, videoFrameCount, Attention, deliveryColorSpace, sceneBlockout, newAnglePrompt, blockoutMotion, hostedVideo, ledger);
     }
 
     private async Task<ResolvedGenerationManifest> ResolveFrozenManifestAsync(
