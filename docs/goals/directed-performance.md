@@ -395,7 +395,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | `CONTRACT_VERIFIED` 2026-12-17 · a shot exports its pinned guide as a hashed folder for an outside tool and imports the returned take against its return ID; probed facts, same-bytes dedupe, stale exports refuse returns; the HALL-010 version 4 follow packet is a golden regression and H3 diagnostics run offline. See [V01a results](#v01a-results--guide-export-returned-takes-and-h3-diagnostics). No live H3 experiment or human evidence. |
 | V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | NOT_STARTED |
 | G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-g01`): one CC0 clip set traced through native authoring, reopened GLB and FBX, and an isolated Unreal 5.8.4 sandbox after a fresh reload; every pose within 1 mm (worst 0.263 mm). Captured failures: no root motion in Unreal (fixed on the P04 RAC branch), a reference pose taken from Idle_Loop frame 0 (open), events only as sync markers, a takeoff marker one tick late. Turn and cancel are a labelled simulation. See [G01 results](#g01-results--consumer-baseline). No cooked, rendered or human evidence. |
-| P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | NOT_STARTED |
+| P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | `CONTRACT_VERIFIED` 2026-12-17 · an actor's clip becomes a performance (`framewright.performance/1`, migration v33): one clip span, named beats, a held handle contact pinned to a prop and its model, an independent cast and five locks, written only by Save as immutable revisions. A beat change and its undo are new revisions. A stale write is refused, and a replayed one is answered once. Locks guard both the performance and the scene. It survives restart, upgrade and a working package, and works by hand in both browsers. All 53 deliberate defects were caught. See [P02 results](#p02-results--an-actors-performance-saved-as-revisions). No human or live evidence. |
 | P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-p03`): stage `interaction-candidate` holds HALL-010's left palm on the door handle from grip to release; drift 311.5 mm and penetration 19.5 mm (baseline, fails) fall to 0.039 mm and 0.042 mm, about the same in the reopened GLB and FBX; only the arm chain changes and mesh and bind are unchanged; an unreachable anchor is refused with distances. See [P03 results](#p03-results--one-interaction-candidate). No human evidence. |
 | P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | NOT_STARTED |
 | V02 · Framewright | P04, V01a, V01b | Compare H3 and Muse on the same guide. Verify reviewed production sources, preserve Max and cut LOOK-030 with the wide shot. | Event and appearance comparisons at source and final resolution. Human picture and sound review, then final export. | NOT_STARTED |
@@ -885,6 +885,184 @@ Recorded on 17 December 2026.
 - A returned take cannot yet be promoted, compared or cut; that is V02.
 - Diagnostics read the local workflow file named in configuration; they do not ask ComfyUI which graph it would actually run.
 - `scripts/verify.ps1` was not run: it restores and installs dependencies, which this offline session does not allow. No physical stylus or human review; the screenshots were AI-read.
+
+### P02 results · an actor's performance, saved as revisions
+
+Recorded on 17 December 2026.
+
+**Run record (2026-12-17).**
+- **Code tested:** branch `feat/directed-performance-p02`, cut from `feat/directed-performance-v01` (`88f3a89`) in its own plain clone, so V01a/V01b work in the V01 clone was not touched. The artist's checkout and its uncommitted edits on `feat/blockout-to-frame` were not touched. The commits are named in the checkpoint below.
+- **Tools, packages and isolation:** as for V01 (.NET 10.0.203, Node 22.15.0, Playwright 1.64.1). `node_modules` is the real checkout's, through a junction; nothing was installed, restored online or downloaded. Every browser run used its own server on port 5182 and its own temporary data root. No credential, provider, GPU or ComfyUI queue was touched, and every outbound proxy pointed at a closed port.
+- **Fixtures:** no new committed fixtures. Both the backend tests and the browser journey build HALL-010 through the ordinary routes from the committed `rigged-figure.glb` and `clip-arm-raise.glb`: an actor, "Hall actor", plays "Step forward" (0–2 s, Hold, scene motion), and a door is a 0.9 × 2.0 × 0.05 m box stand-in at (0.6, 0, 0.8). The performance is the goal's beats at 24 fps over 120 frames: grip 42, knock 48, release 60, rear foot plant 82, and the right hand on the handle at (−0.35, 1.0, 0.03) in the door's own space from frame 42 to 60, within 10 mm.
+
+**Decisions.** The goal left these open. They were made in this session without the artist and can be revisited.
+
+1. **A performance belongs to one actor instance in one scene.** `ScenePerformances` holds the stable performance ID, the project, scene and actor instance, the head revision number and the head revision's ID. It is unique per (scene, instance). `ScenePerformanceRevisions` holds each immutable revision: number, parent, the revision an undo restored, kind (Save or Undo), origin, the payload and its SHA-256, the provenance hash it had where it was made, the change lines, the scene version it was saved against, the actor's model asset (its model revision) and the idempotency key. Both tables are filtered to the active project. Migration `20261217-scene-performance-v33` creates them after the usual pre-migration backup.
+2. **The payload is versioned and validated: `framewright.performance/1`.** Rate (1–120 fps; a new performance starts at the project's rate) and length (1–2400 frames); exactly one clip span in this build; up to 64 named beats (1–60 characters, unique ignoring case, within the length); up to 8 contacts (right or left hand or foot, a prop instance and the model it was pinned to, a finite local target within 100 m, a frame interval inside the length, a tolerance of more than 0 and at most 100 mm; one effector never holds two contacts at once); the cast (identity mode, character and appearance references, held to the same rules as a stand-in's cast in the scene, and each reference must exist in the project); five locks; and a note of up to 600 characters. The server stores it in one normal form: beats by frame, contacts by start, targets rounded to 6 decimals. The hash is of that form.
+3. **The actor's clip binding stays its only motion source.** The one span must equal the actor's saved binding (clip, trim, speed, loop, root motion and motion version) and cover the whole performance from frame 0. Nothing plays from the performance, so a saved performance changes no pixel of playback, capture or the blocking description. The beats, contact and cast are intent for P03/P04 and the shot to read. A performance is offered only for an actor with a clip; a stand-in or a rigid part gets none.
+4. **An actor with no performance opens as a read-only projection of its clip.** Revision 0, source "Clip binding", one span over the clip's own length at the project's rate, a unique person with no references, and no locks. Reading writes nothing. Legacy scenes need no change and still play exactly as before.
+5. **Writes are explicit, versioned and idempotent.** Save and Undo each carry the scene version and the performance revision they were made on, plus an idempotency key that is unique per project. A stale scene version or revision is refused with 409 and nothing is written. The same key with the same change returns what the first call wrote. The same key with a different change is refused with 409. Saving an unchanged payload is refused with 400 ("Nothing has changed"), so no empty revision is written. A lost race loses with 409.
+6. **Undo is a new revision.** It writes the content of the head's parent as revision N+1, kind Undo, with the revision it restored and change lines that say what moved back. Undoing again steps further back; the first revision cannot be undone. Nothing already written changes.
+7. **Locks are independent and come off only in a revision of their own.** Timing (rate, length, span and beats), contact windows, prop anchors (effector, prop, pinned model, target), camera and casting. A save that changes a value locked in the head is refused, including one that unlocks and changes it at once. Undo is held to the same rule. Three locks reach into the scene: a locked camera cannot move; a timing-locked actor's clip cannot change; an anchor-locked prop cannot be removed or pinned to another model. An actor whose performance holds any lock cannot be removed from the scene, so no lock is released without a revision that says so.
+8. **Anchors are pinned to the prop's model.** A contact stores the prop instance and the asset the scene held for it (null for a stand-in). Re-pinning an unlocked prop is allowed and leaves a finding ("chosen on another revision … Choose the point again"); the next save is refused until the point is chosen again. A removed prop leaves a finding too. The cast is stored on the performance, so replacing the stand-in model does not change who the actor is.
+9. **Packages.** The working package keeps schema 5 and carries both tables. Import remaps performance, revision, scene, instance and asset IDs, re-validates each payload, recomputes each hash for the new IDs and keeps the original as provenance (`SourcePayloadHash`). It refuses a package whose performance does not point at its own newest revision, or whose payload is not `framewright.performance/1`. A package from before P02 imports with no performances. An actor or prop removed from the scene after a revision named it stays a dangling reference, on a new ID, rather than refusing the project.
+10. **Usage.** An asset counts as used by a performance when any revision names it: the clip, the actor's model or a prop's model.
+11. **One service for every caller.** `ScenePerformanceService` owns validation, project scope, versions, keys, locks, history and audit (`ScenePerformanceSaved`, `ScenePerformanceUndone`). The HTTP routes pass origin `Manual`. A Director Mode proposal (P05) calls the same `SaveAsync` and `UndoAsync` with its own origin.
+12. **The panel.** For the selected actor with a clip, the Motion inspector gains **Performance**: the clip track with a held-contact bar and beat pins (keyboard: arrow keys move a focused pin a frame, Shift ten; pins alternate three rows so close beats stay apart and touch-sized on tablet), the timing sheet, the held contact, the cast, the five locks and a note. Save is disabled while the scene has unsaved changes or the draft has a problem the panel can already name. A refused save is shown with **Reopen the newest revision**, which replaces the draft. A draft survives a refresh only while its revision is still the newest. The panel follows the scene as last saved, so an actor whose clip is not saved yet says "Save the scene first" instead of asking the server about an instance it does not have. An unsaved draft waits while other objects are selected; if a newer revision arrives meanwhile, the draft is set aside with a message rather than laid over it or dropped silently; and opening or starting another scene asks first ("Discard the unsaved performance?"), as it already did for unsaved scene changes. Undo names the revision it restores. History lists each revision's change lines.
+
+**Tests.**
+- `DirectedPerformanceP02PerformanceTests` (7):
+  - A clip opens as a projection; a save changes no motion-evaluation byte or scene version; a racing pair gives one 200 and one 409.
+  - One beat changes and is undone as new revisions; stale revision, stale scene, unchanged save, replayed and reused keys; nothing to undo past revision 1.
+  - Locks refuse changes in the performance and in the scene; unlock alone; undo chain; re-pinned prop finding; anchor chosen again.
+  - Contradictions refused with nothing written; cast references; another project can neither read nor write, and both tables are scoped.
+  - An old database upgrades with a backup; a performance survives restart.
+  - A working package restores performance and history on new IDs; usage; provenance; it keeps working in the copy; a legacy package; orphan head, stale head and foreign schema refused; deleting the copies deletes their rows only.
+  - A removed prop and actor keep their history; a camera lock keeps the actor in the scene; the emptied project still restores.
+- `unit/performance.test.ts` (7): span from binding, normal form, beat editing and clamping, pin positions and rows, contacts and stale anchors, problems named before Save, locks and status.
+- `e2e/directed-performance-p02.spec.ts`, one journey on desktop Chromium and iPad Pro 11 WebKit (taps on the tablet). HALL-010 is built through the ordinary routes. Then, by hand in the panel:
+  - start a performance, set 120 frames, enter the four beats on the timing sheet, hold the door handle from 42 to 60 and write a note; the pins must not overlap, must be at least 36 px tall on the tablet and must stay in frame order;
+  - Save revision 1, then reload and reopen it;
+  - an unsaved change waits while the door is selected, and opening a new scene asks first;
+  - move the knock two frames with the arrow keys (revision 2), then Undo (revision 3, the same hash as revision 1);
+  - another window saves revision 4; this page's save is refused, and Reopen shows revision 4;
+  - a draft waiting while the door is selected is set aside, with a message, when revision 5 arrives; so is a draft being edited when the scene is saved (scene version 3) after revision 6 arrived;
+  - Lock timing (revision 7); the timing controls hold still; a scene save that retimes the clip is refused, and the panel keeps showing the saved clip;
+  - export and import the project: the copy opens at revision 7 with its lock, its history and the door's new ID, while the original's ID is not found in the copy.
+
+**Commands** (from the repository root unless noted):
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore --filter "FullyQualifiedName~DirectedPerformanceP02"`
+- `dotnet test tests/StoryboardStudio.Api.Tests/StoryboardStudio.Api.Tests.csproj --no-restore`
+- `npm --prefix src/storyboard-studio-web run check`
+- `npx playwright test directed-performance-p02.spec.ts`, from `src/storyboard-studio-web`, with `STUDIO_E2E_PORT=5182`
+- `npx playwright test`, from `src/storyboard-studio-web`, with `STUDIO_E2E_PORT=5182`
+- `.\scripts\public-release-audit.ps1`
+
+**Results** (all on the committed code, `6f1606c`, after the sabotage sweeps and a clean rebuild):
+- `DirectedPerformanceP02PerformanceTests`: 7 of 7 passed.
+- Full backend project: 667 of 667 passed, in 2 min 47 s; V01 ended at 660.
+- `npm --prefix src/storyboard-studio-web run check`: exit 0. Typecheck, lint and format are clean, and 211 of 211 unit tests passed; the 7 new ones run in the same command.
+- The P02 journey: passed in both browsers (`e2e-p02-run6.log`: 12.9 s on desktop, 22.8 s on the tablet), and again in the full suite.
+- The full browser suite on port 5182 (`e2e-full-run2.log`, 302 tests, 28.1 min): 293 passed, 8 skipped (the same live-only skips as V01) and 1 failed. The P02 journey passed in both browsers here too.
+  - The failure was the tablet run of `scene-setup.spec.ts:421`: WebKit reported a background `/api/webmcp/proposals` request, cancelled during a navigation, as an "access control checks" console error. That test uses no clip, so the performance panel never mounts. It passed 3 of 3 times when rerun on the P02 code (`e2e-flake-recheck.log`). On the V01 base (`88f3a89`, exported to scratch, same port and settings) it failed 3 of 5 with the same message (`e2e-flake-base-v01.log`). The failure predates P02.
+  - The tablet music player (`library-review.spec.ts:205`) has the same kind of failure: five library requests cancelled together. It failed once in the first full run and once in 3 reruns on P02. On the V01 base it failed 1 of 8 with the same five requests (`e2e-music-base-v01.log`), so it predates P02 too.
+  - The first full run (`run1/e2e-full-run1.log`, on code before the last fixes) also failed three scene journeys in both browsers, on 404s from the panel reading unsaved instances. That is a P02 defect, fixed (see below); all six passed afterwards (`e2e-p02-run5.log`) and in the final run.
+- Release audit: passed for tracked and untracked candidate files.
+- Evidence is in `scratchpad\p02-evidence\`:
+  - logs: `backend-*.log`, `web-check-run4.log`, `e2e-p02-run6.log`, `e2e-full-run2.log`, `audit-run1.log`, `clean-rebuild.log`;
+  - the sweeps: `sabotage-*.json`, with each case's full output in `sabotage-*-cases\`;
+  - screenshots: `p02-*-{desktop,tablet}.png`, plus `-track` variants.
+
+**Defects found and fixed before the commits.**
+- **Lock removal (server):** a performance with only a camera, casting or contact lock let its actor be removed from the scene, stranding the lock. Any lock now blocks removal.
+- **Dangling IDs (server):** a working package whose actor or prop had been removed after a revision named it was refused on import. It now imports, with the reference dangling on a new ID.
+- **Stale reopen (panel):** Reopen after a refused save laid the old draft over the newer revision. It now replaces the draft.
+- **Unsaved instances (panel):** the panel asked the server about instances the scene had not saved yet. Three existing scene journeys failed on the 404s that produced. The panel now reads the scene as last saved.
+- **Stretched page (tablet):** the timing sheet's hidden "Remove" header sat outside the inspector's clipping, which made the page 827–1164 px taller than the screen. Scrolling to the track then pushed the whole studio, tab bar and all, off the top of the tablet screen. The panel is now positioned, and the journey checks the page height.
+- **Lost drafts (panel):** selecting another object lost an unsaved draft, and a newer revision replaced one without a word. The draft is now kept, or set aside with a message, and leaving the scene asks first.
+- **Test gaps:** the first server sweep found two defects no test caught, a stale undo and a reused key carrying different content. Both are now covered.
+- **A false catch in the harness:** four browser sabotage cases did not compile, so the web server never started, yet the harness counted them as caught. The harness now treats a server that never started as not built, and the four cases were rewritten to compile and rerun.
+
+| Exit check (goal row and section 5) | Evidence | Result |
+| --- | --- | --- |
+| A one-clip track saves and reopens, with beats, the handle anchor, an independent cast and locks | Backend 1, 2 and 6; journey: save, reload, reopen | Pass |
+| A legacy single-clip scene opens as a read-only one-span projection, writes nothing and plays exactly as before | Backend 1: motion-evaluation bytes and the scene version are unchanged, no rows | Pass |
+| Change one beat | Backend 2; journey: knock 48 → 50 with the arrow keys, change line "Knock: frame 48 → 50." | Pass |
+| Undo, as a new revision without rewriting history | Backend 2 and 3 (undo chain, nothing to undo past revision 1); journey: revision 3 has revision 1's hash | Pass |
+| Refuse a stale write | Backend 2 (stale revision and scene, for both save and undo; a racing pair gives one 200 and one 409); journey: refused at revision 4, then Reopen | Pass |
+| Idempotency keys | Backend 2: a replay answers once; a key reused for another change is refused | Pass |
+| Locks for contact windows, prop anchors, camera, timing and casting | Backend 3 (in the performance and in the scene) and 7 (removal); journey: timing lock in the panel and the scene | Pass |
+| At most one motion source per instance | Backend 4: a span that is not the binding is refused; one performance per (scene, instance) | Pass |
+| Pre-migration backup, upgrade and restart | Backend 5 | Pass |
+| Restore from a working package, with project import ID remapping | Backend 6 and 7 (including a removed actor or prop); journey: the copy opens at revision 7 | Pass |
+| Project isolation | Backend 4: another project can neither read nor write it; both tables are filtered | Pass |
+| Asset usage accounting | Backend 6 | Pass |
+| One application service for every caller (P05 later) | `ScenePerformanceService.SaveAsync` and `UndoAsync`, each taking an origin | Built; P05 not built |
+| Manual UI: keyboard and touch, desktop Chromium and iPad WebKit | Journey in both browsers: taps on the tablet, arrow keys on a pin, pins at least 36 px, no overlap, no page stretch | Pass |
+| Physical stylus, human visual review | not run | Not done |
+
+**Detection check.** Each new guard was broken on purpose, one at a time, and its own tests were run: the server tests filtered to P02, the web unit tests, or the browser journey on desktop. Each original was restored with its time stamp refreshed. Every reason below was read from the case's full output. All 53 cases were caught, the restored code passed in each group, and a clean rebuild followed.
+- **Server, 34 cases** (the second sweep, after two survivors in the first led to new tests).
+- **Web, 8 cases.**
+- **Browser, 11 cases** (the second sweep, after four cases in the first did not compile; see above).
+
+| Group | Deliberate defect | Result | Failing test(s) |
+| --- | --- | --- | --- |
+| server | a save on a stale revision is accepted | caught | beat and undo, projection |
+| server | a save on a stale scene version is accepted | caught | beat and undo |
+| server | an undo on a stale revision is accepted | caught | beat and undo |
+| server | an undo on a stale scene version is accepted | caught | beat and undo |
+| server | a retried save is not replayed | caught | beat and undo |
+| server | a reused key replays a different change | caught | beat and undo |
+| server | undo of an undo redoes instead of stepping back | caught | beat and undo, locks |
+| server | an unchanged save writes a revision | caught | beat and undo |
+| server | a timing lock is ignored in the performance | caught | locks |
+| server | a contact-window lock is ignored | caught | locks |
+| server | a prop-anchor lock is ignored | caught | locks |
+| server | a casting lock is ignored | caught | locks |
+| server | a camera lock does not guard the scene | caught | locks |
+| server | a timing lock lets the scene retime the clip | caught | locks |
+| server | a locked actor can be removed from the scene | caught | locks, removal |
+| server | a camera-only lock lets the actor be removed, stranding the lock | caught | removal |
+| server | an import refuses a package whose prop was removed | caught | removal |
+| server | an import refuses a package whose actor was removed | caught | removal |
+| server | an anchor lock lets the scene re-pin the prop | caught | locks |
+| server | a span that is not the clip binding is accepted | caught | contradictions |
+| server | a contact may hold the actor itself | caught | contradictions |
+| server | an anchor chosen on another prop revision is accepted | caught | contradictions, locks |
+| server | one hand may hold two places at once | caught | contradictions |
+| server | the upgrade forgets the performance tables | caught | upgrade |
+| server | the upgrade takes no backup | caught | upgrade |
+| server | project isolation is dropped for performances | caught | contradictions, removal |
+| server | project isolation is dropped for revisions | caught | contradictions, removal |
+| server | the package leaves revisions out | caught | package, removal |
+| server | an import keeps the old prop instance id | caught | package, removal |
+| server | an import accepts a head that is not the newest revision | caught | package |
+| server | an import forgets where each revision came from | caught | package, removal |
+| server | usage misses the assets a performance was made against | caught | package |
+| server | deleting a project leaves its revisions | caught | package |
+| server | a scene save skips the lock check | caught | locks, removal |
+| web | one hand holding two places is not said before Save | caught | unit 6 |
+| web | a reordered draft reads as a change | caught | unit 2 |
+| web | a beat is moved past the end of the timeline | caught | unit 3, unit 5 |
+| web | a re-pinned prop is not noticed | caught | unit 5 |
+| web | an unsaved lock holds already | caught | unit 7 |
+| web | choosing the prop again keeps the old revision | caught | unit 5 |
+| web | a legacy binding is spanned as scene motion | caught | unit 1 |
+| web | close pins share a row | caught | unit 4 |
+| browser | reopening lays the refused draft over the newer revision | caught | P02 journey (desktop): Expected substring: "Revision 6 is the newest, so they were set aside" not shown |
+| browser | timing-locked beat frames stay editable | caught | P02 journey (desktop): Expected: disabled / Received: enabled |
+| browser | the arrow keys on a pin do nothing | caught | P02 journey (desktop): Expected: "50" / Received: "48" |
+| browser | Save sends the span the draft started with | caught | P02 journey (desktop): Expected: "Revision 1 · saved" / Received: "New performance · not saved yet" |
+| browser | a refused save is reported as saved | caught | P02 journey (desktop): Expected substring: "This performance is now revision 4" not shown |
+| browser | selecting another object loses the unsaved draft | caught | P02 journey (desktop): Expected: "61" / Received: "60" |
+| browser | leaving the scene does not ask about an unsaved performance | caught | P02 journey (desktop): Expected substring: "Discard the unsaved performance?" not shown |
+| browser | a draft set aside by a newer revision is dropped without a word | caught | P02 journey (desktop): Expected substring: "Revision 5 is the newest, so they were set aside" not shown |
+| browser | the panel reads the unsaved working scene | caught | P02 journey (desktop): Expected substring: "0.00–2.00 s" / Received: "0.50–2.00 s · frames 0–120" |
+| browser | a hidden label stretches the page past the inspector | caught | P02 journey (desktop): the page is taller than the screen, by 827 px against at most 1 |
+| browser | undo is offered against an older revision | caught | P02 journey (desktop): Expected: "Revision 3 · saved" / Received: "Revision 2 · saved" |
+
+
+**Not done, and limits.**
+- One span per performance, equal to the clip binding. Action spans, transitions and a clip library are P04. Nothing plays from the performance yet: the beats and contact do not move the character.
+- No motion, video or game approval records. Locks and change lines are recorded so P04/V02 can key approvals on revisions.
+- The performance is not part of a shot's binding or snapshot hash. A shot rendered from the scene does not yet name the performance revision; P04/V02 must add it before a take can depend on a performance.
+- The revision pins the actor's and props' model assets and the clip asset by ID (each content-addressed), but does not store a rig fingerprint or clip hash of its own. The payload hash includes project-local IDs: it is recomputed on import, with the original kept as provenance. A durable, ID-free content hash for comparing across projects is not built.
+- The contact target is typed in the prop's own space. There is no pick-in-viewport, no gizmo, no reachability check and no pole; P03 solves and measures contact.
+- The cast references are checked against the project's authorities when saved. A deleted authority is not reported as a finding until the next save.
+- An older build that imports a P02 package silently ignores the two new tables.
+- History shows the newest 200 revisions.
+- Leaving the Scene workspace for another workspace, or closing the page, does not ask first. That was already true of unsaved scene changes (`App.tsx` unmounts the workspace), and an unsaved performance draft is lost the same way. Opening or starting another scene does ask.
+- Two tablet journeys outside P02, the music player and the person stand-in cast, fail now and then in WebKit with "access control checks" console errors from requests cancelled during a navigation. Both fail on the V01 base too.
+- No WebMCP or Director Mode tool yet; P05 calls the same service.
+- `scripts/verify.ps1` was not run: it restores and installs dependencies, which this offline session does not allow.
+- No physical stylus or human review. The screenshots were AI-read. No provider, GPU or ComfyUI work.
+
+**Checkpoint.** These are local commits on `feat/directed-performance-p02` in the P02 clone. Nothing was pushed.
+- `affc257`: `feat: save an actor's performance in the scene as immutable revisions` (server and backend tests).
+- `6f1606c`: `feat: edit an actor's performance by hand in the scene's Motion inspector` (web, unit and browser tests).
+
+The goal ledger and the handoff are not edited on this branch; these entries are written to be merged by the coordinator. Next: P03 (contact solve and measurement) or P04 (action spans), each reading the performance through `ScenePerformanceService`.
 
 ### G01 results · consumer baseline
 
