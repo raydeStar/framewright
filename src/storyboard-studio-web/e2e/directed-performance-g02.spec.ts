@@ -181,7 +181,8 @@ test('G02 · an approved motion candidate is exported as a versioned game-engine
     await panel.scrollIntoViewIfNeeded()
     // The panel opens on demand: asking what can be packaged starts a compiler process.
     await expect(panel.getByTestId('motion-package-status')).toHaveCount(0)
-    await expect(panel.getByTestId('motion-packages-none')).toHaveCount(0)
+    // Closed until the artist opens it, so nothing has been asked yet.
+    expect(await panel.locator('details').first().evaluate(node => (node as HTMLDetailsElement).open)).toBe(false)
     await press(panel.getByTestId('motion-packages-summary'))
   }
 
