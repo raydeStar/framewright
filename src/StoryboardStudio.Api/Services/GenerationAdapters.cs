@@ -48,7 +48,10 @@ public sealed record GenerationExecutionContext(
     // The multiple-angles LoRA's sentence for a frozen new-angle packet.
     string? NewAnglePrompt = null,
     // The blockout take and tagged prompt of a frozen follow-motion packet.
-    BlockoutMotionInput? BlockoutMotion = null)
+    BlockoutMotionInput? BlockoutMotion = null,
+    // V01b · a frozen hosted Muse packet, and the job's own record of what it did at the provider.
+    MuseVideoInput? MuseVideo = null,
+    IHostedJobLedger? Ledger = null)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, null, cancellationToken) ?? Task.CompletedTask;

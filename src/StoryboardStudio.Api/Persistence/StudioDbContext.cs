@@ -51,6 +51,9 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<VideoTakeImportRecord> VideoTakeImports => Set<VideoTakeImportRecord>();
     public DbSet<ScenePerformanceRecord> ScenePerformances => Set<ScenePerformanceRecord>();
     public DbSet<ScenePerformanceRevisionRecord> ScenePerformanceRevisions => Set<ScenePerformanceRevisionRecord>();
+    public DbSet<HostedVideoApprovalRecord> HostedVideoApprovals => Set<HostedVideoApprovalRecord>();
+    public DbSet<HostedProviderFileRecord> HostedProviderFiles => Set<HostedProviderFileRecord>();
+    public DbSet<HostedVideoRunRecord> HostedVideoRuns => Set<HostedVideoRunRecord>();
     public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -160,6 +163,12 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.PerformanceId, x.Revision }).IsUnique();
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<HostedVideoApprovalRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<HostedVideoApprovalRecord>().HasIndex(x => x.ManifestId);
+        modelBuilder.Entity<HostedProviderFileRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<HostedProviderFileRecord>().HasIndex(x => new { x.ProjectId, x.Provider, x.CredentialSlotId, x.ContentHash });
+        modelBuilder.Entity<HostedVideoRunRecord>().HasKey(x => x.JobId);
+        modelBuilder.Entity<HostedVideoRunRecord>().HasIndex(x => x.ShotId);
 
         ApplyProjectScope(modelBuilder);
     }
@@ -218,6 +227,9 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<VideoTakeImportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ScenePerformanceRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<HostedVideoApprovalRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<HostedProviderFileRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<HostedVideoRunRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
     }
 
     /// <summary>
@@ -1234,4 +1246,65 @@ public sealed class VideoTakeImportRecord
     public long FrameCount { get; set; }
     public double DurationSeconds { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// V01b · the artist's approval to upload one frozen hosted packet and start
+/// its job: bound to the manifest hash and to the consent view they saw. It is
+/// consumed by exactly one job; a new attempt needs a new approval.
+/// </summary>
+public sealed class HostedVideoApprovalRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public Guid ManifestId { get; set; }
+    public string ManifestHash { get; set; } = "";
+    public string AdapterId { get; set; } = "";
+    public string ConsentDigest { get; set; } = "";
+    public string FilesJson { get; set; } = "[]";
+    public int EstimatedUsdCents { get; set; }
+    public Guid? JobId { get; set; }
+    public DateTimeOffset ApprovedAt { get; set; }
+}
+
+/// <summary>
+/// V01b · a file Framewright uploaded to a hosted provider: its remote id,
+/// bound to this project, this provider and the credential slot that uploaded
+/// it, so it is never reused for another project or account.
+/// </summary>
+public sealed class HostedProviderFileRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ManifestId { get; set; }
+    public Guid JobId { get; set; }
+    public string Provider { get; set; } = "";
+    public string CredentialSlotId { get; set; } = "";
+    public string Role { get; set; } = "";
+    public Guid AssetId { get; set; }
+    public string ContentHash { get; set; } = "";
+    public string RemoteFileId { get; set; } = "";
+    public DateTimeOffset UploadedAt { get; set; }
+}
+
+/// <summary>
+/// V01b · what one hosted job has done at the provider: when submission began,
+/// the remote id and status as the provider gave them, actual usage kept apart
+/// from the estimate, and the archived original beside the editing copy.
+/// </summary>
+public sealed class HostedVideoRunRecord
+{
+    public Guid JobId { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public Guid ManifestId { get; set; }
+    public string Provider { get; set; } = "";
+    public DateTimeOffset? SubmissionStartedAt { get; set; }
+    public string? RemoteVideoId { get; set; }
+    public string? RemoteStatus { get; set; }
+    public string? ActualUsageJson { get; set; }
+    public Guid? OriginalAssetId { get; set; }
+    public Guid? EditingAssetId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }

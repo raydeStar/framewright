@@ -34,6 +34,12 @@ $env:Integrations__ComfyUi__SubmissionEnabled = 'false'
 $env:Integrations__ComfyUi__VideoSubmissionEnabled = 'false'
 $env:YuE2__Enabled = 'false'
 $env:Integrations__OpenAI__SubmissionEnabled = 'false'
+# Meta Muse Video 2 is a hosted, paid route. Journeys point it at a loopback
+# stand-in that the V01b journey starts on 5185 itself, so no journey can reach
+# Meta. It stays off until a journey switches it on and saves a test key.
+$env:Integrations__Meta__Endpoint = 'http://127.0.0.1:5185/'
+$env:Integrations__Meta__AllowCustomEndpoint = 'true'
+$env:Integrations__Meta__PollIntervalMilliseconds = '250'
 # Browser journeys mock every Codex request. Point the service at an absent
 # executable so no journey can reach a developer's signed-in Codex CLI, even
 # one that switches on one-click Codex images in Production setup.

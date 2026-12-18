@@ -125,6 +125,11 @@ builder.Services.AddSingleton<IVideoProfileSource, MuseVideo2Profile>();
 builder.Services.AddScoped<VideoPlanningService>();
 builder.Services.AddScoped<VideoGuideExchangeService>();
 builder.Services.AddScoped<H3PacketDiagnosticsService>();
+// V01b: Meta Muse Video 2, a paid hosted route. Its key has its own slot, and
+// nothing is uploaded until the artist approves the exact files and estimate.
+builder.Services.AddSingleton<IMetaCredentialStore, MetaCredentialStore>();
+builder.Services.AddSingleton<IHostedVideoTools, FfmpegHostedVideoTools>();
+builder.Services.AddScoped<MuseVideoService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -140,9 +145,11 @@ builder.Services.AddSingleton<IGenerationAdapter, ComfyUiNewAngleAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiBlockoutMotionAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
+builder.Services.AddSingleton<IGenerationAdapter, MetaMuseVideoAdapter>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddHttpClient("comfyui-generation", client => client.Timeout = TimeSpan.FromMinutes(12));
 builder.Services.AddHttpClient("openai-generation", client => client.Timeout = TimeSpan.FromMinutes(8));
+builder.Services.AddHttpClient(MetaMuseVideoAdapter.ClientName, client => client.Timeout = TimeSpan.FromMinutes(5));
 builder.Services.AddHttpClient("qwen-voice-worker-health", client => client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddHttpClient("qwen-voice-worker", client => client.Timeout = TimeSpan.FromMinutes(30));
 builder.Services.AddHttpClient("yue2-health", client => client.Timeout = TimeSpan.FromSeconds(5));
@@ -300,6 +307,28 @@ app.MapDelete("/api/credentials/openai", (HttpContext context, IProviderCredenti
     if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
     credentials.DeleteOpenAiApiKey();
     return Results.Ok(credentials.GetOpenAiStatus());
+});
+// V01b: the Meta key, in its own Windows user slot. Only its status is ever
+// returned; saving and deleting are for the workstation itself.
+app.MapGet("/api/integrations/meta/credential", (HttpContext context, IMetaCredentialStore credentials) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    return trustedLocal ? Results.Ok(credentials.GetStatus()) : Results.StatusCode(StatusCodes.Status403Forbidden);
+});
+app.MapPut("/api/integrations/meta/credential", (SaveCredentialRequest request, HttpContext context, IMetaCredentialStore credentials) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    try { credentials.SaveApiKey(request.ApiKey); return Results.Ok(credentials.GetStatus()); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    catch (PlatformNotSupportedException ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+app.MapDelete("/api/integrations/meta/credential", (HttpContext context, IMetaCredentialStore credentials) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    credentials.DeleteApiKey();
+    return Results.Ok(credentials.GetStatus());
 });
 // Production setup's generation switches. Reading is open to any paired
 // session so a tablet can show the state; changing it, or making the
@@ -835,6 +864,28 @@ app.MapPost("/api/shots/{shotId:guid}/video-guide-exports/{returnId:guid}/takes"
     var form = await context.Request.ReadFormAsync(cancellationToken);
     return ToHttpResult(await exchange.ImportAsync(shotId, returnId, form.Files.GetFile("file"), form["tool"], form["settings"], cancellationToken));
 }).DisableAntiforgery();
+// V01b: Meta Muse Video 2. Preparing freezes a packet and sends nothing;
+// the consent view lists exactly what would be uploaded; Upload and generate
+// records that approval and starts the job together, from the workstation only.
+app.MapPost("/api/shots/{shotId:guid}/muse-video", async Task<IResult> (
+    Guid shotId, PrepareMuseVideoRequest request, MuseVideoService muse, CancellationToken cancellationToken)
+    => ToHttpResult(await muse.PrepareAsync(shotId, request, cancellationToken)));
+app.MapGet("/api/manifests/{manifestId:guid}/hosted-consent", async Task<IResult> (
+    Guid manifestId, MuseVideoService muse, CancellationToken cancellationToken)
+    => ToHttpResult(await muse.ConsentAsync(manifestId, cancellationToken)));
+app.MapPost("/api/manifests/{manifestId:guid}/hosted-generate", async Task<IResult> (
+    Guid manifestId, HostedVideoGenerateRequest request, HttpContext context, MuseVideoService muse, GenerationJobSignal queue, CancellationToken cancellationToken) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var result = await muse.GenerateAsync(manifestId, request, cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
+app.MapGet("/api/shots/{shotId:guid}/muse-takes", async Task<IResult> (
+    Guid shotId, MuseVideoService muse, CancellationToken cancellationToken)
+    => ToHttpResult(await muse.TakesAsync(shotId, cancellationToken)));
 // V01a: what a frozen H3 follow packet would give H3, read offline.
 app.MapGet("/api/shots/{shotId:guid}/video-manifests/{manifestId:guid}/h3-diagnostics", async Task<IResult> (
     Guid shotId, Guid manifestId, H3PacketDiagnosticsService diagnostics, CancellationToken cancellationToken)

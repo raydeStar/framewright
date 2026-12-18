@@ -5,8 +5,8 @@ import { canvasToPngBlob } from '../canvasExport'
 import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
 import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
-import { BLOCKOUT_MOTION_ADAPTER, videoEngines } from '../blockoutMotion'
-import { choiceIsSaved, describeDiagnostics, describeEstimate, describeExport, describeGuideTake, describeLostFrames, describePlanGuide, describeReturnedTake, describeSend, initialDestination, planStatusLabel, shortReturnId } from '../videoPlans'
+import { BLOCKOUT_MOTION_ADAPTER, MUSE_VIDEO_ADAPTER, offersFollow, shotVideoTakes, videoEngines } from '../blockoutMotion'
+import { choiceIsSaved, describeConsent, describeDiagnostics, describeEstimate, describeHostedTake, describeUpload, describeExport, describeGuideTake, describeLostFrames, describePlanGuide, describeReturnedTake, describeSend, initialDestination, planStatusLabel, shortReturnId } from '../videoPlans'
 import BlockoutContract from './BlockoutContract'
 import CameraMoveEndpoints from './CameraMoveEndpoints'
 import FilmExportDialog from './FilmExportDialog'
@@ -14,7 +14,7 @@ import Artwork from './Artwork'
 import ConfirmDialog from './ConfirmDialog'
 import Dialog from './Dialog'
 import MusicCompositionWorkspace from './MusicCompositionWorkspace'
-import type { AssetPlacementSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, VideoPlanSummary, VideoGuideExportSummary, H3PacketDiagnosticsSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
+import type { AssetPlacementSummary, HostedVideoConsentSummary, HostedVideoTakeSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, VideoPlanSummary, VideoGuideExportSummary, H3PacketDiagnosticsSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
 
 const SketchWorkspace = lazy(() => import('./SketchWorkspace'))
 
@@ -526,7 +526,9 @@ export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comm
   const [videoPromoting, setVideoPromoting] = useState(false)
   const [endpointBusy, setEndpointBusy] = useState(false)
   const [endpointError, setEndpointError] = useState<string>()
-  const videoTakes = useMemo(() => studio.jobs.filter(job => job.shotId === shot.id && job.kind === 'Video' && job.state === 'Completed' && job.outputAssetUrl).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [shot.id, studio.jobs])
+  // A Meta Muse take is reviewed beside the shot, never as its current video or a take to promote.
+  const videoTakes = useMemo(() => shotVideoTakes(studio.jobs.filter(job => job.shotId === shot.id && job.kind === 'Video' && job.state === 'Completed' && job.outputAssetUrl)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [shot.id, studio.jobs])
+  const hostedSignature = studio.jobs.filter(job => job.shotId === shot.id && job.adapterId === MUSE_VIDEO_ADAPTER).map(job => `${job.id}:${job.state}:${job.progress}:${job.phase}`).join('|')
   const latestVideoTake = videoTakes[0]
   const latestVideoManifest = manifests.find(item => item.id === latestVideoTake?.manifestId)
   const currentVideoUrl = latestVideoTake?.outputAssetUrl
@@ -852,6 +854,7 @@ export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comm
               {shot.approval !== 'Ratified' && <button className="secondary" onClick={onRatify} disabled={generationBusy}><BadgeCheck size={17} />Mark this version approved</button>}
               {displayedComments.length > 0 && <button className="secondary clear-pins-action" onClick={() => void clearDisplayedPins()} disabled={generationBusy || clearingPins}><X size={17} />{clearingPins ? 'Clearing pins…' : displayedComments.length === 1 ? 'Clear pin' : `Clear all ${displayedComments.length} pins`}</button>}
             </div>}
+          {hostedSignature && <HostedTakesPanel shotId={shot.id} signature={hostedSignature} />}
           {comments.length > 0 && <p className="feedback-gate-copy"><MessageCircle size={14} /><span>Open notes are revision instructions. Regenerate first; mark them resolved only after the new frame passes review.</span></p>}
           {!archivedPreview && (shot.stage === 'Sketch' || comments.length > 0) && <GenerationSetupNotice engines={engines ?? []} blocked={blockedEngines} onOpenSetup={onOpenSetup} />}
           {quickGenerationError && <p className="generation-quick-error" role="alert"><CircleAlert size={14} />{quickGenerationError}</p>}
@@ -1388,6 +1391,9 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
   const [planRefresh, setPlanRefresh] = useState(0)
   // V01a: what the frozen H3 packet would give H3, read offline after preparing.
   const [diagnostics, setDiagnostics] = useState<H3PacketDiagnosticsSummary>()
+  // V01b · what approving a hosted attempt would upload, read for the frozen packet; it belongs to that packet only.
+  const [consent, setConsent] = useState<HostedVideoConsentSummary>()
+  useEffect(() => { if (!manifest) setConsent(undefined) }, [manifest])
   useEffect(() => {
     // A shot with no blockout pair, or a pair that cannot be read, simply offers none.
     void studioApi.blockoutPairs(shot.id).then(setPairs, () => setPairs([]))
@@ -1403,8 +1409,7 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
         // A saved choice reopens as it was left: following its pinned take, on its destination.
         const choice = saved.choice ?? null
         setSavedChoice(choice)
-        const motion = compatible.find(item => item.id === BLOCKOUT_MOTION_ADAPTER)
-        if (choice && motion && motion.state !== 'Protected') {
+        if (choice && offersFollow(compatible)) {
           setFollow(true)
           setDestinationId(choice.destinationId)
         }
@@ -1442,9 +1447,10 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
       setPlanRefresh(value => value + 1)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the video choice.') } finally { setSavingChoice(false) }
   }
-  const motionEngine = adapters.find(item => item.id === BLOCKOUT_MOTION_ADAPTER)
-  // Offered only once the artist turns it on in Production setup.
-  const offerFollow = Boolean(motionEngine && motionEngine.state !== 'Protected')
+  // Offered only once the artist turns H3 on, or turns Muse on and saves its key, in Production setup.
+  const offerFollow = offersFollow(adapters)
+  // V01b · the hosted route: its packet is reviewed as a list of uploads, and approving that list is what sends it.
+  const hosted = follow && activeEngine === MUSE_VIDEO_ADAPTER
   const listedEngines = videoEngines(adapters, follow)
   const chooseFollow = (next: boolean) => {
     const engines = videoEngines(adapters, next)
@@ -1486,7 +1492,22 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
     setManifest(undefined)
     setPreflight(undefined)
   }
-  const prepare = async () => { setBusy(true); setError(undefined); try { setDiagnostics(undefined); const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId, guideRenderJobId: videoPlans?.guide?.renderJobId, planDigest: selectedPlan?.planDigest }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (follow && activeEngine === BLOCKOUT_MOTION_ADAPTER) setDiagnostics(await studioApi.h3Diagnostics(shot.id, prepared.id).catch(() => undefined)); if (activeEngine) setPreflight(await studioApi.generationPreflight(prepared.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
+  const prepareHosted = async () => {
+    setBusy(true); setError(undefined)
+    try {
+      const prepared = await studioApi.prepareMuseVideo(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, guideRenderJobId: videoPlans?.guide?.renderJobId, planDigest: selectedPlan?.planDigest, takeId })
+      setManifest(prepared)
+      setConsent(await studioApi.hostedConsent(prepared.id))
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the Muse packet.') } finally { setBusy(false) }
+  }
+  // The approval names this packet's hash and the exact list shown; the server refuses anything else.
+  const generateHosted = async () => {
+    if (!manifest || !consent) return
+    setBusy(true); setError(undefined)
+    try { await studioApi.hostedGenerate(manifest.id, { expectedManifestHash: consent.manifestHash, consentDigest: consent.consentDigest }); onQueued() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Nothing was uploaded.'); setBusy(false) }
+  }
+  const prepare = async () => { if (hosted) return prepareHosted(); setBusy(true); setError(undefined); try { setDiagnostics(undefined); const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId, guideRenderJobId: videoPlans?.guide?.renderJobId, planDigest: selectedPlan?.planDigest }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (follow && activeEngine === BLOCKOUT_MOTION_ADAPTER) setDiagnostics(await studioApi.h3Diagnostics(shot.id, prepared.id).catch(() => undefined)); if (activeEngine) setPreflight(await studioApi.generationPreflight(prepared.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
   // After a blocked check (a model file ComfyUI lacks, say) the artist fixes
   // it outside Framewright and asks again; the frozen packet is unchanged.
   const recheck = async () => { if (!manifest || !activeEngine) return; setBusy(true); setError(undefined); try { setPreflight(await studioApi.generationPreflight(manifest.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not check the video packet again.') } finally { setBusy(false) } }
@@ -1531,7 +1552,8 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
       <label>Motion and directing brief<textarea value={brief} onChange={event => { setBrief(event.target.value); setManifest(undefined) }} /></label>
       {lastFrameCandidateId && !follow && <label className="endpoint-confirm"><input type="checkbox" checked={confirmed} onChange={event => { setConfirmed(event.target.checked); setManifest(undefined) }} />I reviewed scale, composition, subject identity, and camera compatibility. This endpoint is a target, not a command to leap.</label>}
       <p className="safety-copy"><Music2 size={15} />The frozen video prompt explicitly excludes music, dialogue, voices, narration, and sound effects. Add them later on separate timeline tracks.</p>
-      {manifest && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{follow ? `v${firstCandidate?.version ?? shot.version} + the blockout take's motion` : lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
+      {manifest && hosted && <HostedConsentPanel consent={consent} />}
+      {manifest && !hosted && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{follow ? `v${firstCandidate?.version ?? shot.version} + the blockout take's motion` : lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
       <GenerationPacketProof summary={preflight} />
       {diagnostics && manifest && <details className="h3-diagnostics" data-testid="h3-diagnostics" data-frames-read={diagnostics.framesRead}>
         <summary>{describeDiagnostics(diagnostics)}</summary>
@@ -1542,8 +1564,54 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
       {!follow && <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{listedEngines.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
-    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest && preflight?.ready === false ? <button className="primary" onClick={() => void recheck()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button> : manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || (follow ? !videoPlans?.guide || Boolean(videoPlans.refusal) || !selectedPlan?.canPrepare || !activeEngine : Boolean(lastFrameCandidateId && !confirmed))}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : `Review ${quality} settings`}</button>}</footer>
+    <footer><span /><span /><button className="secondary" onClick={onClose}>Cancel</button>{manifest && hosted ? <button className="primary" data-testid="hosted-generate" onClick={() => void generateHosted()} disabled={busy || !consent?.canGenerate}>{busy ? 'Uploading…' : 'Upload and generate'}</button> : manifest && preflight?.ready === false ? <button className="primary" onClick={() => void recheck()} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button> : manifest ? <button className="primary" onClick={() => void dispatch()} disabled={busy || !selected?.canDispatch}>{busy ? 'Starting...' : selected?.canDispatch ? `Generate ${quality} pass` : 'Set up this engine'}</button> : <button className="primary" onClick={() => void prepare()} disabled={busy || !hasFirstFrame || !brief.trim() || (follow ? !videoPlans?.guide || Boolean(videoPlans.refusal) || !selectedPlan?.canPrepare || !activeEngine : Boolean(lastFrameCandidateId && !confirmed))}>{busy ? 'Preparing...' : !hasFirstFrame ? 'Choose a Start Frame' : hosted ? 'Review what is uploaded' : `Review ${quality} settings`}</button>}</footer>
   </Dialog>
+}
+
+/**
+ * V01b · the consent for one hosted attempt: every file with its role, tag,
+ * sent name, size and hash, the estimate, and what Meta keeps. Approving it
+ * is the footer's Upload and generate; nothing here sends anything.
+ */
+function HostedConsentPanel({ consent }: { consent?: HostedVideoConsentSummary }) {
+  if (!consent) return <p className="endpoint-help" role="status"><LoaderCircle size={14} />Reading what would be uploaded…</p>
+  return <section className="hosted-consent" data-testid="hosted-consent" data-manifest-hash={consent.manifestHash} aria-labelledby="hosted-consent-title">
+    <header><LockKeyhole size={16} /><span><strong id="hosted-consent-title">Approve this upload to {consent.provider}</strong><small>{describeConsent(consent)} · {consent.model} · nothing has been uploaded yet</small></span></header>
+    <ul className="hosted-consent-files" aria-label="Files that would be uploaded">{consent.files.map(file => { const words = describeUpload(file); return <li key={file.tag} data-role={file.role}><strong>{words.label}</strong><span>{words.detail}</span></li> })}</ul>
+    <ul className="hosted-consent-notices" aria-label="What happens to them">{consent.notices.map(notice => <li key={notice}>{notice}</li>)}</ul>
+    <details><summary>The words sent with them</summary><p className="hosted-consent-prompt">{consent.prompt}</p></details>
+    {consent.blocked ? <p className="form-error" role="alert" data-testid="hosted-blocked">{consent.blocked}</p> : <small>Upload and generate sends exactly these files and words once. Any change makes a new list to approve.</small>}
+  </section>
+}
+
+/**
+ * V01b · this shot's hosted attempts as Framewright recorded them, re-read
+ * whenever one of their jobs moves. A finished take plays muted beside the
+ * shot; it is not current and not approved, and nothing here changes that.
+ */
+function HostedTakesPanel({ shotId, signature }: { shotId: string; signature: string }) {
+  const [takes, setTakes] = useState<HostedVideoTakeSummary[]>()
+  const [error, setError] = useState<string>()
+  useEffect(() => {
+    let live = true
+    studioApi.museTakes(shotId).then(
+      result => { if (live) { setTakes(result.takes); setError(undefined) } },
+      reason => { if (live) setError(reason instanceof Error ? reason.message : 'Could not read the Muse takes.') })
+    return () => { live = false }
+  }, [shotId, signature])
+  if (!takes && !error) return null
+  return <section className="hosted-takes" data-testid="muse-takes" aria-labelledby="hosted-takes-title">
+    <header><Film size={16} /><span><strong id="hosted-takes-title">Meta Muse takes</strong><small>Reviewed beside the shot · never its current video</small></span></header>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <ul>{takes?.map(take => <li key={take.jobId} data-testid="muse-take" data-state={take.state} data-job-id={take.jobId} data-remote-id={take.remoteVideoId ?? ''} data-stale={take.stale}>
+      <strong>{describeHostedTake(take)}</strong>
+      <small>{take.phase}</small>
+      {(take.state === 'Queued' || take.state === 'Running') && <div className="frame-job-progress" role="progressbar" aria-label="Muse take progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={take.progress}><i style={{ width: `${take.progress}%` }} /></div>}
+      {take.error && <p className="form-error">{take.error}</p>}
+      {take.editingUrl && <video src={take.editingUrl} controls muted playsInline preload="metadata" aria-label={`Meta Muse take ${take.remoteVideoId ?? ''}, muted editing copy`} data-testid="muse-take-video" />}
+      <small>Estimated ${(take.estimatedUsdCents / 100).toFixed(2)}{take.actualUsage ? ` · Meta reported ${take.actualUsage}` : ' · no usage reported'}{take.originalUrl && <> · <a href={take.originalUrl} download>original with Meta&apos;s sound</a></>}</small>
+    </li>)}</ul>
+  </section>
 }
 
 /**

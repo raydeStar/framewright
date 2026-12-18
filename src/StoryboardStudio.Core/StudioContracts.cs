@@ -386,6 +386,45 @@ public sealed record H3PacketDiagnosticsSummary(
     H3PacketCheck[] Checks, bool ProviderCallMade);
 
 /// <summary>
+/// V01b · prepares a Meta Muse Video 2 packet that follows the shot's pinned
+/// take. The direction is the artist's plain words: Framewright adds the
+/// @Video and @Image tags, so typed tags are refused. <paramref name="PlanDigest"/>
+/// is the Muse plan the artist reviewed; a changed plan is refused.
+/// </summary>
+public sealed record PrepareMuseVideoRequest(
+    int ExpectedShotVersion, string MotionBrief, Guid? FirstFrameCandidateId = null, Guid? GuideRenderJobId = null,
+    string? PlanDigest = null, string? TakeId = null);
+
+/// <summary>V01b · one file the hosted packet would upload, in upload order.</summary>
+/// <summary>One file a hosted attempt uploads: its library name, and the role name it is actually sent under.</summary>
+public sealed record HostedUploadFileSummary(string Role, string Tag, string Name, string SentAs, string Kind, Guid AssetId, long Bytes, string Sha256);
+
+/// <summary>
+/// V01b · what the artist approves before anything leaves the computer: every
+/// file, the estimate, and the provider's terms as Framewright understands
+/// them. <paramref name="ConsentDigest"/> binds the approval to exactly this view.
+/// </summary>
+public sealed record HostedVideoConsentSummary(
+    Guid ManifestId, string ManifestHash, string ShotCode, string Provider, string Model, string EndpointHost,
+    HostedUploadFileSummary[] Files, long TotalBytes, int EstimatedUsdCents, string? PricingDate, string[] Notices, string Prompt,
+    string ConsentDigest, bool CanGenerate, string? Blocked);
+
+/// <summary>V01b · Upload and generate: the approval of one consent view, dispatched in the same step.</summary>
+public sealed record HostedVideoGenerateRequest(string ExpectedManifestHash, string ConsentDigest);
+
+/// <summary>
+/// V01b · one Muse attempt as Framewright owns it: the job, Meta's id and status
+/// as Meta gave them, the muted editing copy and the archived original. A Muse
+/// take is never current or approved by itself.
+/// </summary>
+public sealed record HostedVideoTakeSummary(
+    Guid JobId, Guid ManifestId, string ManifestHash, string State, int Progress, string Phase, string? Error,
+    string? RemoteVideoId, string? RemoteStatus, Guid? EditingAssetId, string? EditingUrl, Guid? OriginalAssetId, string? OriginalUrl,
+    int EstimatedUsdCents, string? ActualUsage, bool Stale, string Origin, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
+
+public sealed record ShotHostedVideoTakesSummary(Guid ShotId, HostedVideoTakeSummary[] Takes);
+
+/// <summary>
 /// A finished draft of this shot rendered from another still of the same
 /// scene, which an end render from this still can match.
 /// </summary>
