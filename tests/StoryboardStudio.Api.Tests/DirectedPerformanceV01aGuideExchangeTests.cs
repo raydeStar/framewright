@@ -145,7 +145,16 @@ public sealed class DirectedPerformanceV01aGuideExchangeTests(ITestOutputHelper 
 
             await TamperAsync(factory, hall.TakeJobId, (job, video) => video.ContentHash = new string('0', 64));
             await ReturnRefusedAsync(client, hall.ShotId, export.ReturnId, Movie("changed-video"), HttpStatusCode.Conflict, "guide's video changed since it was exported");
+            // The folder is refused, not served, once a file in it is no longer what was exported:
+            // first when the library records another hash, then when the stored bytes changed under the same hash.
+            await DownloadRefusedAsync(client, export.DownloadUrl, "is no longer in the library as it was exported");
             await TamperAsync(factory, hall.TakeJobId, (job, video) => video.ContentHash = takeHash);
+            var stored = await StoredPathAsync(factory, hall.TakeJobId);
+            var storedBytes = await File.ReadAllBytesAsync(stored);
+            await File.WriteAllBytesAsync(stored, [.. storedBytes, 0]);
+            await DownloadRefusedAsync(client, export.DownloadUrl, "no longer matches the hash it was exported with");
+            await File.WriteAllBytesAsync(stored, storedBytes);
+            using (var served = await client.GetAsync(export.DownloadUrl)) Assert.Equal(HttpStatusCode.OK, served.StatusCode);
             await TamperAsync(factory, hall.TakeJobId, (job, video) => job.State = JobState.Failed.ToString());
             await ReturnRefusedAsync(client, hall.ShotId, export.ReturnId, Movie("gone"), HttpStatusCode.Conflict, "no longer a finished blockout take");
             await TamperAsync(factory, hall.TakeJobId, (job, video) => job.State = JobState.Completed.ToString());
@@ -411,6 +420,22 @@ public sealed class DirectedPerformanceV01aGuideExchangeTests(ITestOutputHelper 
         var video = await db.Assets.IgnoreQueryFilters().SingleAsync(x => x.Id == job.OutputAssetId);
         change(job, video);
         await db.SaveChangesAsync();
+    }
+
+    private static async Task DownloadRefusedAsync(HttpClient client, string url, string reason)
+    {
+        using var response = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains(reason, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    private static async Task<string> StoredPathAsync(StudioApiFactory factory, Guid jobId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        var job = await db.Jobs.IgnoreQueryFilters().SingleAsync(x => x.Id == jobId);
+        var video = await db.Assets.IgnoreQueryFilters().SingleAsync(x => x.Id == job.OutputAssetId);
+        return scope.ServiceProvider.GetRequiredService<AssetStore>().ResolveContentPath(video);
     }
 
     private static async Task<int> CountAsync(StudioApiFactory factory, Func<StudioDbContext, Task<int>> count)
