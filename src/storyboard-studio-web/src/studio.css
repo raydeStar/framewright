@@ -2366,6 +2366,39 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .scene-clip button,.scene-rigid button{justify-self:start;min-height:34px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);font-size:var(--text-2xs);font-weight:650;cursor:pointer}
 .scene-check{display:flex;align-items:center;gap:7px;font-size:var(--text-2xs);font-weight:650}
 .scene-check input{width:16px;height:16px}
+/* P02 · an actor's performance: one clip track with beat pins, a timing sheet, a held contact, the cast and locks. */
+[data-testid=scene-performance] button:where(:not(.performance-pin):not(.icon-button)){min-height:40px;padding:0 12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-2);color:var(--text);font-size:var(--text-xs);font-weight:650;cursor:pointer}
+[data-testid=scene-performance] button.primary{border-color:var(--accent);background:var(--accent);color:var(--ink-inverse)}
+[data-testid=scene-performance] button:disabled{opacity:.55;cursor:default}
+[data-testid=scene-performance] textarea{width:100%;box-sizing:border-box;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--text);font:inherit;font-size:var(--text-xs);resize:vertical}
+.performance-track{display:grid;gap:6px;margin:4px 0 12px;padding:6px;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
+.performance-span{display:flex;align-items:baseline;gap:8px;min-width:0;padding:4px 8px;border-radius:5px;background:var(--accent-bg);color:var(--accent-strong);font-size:var(--text-2xs)}
+.performance-span small{color:var(--quiet);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Positioned, so hidden labels (.sr-only) are clipped by the inspector instead of stretching the page. */
+[data-testid=scene-performance]{position:relative}
+.performance-lane{position:relative;height:100px;margin:0 26px}
+.performance-lane::before{content:"";position:absolute;left:0;right:0;top:7px;height:2px;background:var(--line-strong)}
+.performance-contact-bar{position:absolute;top:3px;height:10px;border-radius:3px;background:#c9953f}
+.performance-pin{position:absolute;top:calc(20px + var(--row, 0) * 27px);transform:translateX(-50%);max-width:84px;min-height:25px;padding:0 7px;border:1px solid var(--line-strong);border-radius:5px;background:var(--surface-3);color:var(--text);font-size:10px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;touch-action:manipulation}
+.performance-pin:focus-visible{outline:2px solid var(--accent);outline-offset:1px;z-index:1}
+.performance-pin:disabled{opacity:.65;cursor:default}
+.performance-sheet{width:100%;margin-bottom:8px;border-collapse:collapse;font-size:var(--text-2xs)}
+.performance-sheet th{padding:0 4px 4px;color:var(--quiet);font-weight:650;text-align:left}
+.performance-sheet td{padding:2px 4px;vertical-align:middle}
+.performance-sheet td:nth-child(2){width:76px}
+.performance-sheet td:nth-child(3){width:52px;color:var(--quiet);white-space:nowrap}
+.performance-sheet .icon-button{min-width:36px;min-height:36px}
+.performance-contacts,.performance-locks{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:7px}
+.performance-contacts legend,.performance-locks legend{padding:0 4px;color:var(--muted);font-size:var(--text-2xs);font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.performance-contact{display:grid;gap:4px;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.performance-locks label.scene-check{display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:8px;align-items:center;margin-bottom:6px;color:var(--text)}
+.performance-locks label.scene-check small{grid-column:2}
+.performance-findings,.performance-problems{margin:0 0 8px;padding-left:18px;color:#e8c27a;font-size:var(--text-2xs);line-height:1.4}
+.performance-history summary{padding:9px 0;cursor:pointer;color:var(--muted);font-size:var(--text-2xs);font-weight:650}
+.performance-history ol{margin:6px 0 0;padding-left:18px;color:var(--quiet);font-size:var(--text-2xs)}
+.performance-history li{margin-bottom:5px}
+.performance-history li span{display:block}
+@media (pointer: coarse){.performance-lane{height:136px}.performance-pin{top:calc(20px + var(--row, 0) * 38px);min-height:36px;min-width:44px}}
 .scene-reference-frame{margin:8px 0 0;display:grid;gap:5px}
 .scene-reference-frame img{width:100%;max-height:160px;object-fit:contain;border:1px solid var(--line);border-radius:7px;background:var(--surface-2)}
 .scene-reference-frame figcaption{color:var(--quiet);font-size:var(--text-2xs);line-height:1.4}

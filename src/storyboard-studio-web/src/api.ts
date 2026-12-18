@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ScenePerformancePayloadV1, ScenePerformanceSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -227,6 +227,13 @@ export const studioApi = {
     if (query.startCandidateId) params.set('startCandidateId', query.startCandidateId)
     return request<ShotVideoPlansSummary>(`/api/shots/${shotId}/video-plans?${params.toString()}`)
   },
+  // P02: an actor's performance. Reading writes nothing; save and undo each write one revision.
+  scenePerformance: (sceneId: string, instanceId: string) =>
+    request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance`),
+  saveScenePerformance: (sceneId: string, instanceId: string, body: { expectedSceneVersion: number; expectedRevision: number; idempotencyKey: string; payload: ScenePerformancePayloadV1 }) =>
+    request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance`, { method: 'PUT', body: JSON.stringify(body) }),
+  undoScenePerformance: (sceneId: string, instanceId: string, body: { expectedSceneVersion: number; expectedRevision: number; idempotencyKey: string }) =>
+    request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance/undo`, { method: 'POST', body: JSON.stringify(body) }),
   videoChoice: (shotId: string) => request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`),
   // Saves which take the video follows and where it would be made; nothing is prepared or sent.
   saveVideoChoice: (shotId: string, body: { expectedRevision: number; renderJobId: string; contentHash: string; fromFrame: number; toFrame: number; destinationId: string }) =>
