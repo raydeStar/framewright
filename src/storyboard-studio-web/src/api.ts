@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary, HostedVideoConsentSummary, ShotHostedVideoTakesSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -80,6 +80,10 @@ export const studioApi = {
   testComfyUi: (endpoint: string) => request<ComfyUiConnectionTest>('/api/setup/comfyui/test', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ endpoint }) }),
   saveOpenAiCredential: (apiKey: string) => request<CredentialStatus>('/api/credentials/openai', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ apiKey }) }),
   deleteOpenAiCredential: () => request<CredentialStatus>('/api/credentials/openai', { method: 'DELETE', headers: { 'X-Storyboard-Studio': '1' } }),
+  // V01b · the Meta key's own slot. Only its status ever comes back.
+  metaCredentialStatus: () => request<CredentialStatus>('/api/integrations/meta/credential'),
+  saveMetaCredential: (apiKey: string) => request<CredentialStatus>('/api/integrations/meta/credential', { method: 'PUT', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ apiKey }) }),
+  deleteMetaCredential: () => request<CredentialStatus>('/api/integrations/meta/credential', { method: 'DELETE', headers: { 'X-Storyboard-Studio': '1' } }),
   updateProject: (project: ProjectSummary) => request<ProjectSummary>('/api/project', { method: 'PUT', body: JSON.stringify({ expectedUpdatedAt: project.updatedAt, name: project.name, production: project.production, sequenceCode: project.sequenceCode, sequenceName: project.sequenceName, framesPerSecond: project.framesPerSecond, aspectRatio: project.aspectRatio, deliveryWidth: project.deliveryWidth, deliveryHeight: project.deliveryHeight, colorSpace: project.colorSpace, audioSampleRate: project.audioSampleRate, visualStyle: project.visualStyle, worldCanon: project.worldCanon, promptDirectives: project.promptDirectives, negativeDirectives: project.negativeDirectives }) }),
   projects: () => request<ProjectListItem[]>('/api/projects'),
   projectInterview: (body: { kind: string; look: string; cast: string; locked: string }) => request<ProjectInterviewProposal>('/api/codex/project-interview', { method: 'POST', body: JSON.stringify(body) }),
@@ -237,6 +241,15 @@ export const studioApi = {
     if (!response.ok) { const text = await response.text(); let problem: { error?: string; title?: string } | undefined; try { problem = JSON.parse(text) } catch { /* keep text */ } throw new ApiError(problem?.error || problem?.title || text || `${response.status} ${response.statusText}`, response.status) }
     return response.json() as Promise<VideoTakeImportSummary>
   },
+  // V01b · freezes a Meta Muse Video 2 packet from the reviewed plan; nothing is uploaded.
+  prepareMuseVideo: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; firstFrameCandidateId?: string; guideRenderJobId?: string; planDigest?: string; takeId?: string }) =>
+    request<GenerationManifestSummary>(`/api/shots/${shotId}/muse-video`, { method: 'POST', body: JSON.stringify(body) }),
+  // V01b · every file, the estimate and the notices for one frozen packet. Reading it sends nothing.
+  hostedConsent: (manifestId: string) => request<HostedVideoConsentSummary>(`/api/manifests/${manifestId}/hosted-consent`),
+  // V01b · the artist's approval of that exact list: uploading and creating the video happen together, or not at all.
+  hostedGenerate: (manifestId: string, body: { expectedManifestHash: string; consentDigest: string }) =>
+    request<JobSummary>(`/api/manifests/${manifestId}/hosted-generate`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
+  museTakes: (shotId: string) => request<ShotHostedVideoTakesSummary>(`/api/shots/${shotId}/muse-takes`),
   h3Diagnostics: (shotId: string, manifestId: string) => request<H3PacketDiagnosticsSummary>(`/api/shots/${shotId}/video-manifests/${manifestId}/h3-diagnostics`),
   videoChoice: (shotId: string) => request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`),
   // Saves which take the video follows and where it would be made; nothing is prepared or sent.

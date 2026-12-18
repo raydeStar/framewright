@@ -117,8 +117,10 @@ export interface GenerationSetup {
   canManageHere: boolean
   comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; cutoutEnabled: boolean; newAngleEnabled: boolean; blockoutMotionEnabled: boolean; locked: string[] }
   codex: { oneClickImages: boolean; locked: string[] }
+  /** V01b · the hosted Meta Muse Video 2 route: off by default, and usable only with a saved key too. */
+  meta?: { museVideoEnabled: boolean; locked: string[] } | null
 }
-export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean; comfyUiBlockoutMotionEnabled?: boolean }
+export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean; comfyUiBlockoutMotionEnabled?: boolean; metaMuseVideoEnabled?: boolean }
 export interface ComfyUiMissingModel { file: string; node: string; folder: string }
 /** What Cut out can do for one picture, from ComfyUI's own lists. Nothing is sent to ask. */
 export interface ImageCutoutReadiness { assetId: string; canCutOut: boolean; state: 'Ready' | 'Off' | 'NeedsSetup' | 'Missing' | 'Unknown' | 'NotAPicture'; detail: string; model?: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }
@@ -358,6 +360,22 @@ export interface H3PacketDiagnosticsSummary {
   media: { tag: string; role: string; assetId: string; contentHash: string; present: boolean; hashMatches: boolean }[]
   workflowSha256?: string | null; checks: { name: string; passed: boolean; detail: string }[]; providerCallMade: boolean
 }
+/** V01b · one file a hosted attempt uploads, exactly as frozen: role, tag, the name it is sent under, size and hash. */
+export interface HostedUploadFileSummary { role: string; tag: string; name: string; sentAs: string; kind: 'video' | 'image'; assetId: string; bytes: number; sha256: string }
+/** V01b · what approving a hosted attempt sends, to whom, for about how much, bound to one frozen packet. */
+export interface HostedVideoConsentSummary {
+  manifestId: string; manifestHash: string; shotCode: string; provider: string; model: string; endpointHost: string
+  files: HostedUploadFileSummary[]; totalBytes: number; estimatedUsdCents: number; pricingDate?: string | null
+  notices: string[]; prompt: string; consentDigest: string; canGenerate: boolean; blocked?: string | null
+}
+/** V01b · a hosted attempt as Framewright recorded it: its own state, the provider's words, and the take it brought back. */
+export interface HostedVideoTakeSummary {
+  jobId: string; manifestId: string; manifestHash: string; state: JobSummary['state']; progress: number; phase: string; error?: string | null
+  remoteVideoId?: string | null; remoteStatus?: string | null; editingAssetId?: string | null; editingUrl?: string | null
+  originalAssetId?: string | null; originalUrl?: string | null; estimatedUsdCents: number; actualUsage?: string | null
+  stale: boolean; origin: string; createdAt: string; completedAt?: string | null
+}
+export interface ShotHostedVideoTakesSummary { shotId: string; takes: HostedVideoTakeSummary[] }
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {
   jobId: string; manifestId: string; bindingId: string

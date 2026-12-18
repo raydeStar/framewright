@@ -1,4 +1,4 @@
-import type { ShotVideoChoiceSummary, VideoGuideTakeSummary, VideoPlanMediaSummary, VideoPlanSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary } from './types'
+import type { ShotVideoChoiceSummary, VideoGuideTakeSummary, VideoPlanMediaSummary, VideoPlanSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary, HostedUploadFileSummary, HostedVideoConsentSummary, HostedVideoTakeSummary } from './types'
 
 /**
  * V01 · words for the video panel's destinations. Every value comes from the
@@ -88,4 +88,29 @@ export function describeExport(item: VideoGuideExportSummary): string {
 export function describeDiagnostics(report: H3PacketDiagnosticsSummary): string {
   const failed = report.checks.filter(check => !check.passed).map(check => check.name)
   return `H3 reads ${report.framesRead} of ${report.referenceFrames} guide frames · ${failed.length === 0 ? 'every check passed' : `check: ${failed.join(', ')}`}`
+}
+
+/** V01b · a byte count as people read it. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** V01b · one uploaded file as the consent list shows it: tag and role, the name it is sent under, which library file, size and hash. */
+export function describeUpload(file: HostedUploadFileSummary): { label: string; detail: string } {
+  return { label: `${file.tag} · ${file.role}`, detail: `sent as ${file.sentAs} · from ${file.name} · ${formatBytes(file.bytes)} · sha256 ${shortHash(file.sha256)}` }
+}
+
+/** V01b · the consent in one line: how many files go where, and about what one attempt costs. */
+export function describeConsent(consent: HostedVideoConsentSummary): string {
+  const files = `${consent.files.length} ${consent.files.length === 1 ? 'file' : 'files'} (${formatBytes(consent.totalBytes)})`
+  return `${files} to ${consent.endpointHost} · about $${(consent.estimatedUsdCents / 100).toFixed(2)} an attempt${consent.pricingDate ? ` (planning assumption, ${consent.pricingDate})` : ''}`
+}
+
+/** V01b · a hosted take's status in one line, in Framewright's words and then the provider's. */
+export function describeHostedTake(take: HostedVideoTakeSummary): string {
+  const own = take.state === 'Completed' ? 'Ready to review · not current · not approved' : take.state === 'Failed' ? 'Failed' : take.state === 'Queued' ? 'Waiting to upload' : `${take.progress}%`
+  const remote = take.remoteVideoId ? ` · Meta: ${take.remoteStatus ?? 'sent'} (${take.remoteVideoId})` : ''
+  return `${own}${remote}${take.stale ? ' · the shot changed after it was sent' : ''}`
 }
