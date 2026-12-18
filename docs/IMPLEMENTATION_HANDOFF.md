@@ -1,5 +1,88 @@
 # Framewright implementation handoff
 
+## Motion packages for game engines (G02, 2026-12-18)
+
+An approved P04 motion candidate can be exported as a
+`framewright.motion-package/1` folder for a game engine. This is separate from
+"Ship to game": `ShippingService` and its `framewright.bundle.v1` shipments are
+unchanged, and a motion package carries no bundle manifest.
+
+**Manual path.** Scene → select the actor → "Game-engine package" (under the
+Motion inspector; it opens on demand). Choose an approved attempt, name the clip
+for the engine, give each free event a kind (gameplay, audio or fx; the
+contact's edges are fixed), and press "Export for a game engine". When the row
+says "Packaged and verified", "Download package" gives `<package_id>.zip`.
+
+**Ownership.** The compiler builds the package: RAC's `motion-package` stage
+(`reference-asset-compiler.motion-package-request.v1` →
+`...motion-package-receipt.v1`) makes the Unreal-target rig and clip FBX, the
+clip GLB, exact events and the contact weight curve from the candidate's own
+receipt. Framewright asks for it through `ICompilerGateway.RunStageAsync`,
+then checks and records it: package-relative paths, sizes and hashes,
+path-free provenance, and the licence evidence. Framewright does not build FBX
+or curves itself.
+
+**Server.** `MotionPackageExportService` with its own runner and signal
+(`MotionPackageExportRunner`, `MotionPackageExportSignal`); table
+`MotionPackageExports` (migration `20261218-motion-package-exports-v38`, with a
+pre-migration backup); routes:
+
+- `GET /api/motion-candidates/{attemptId}/motion-packages`: what can be packaged
+  (or why not), the exact events, and the attempt's packages.
+- `POST /api/motion-candidates/{attemptId}/motion-packages`: `{ clipName, eventKinds, idempotencyKey }`.
+- `GET /api/motion-packages/{exportId}`: one export.
+- `GET /api/motion-packages/{exportId}/download`: the zip (Completed only; every
+  file is re-hashed first).
+
+**Rules.**
+
+- Only an Approved, Completed attempt whose clip asset, stored bytes, candidate
+  file, candidate receipt and licence evidence still hash to the approved values
+  can be exported. The gate is checked on read, on request and again when the job
+  starts.
+- An export is immutable. The same inputs (attempt, clip content, receipt,
+  library, licence evidence, profile, curve, clip name and every event's kind and
+  time) return the same export and the same hashes, and nothing runs. A changed
+  input makes the next revision of that clip id in the project; package ids are
+  `fw-<12 hex of the attempt>-r<revision>`.
+- Framewright records a package only if the receipt answers its own request id,
+  claims no human approval, names the manifest by its hash, and the manifest
+  holds exactly the clip, revision, events, kinds, times, contact and curve asked
+  for, with every file bound, inside the folder, and free of workstation paths or
+  the user name. Anything else is Failed and not recorded.
+- After a restart a Queued export is Interrupted. A Running one is adopted only
+  if its own receipt answers its own request id. Nothing is resubmitted.
+- Exports are project-scoped and are deleted with their project. The browser is
+  told package-relative paths and hashes only.
+
+**Stand-in.** `scripts/e2e-compiler-stub.ps1` answers `motion-package` for the
+browser journey with labelled stand-in FBX text, the candidate GLB and a curve.
+It does not enforce the licence policy.
+
+**Tests.** `DirectedPerformanceG02MotionPackageTests` (7),
+`directed-performance-g02.spec.ts` (desktop and tablet), and the opt-in
+`DirectedPerformanceG02RealCompilerTests`. The opt-in fact needs the P04
+variables plus `FRAMEWRIGHT_G02_PYTHON` (the Python that runs RAC's
+`scripts/anim/motion_package.py verify`); `FRAMEWRIGHT_G02_EVIDENCE` keeps its
+zips and receipts:
+
+```powershell
+$env:FRAMEWRIGHT_P04_RAC_EXECUTABLE = '<scratchpad>\g02-evidence\framewright\tools\rac-g02.cmd'
+$env:FRAMEWRIGHT_P04_RAC_CHECKOUT   = '<scratchpad>\rac-g02'
+$env:FRAMEWRIGHT_P04_BLENDER        = '<Steam>\steamapps\common\Blender\blender.exe'
+$env:FRAMEWRIGHT_P04_LIBRARY        = '<UAL1 Standard>\Godot\AnimationLibrary_Godot_Standard.glb'
+$env:FRAMEWRIGHT_P04_LICENSE        = '<UAL1 Standard>\License.txt'
+$env:FRAMEWRIGHT_G02_PYTHON         = '<Python 3.12>\python.exe'
+dotnet test tests/StoryboardStudio.Api.Tests --filter "FullyQualifiedName~DirectedPerformanceG02RealCompilerTests"
+```
+
+**Requires.** RAC with the `motion-package` stage: `b39f63a` on `feat/directed-performance-g02`, or `c556544` on RAC's `feat/directed-performance`, which also offers `animation-sequence`. Neither is landed or pinned yet. Without the stage the panel says the compiler "has no motion-package stage" and nothing is queued. With `animation-sequence` as well, the packaged clip is the assembled performance, and its events sit on the performance's own times; the opt-in fact asserts both modes exactly.
+
+**Known limits.** No assistant (MCP/WebMCP) tool for the export; one clip per
+package; download only, no "open folder"; the compiler's `package-work` folder
+(Blender export reports) stays beside the package in the data root; no human
+verdict or cooked playtest of the exported motion yet.
+
 ## Continuous performance: one assembled clip from the whole plan (P04, 2026-12-18)
 
 - **What changed.** A motion candidate used to compile only the span that

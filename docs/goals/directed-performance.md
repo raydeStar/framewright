@@ -399,7 +399,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-p03`): stage `interaction-candidate` holds HALL-010's left palm on the door handle from grip to release; drift 311.5 mm and penetration 19.5 mm (baseline, fails) fall to 0.039 mm and 0.042 mm, about the same in the reopened GLB and FBX; only the arm chain changes and mesh and bind are unchanged; an unreachable anchor is refused with distances. See [P03 results](#p03-results--one-interaction-candidate). No human evidence. |
 | P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | `CONTRACT_VERIFIED` 2026-12-18 · RAC (`feat/directed-performance-p04`, then `feat/directed-performance-sequence`): stage `animation-recipe` makes an inspected recipe from a licensed library. Stage `animation-sequence` assembles a checked plan of one to four spans into one clip from frame 0; it crossfades every overlap bone by bone, keeps the library skeleton exactly, measures every hand-over (pose gap, velocity jump, foot slide, root and heading) and refuses one beyond tolerance by name. The assembled clip chains into `interaction-candidate` unchanged. Framewright (migration v36; no migration for assembly): a nine-action library from cleared sources; one to four spans whose transitions are checked and named; owned compiler attempts frozen before dispatch and reconciled after a restart without resubmitting; receipts validated and compared, including the sequence receipt; final approve or reject; one local correction; and Use in performance as one transaction. When the compiler offers `animation-sequence`, an attempt compiles the whole plan, the panel shows each measured hand-over beside the contact numbers, and a used clip plays from frame 0 with every beat on its own frame. Without the stage, an attempt compiles the contact span as before and says why. Through Framewright's own gateway, the real compiler (Blender on the CPU) assembles HALL-010 into a 76-frame clip (Idle → Reach, frames 27–30: pose gap 6.5 / 10.0 cm, velocity jump 61.5 cm/s against the sources' 37.5, feet slide ≤ 0.0003 cm). The library clip drifts 311.5 mm with 19.4 mm penetration (fails); the candidate holds at 0.068 / 0.085 mm. The compiler refuses an anchor 150 cm out in its own words. **Use of the real candidate succeeds**: the skeleton is identical (RAC `2a9e9cc`), and grip, knock and release play on frames 42, 48 and 60. The manual journey passes on desktop and tablet with a stand-in compiler, as does the opt-in fallback journey. Defects caught for assembly: 63 of 63 in RAC, 29 of 29 on the server (one equivalent mutant recorded) and 5 of 5 in the browser; the first P04 pass caught 21 of 21 server and 4 of 4 browser defects. See [P04 results, RAC side](#p04-results-rac-side--an-inspected-recipe-from-a-licensed-library), [Framewright side](#p04-results-framewright-side--motion-candidates-from-a-cleared-library) and [continuous performance](#p04-results-continuous-performance--one-assembled-clip-from-the-whole-plan). No human evidence: nobody has watched an assembled clip. |
 | V02 · Framewright | P04, V01a, V01b | Compare H3 and Muse on the same guide. Verify reviewed production sources, preserve Max and cut LOOK-030 with the wide shot. | Event and appearance comparisons at source and final resolution. Human picture and sound review, then final export. | `BLOCKED` 2026-12-18 · not started. By the artist's decision of 2026-12-18 the comparison is provider-neutral: any two destinations on one pinned guide, for example local H3 and any other tool's take returned through V01a's export and import (LTX, Veo, Muse or another). No paid provider is required. Each exit item still needs something only a safe GPU or the artist can give. In order: (1) an approved candidate in use: the engineering is done (P04's continuous performance uses a real assembled candidate through Framewright's gateway), and it waits on the artist approving a candidate; (2) generated takes on the pinned guide, not run while the NVIDIA driver is 610.88, which bluescreened this workstation twice (H3 and LTX both run on this GPU); (3) the artist's picture and sound review before the final export. It builds on V01's pinned guide and plans, V01a's export, import and H3 diagnostics, and V01b's mocked hosted route. The event and appearance comparison is left until two real takes exist: section 7 does not advance a dependent live path on a fixture result. |
-| G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | `IN_PROGRESS` 2026-12-18 · The game side is proven in one Unreal sandbox. A versioned motion package (`framewright.motion-package/1`) round-trips into Unreal 5.8.4 after a fresh reload with an exact skeleton. The reference pose is within 0.018 mm of the authored rest. Roll_RM's 499.143 cm is extracted as root motion, with 0 left in the pose. Events and curves are exact. Headless engine tests pass at 30, 60 and 120 Hz for controlled movement, warping, hand IK on the contact, interruption and release, and events firing once. A CPU-only cook succeeds. P04 blocker 1 is fixed in RAC (`2a9e9cc`). **Not done:** a cooked playtest (the cooked game is never launched, by the no-render limit), a performance trace and a human verdict. G02 is therefore not CONTRACT_VERIFIED or VERIFIED as a whole. |
+| G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | `IN_PROGRESS` 2026-12-18 · Both halves are contract-verified, and the chain is proven end to end on the CPU. **Game side:** a versioned motion package (`framewright.motion-package/1`) round-trips into Unreal 5.8.4 after a fresh reload with an exact skeleton; the reference pose is within 0.018 mm of the authored rest; Roll_RM's 499.143 cm is extracted as root motion, with 0 left in the pose; events and curves are exact. Headless engine tests pass at 30, 60 and 120 Hz for controlled movement, warping, hand IK on the contact, interruption and release, and events firing once. A CPU-only cook succeeds (RAC `2a9e9cc`…`8008ec0`). **Framewright side:** an artist exports an approved P04 candidate from the Scene inspector's "Game-engine package" panel, without an assistant (migration v38). RAC's `motion-package` stage (`b39f63a`) builds the folder; Framewright verifies it file by file and records it as an immutable, versioned, project-scoped export that survives restart. The same choices return the same package; a changed choice makes the next revision. The artist downloads a zip; the browser is never told a server path. Through the real chain, RAC's own consumer accepts both exported revisions, and a headless (`-nullrhi`) Unreal import takes revision 1 as new and revision 2 as a candidate beside it, then passes a fresh-process verify. `ShippingService` and v1 shipments are unchanged. **With the continuous performance:** against one compiler offering both new stages (RAC `c556544`), an assembled HALL-010 candidate is packaged with its beats on the performance's own times (7/4, 2 and 5/2 s) and RAC's consumer verifies both revisions. **Not done:** a cooked playtest, a performance trace and a human verdict on the motion; a headless Unreal import of the assembled package; no assistant (MCP/WebMCP) tool for the export. G02 is therefore not CONTRACT_VERIFIED or VERIFIED as a whole. See [game side](#g02-results-game-side--a-motion-package-in-an-unreal-sandbox) and [Framewright side](#g02-results-framewright-side--exporting-a-motion-package). |
 | P05 · Framewright | P04 | Add context-bound proposals for a selected actor and range. Show preserved locks and changed spans. | Real host and manual paths produce equivalent saved state. Reject and reconnect without losing work. | `CONTRACT_VERIFIED` 2026-12-17 · context-bound proposals for one actor and one frame range (migration v37): staged by hand, by server MCP or by browser WebMCP through one service, bound to the scene version, revision and payload hash they read, refused by name when they reach outside their range, touch a lock or come from a stale context. The diff shows changed beats, contacts and spans, before and after, and the locks kept. Only the artist applies (one revision through the ordinary save, idempotent, stale → 409 and marked stale) or rejects (nothing written). Manual and assisted applies of the same change store the same hash. Proposals survive reload, restart, upgrade and a working package, and a page without WebMCP reviews and applies them. 26 of 26 deliberate defects caught. See [P05 results](#p05-results--proposals-for-one-actor-and-range). **Actual-host check: not run** (no real MCP or WebMCP host; only an in-process JSON-RPC test client and a labelled `document.modelContext` shim), so the exit criterion's "real host" half stays open. No human or live evidence. |
 | P06 · All owners | V02, G02, P05 | Repeat TURN-020 and LOOK-030 across the three outputs. Add a second proportionally different compatible rig. | Independent decisions in every applicable column. Recovery and packaging checks pass. List blocked capabilities. | `BLOCKED` 2026-12-18 · depends on V02 (blocked), G02 (cooked playtest and human verdict blocked) and P05 (actual-host check not run). TURN-020 and LOOK-030 need the artist's decision in every column, which no agent can record. The second, proportionally different compatible rig is not started: it needs a cleared rig on disk and RAC's skeleton fixes from G02 first. Blocked capabilities so far: generated takes on this GPU (driver 610.88), a cooked playtest (GPU), an actual MCP or WebMCP host (none configured), and human picture, sound and motion review. |
 
@@ -2870,6 +2870,289 @@ Sandbox: `scratchpad/ue-sandbox/RACMotionSandbox`, holding packages A and B and 
 2. Framewright half: export a motion package from a reviewed clip, using the same rules.
 3. A human verdict on the motion in a lit, interactive session on a machine with a safe GPU driver.
 4. A cooked playtest with a performance trace, once rendering is allowed again.
+
+### G02 results, Framewright side · exporting a motion package
+
+Recorded on 18 December 2026. Evidence is in `scratchpad\g02-evidence\framewright\`; names below are relative to it. The Framewright clone is `scratchpad\g02fw` (branch `feat/directed-performance-g02`, from `f29e0bf`, tested at `8a0692b`); the RAC clone is `scratchpad\rac-g02` (`b39f63a`).
+
+**Contract-verified:** the export service, its gate, its verification of the
+compiler's package, idempotency and versioning, restart reconciliation, the
+v38 migration, project scope and deletion, the download, and the manual panel
+on desktop Chromium and iPad WebKit. **Verified once on the real chain (CPU):**
+RAC `b39f63a` through Framewright's own `CompilerGateway`, RAC's offline
+consumer, and a headless Unreal import of the downloaded packages. **Not
+started:** a human verdict, an assistant tool, a cooked playtest.
+
+#### What the artist does
+
+In Scene, with the actor selected, the "Game-engine package" panel sits under
+the Motion inspector and opens on demand (opening it describes the compiler,
+which starts a process).
+
+1. It lists approved attempts only. Before any approval it says "Approve a motion
+   candidate first" and offers "Check again".
+2. For the chosen attempt it shows what will be built: the skeleton profile, the
+   licence, the weight curve (`LeftHandIKAlpha` from the contact's effector), and
+   each covered event at its exact time in the clip (grip 5/8 s, knock 7/8 s,
+   release 11/8 s on HALL-010).
+3. The artist names the clip (default `Arm_raise_A1`; letters, digits and
+   underscores) and gives each free event a kind: gameplay, audio or fx. The
+   contact's edges are fixed as `contact_open` and `contact_close`.
+4. "Export for a game engine" queues an owned export. The row moves from waiting
+   to packaging to "Packaged and verified", with the manifest hash, the file list
+   and its size.
+5. "Download package" gives `<package_id>.zip`. The zip holds the package folder
+   `<package_id>/...` exactly as recorded.
+
+The same choices again answer "already holds these choices; nothing new was
+made". A changed kind or name makes the next revision, listed above the first.
+
+#### How it is built
+
+| Part | What it does |
+| --- | --- |
+| `MotionPackageExportService` | The gate, the request, the owned job, the receipt and package checks, the download. Additive: it reads the approved attempt's stored record, receipt, candidate GLB and library asset; it does not touch `MotionCandidateService` internals. |
+| `MotionPackageExportRunner` | A hosted runner with its own signal: on start it reconciles, then works the queue. |
+| Table `MotionPackageExports` (v38) | One immutable row per export, unique per (project, idempotency key) and per (project, clip id, revision). Project query filter. Deleted with the project. |
+| Routes | `GET`/`POST /api/motion-candidates/{attemptId}/motion-packages`, `GET /api/motion-packages/{exportId}`, `GET /api/motion-packages/{exportId}/download`. |
+| `MotionPackageExportPanel.tsx` | The manual panel. |
+| RAC `motion-package` stage (`b39f63a`) | Builds the Unreal-target FBX and full-precision events and curve from the candidate's own receipt. Framewright requests it through `ICompilerGateway.RunStageAsync`. |
+| `scripts/e2e-compiler-stub.ps1` | The stand-in answers `motion-package` with a real-shaped folder (stand-in FBX text, the candidate GLB, a curve) for the browser journey. |
+
+**The gate (checked when the panel reads, when an export is asked for, and again
+when the job starts):** the attempt is Approved and Completed with a clip; the
+library still holds that clip asset with the approved content hash and its
+stored bytes still hash to it; the attempt's `candidate/receipt.json` and
+`candidate/candidate.glb` still hash to the recorded values; the library is
+configured; its licence evidence still hashes to the cleared value; and both
+contact edges are among the covered events. A failure is a 409 in plain words
+("Attempt 1's candidate file has changed or is gone, so it cannot be packaged.").
+
+**What Framewright sends the compiler:** the candidate receipt's path and sha256,
+the clip id, name and revision, each event as an exact fraction
+(`(frame − clip_start_frame) / fps`, reduced), the licence id and the evidence
+path and sha256, and a provenance object of ids and hashes only (export id,
+inputs sha, revision, attempt id, number, decision, time, interaction request
+id, receipt sha, clip sha, library id and sha, licence). No names, notes or
+paths travel in provenance.
+
+**What Framewright checks before recording a package (any failure is Failed,
+"It was not recorded."):** the receipt's schema, its own request id,
+`human_approved: false`, the package id, the manifest sha the receipt names,
+and the clip id, name and revision; the manifest's schema, package id, licence,
+skeleton profile, the one clip, exactly the events, kinds and times asked for,
+the contact and its weight curve; every bound file is package-relative, inside
+the folder, not a link, of the recorded size and sha256, bound once; nothing in
+the folder is unbound; and no file, in UTF-8 or UTF-16, names the data root, the
+user profile, the compiler checkout, the library or licence folders, the user
+name, or a `\Users\` or `/Users/` path. A refusal from the compiler is kept in
+its own words, with those folders replaced by `<local>`.
+
+**Versioning:** the inputs hash covers the schemas, attempt id, clip content
+hash, receipt sha, library id and sha, licence id and evidence sha, skeleton
+profile, weight curve, clip id and name, and every event's name, kind and time.
+An existing Completed, Queued or Running export with the same inputs is
+returned (`reused: true`) and nothing runs. Otherwise the revision is one more
+than the project's highest for that clip id, and the package id is
+`fw-<first 12 hex of the attempt id>-r<revision>`. This matches the consumer's
+rule that changed content under the same clip id needs a higher revision.
+An idempotency key replays its own export; the same key with other choices is
+a 409.
+
+**Restart:** a Queued export is Interrupted ("before the compiler was started").
+A Running one is adopted only when its `receipt.json` answers its own request id
+and its manifest exists; it then goes through the same checks. Anything else is
+Interrupted. Nothing is resubmitted.
+
+**Download:** Completed only. Every recorded file is re-hashed first; a changed
+file is a 409 ("clips/good-a1.fbx no longer matches the package as it was
+recorded"). Entries are sorted and stamped with the completion time, so the zip
+is the same bytes every time.
+
+#### Real chain, CPU only
+
+`tests/StoryboardStudio.Api.Tests/DirectedPerformanceG02RealCompilerTests.cs`,
+opt-in (the P04 variables plus `FRAMEWRIGHT_G02_PYTHON`; skipped otherwise).
+RAC `b39f63a` through `tools/rac-g02.cmd`, Blender 5.3 in background mode,
+the CC0 UAL1 Standard library's Interact clip, HALL-010 laid out as in P04.
+
+| Step | Result |
+| --- | --- |
+| Candidate (P04 chain) | Completed in 40.9 s; baseline 311.476 mm fails, candidate 0.039 mm holds |
+| Before approval | not exportable: "is not approved" |
+| Export r1 (`Door_Knock`, knock = audio) | Completed in 8.7 s; 14 files, 1,903,288 bytes; manifest `f898c8ab183b7a74…` |
+| Same choices again | the same export, 0.02 s, no compiler run |
+| Export r2 (knock = gameplay) | Completed in 7.7 s; manifest `e6e99b912ae16723…` |
+| Download, twice each | identical bytes (r1 zip `c4b0a547…`, r2 zip `9a2e926c…`) |
+| RAC `motion_package.py verify` on each extracted zip | `verified: true` for both (includes RAC's local-path scan) |
+| RAC `plan` on an empty target | r1: rig `establish`, clip `new` |
+| RAC `plan` r2 after recording r1 (`tools/consume_revisions.py`) | rig `same`, clip `candidate` ("changed since revision 1; imported beside it"); r1 replayed: `skip` |
+| Private-text scan of both extracted packages | nothing names the user, `\Users\`, `AppData` or the scratchpad |
+| Unreal 5.8.4 headless import of r1 (`-nullrhi`, `RACMotionSandbox`) | `imported`; rig `same` (the sandbox's UAL1 rig), clip `new` at `/Game/RACMotion/Clips/door_knock/r1/Door_Knock`; 60 frames, 2.0 s; events at 0.625, 0.875 and 1.375 s with kinds as exported |
+| Unreal import of r2 | `imported` as a candidate at `.../door_knock/r2/Door_Knock`; knock is gameplay |
+| Unreal verify in a fresh process | `passed: true`, covering `door-knock@r1` and `door-knock@r2` beside the phase-1 clips |
+
+#### Decisions made without the artist
+
+- **Download, not "open folder".** The panel offers the zip only. Opening a
+  server folder would spawn a process on the workstation, would not work from a
+  tablet, and there is no existing reveal feature to reuse.
+- **Clip naming.** The clip name is the artist's (default `<Clip words>_A<attempt>`);
+  the clip id is its lowercase slug. Revisions count per clip id within the project.
+- **Event kinds.** Free events default to `gameplay`. The view starts from the
+  last export's choices.
+- **The licence policy stays the compiler's.** Framewright checks that the
+  licence evidence is the cleared file; RAC's recipe and package stages decide
+  which licence ids are admitted (CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0). The
+  e2e library is MIT, which the stand-in accepts, the same deviation as P04's stand-in.
+- **The compiler's work folder** (`package-work`, Blender's export reports) stays
+  beside the package in the data root. It is not part of the package or the zip.
+- **A failed or refused export uses up its revision number.** The consumer only
+  needs a higher revision for changed content, so gaps are harmless.
+
+#### Tests and checks
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Focused backend `DirectedPerformanceG02*` at `c3a347b` | 7 passed, 1 skipped (the opt-in real-compiler fact) | `logs/focused-head.log` |
+| Opt-in real-compiler fact | passed in 1 m 6 s | `logs/real-compiler-1.log`, `real-compiler/` |
+| Full backend suite, once (on the final backend source before it was committed; only line endings and the e2e spec changed after) | 735 passed, 2 skipped (the P04 and G02 opt-in facts), 0 failed, 7 m 26 s | `logs/full-backend.log` |
+| E2E G02 and P04 at `c3a347b`, desktop Chromium and iPad Pro 11 WebKit, port 5194; G02 again at `8a0692b` | 4 of 4; then G02 2 of 2 (also 2 of 2 before and after the panel style fix) | `logs/e2e-head.log`, `logs/e2e-final.log`, `screens-head/`; earlier `logs/e2e-g02-1.log`, `logs/e2e-g02-2.log`, `screens-2/` |
+| `npm --prefix src/storyboard-studio-web run check` at `c3a347b` | pass, 227 unit tests | `logs/npm-check-head.log` |
+| Release build `--warnaserror` (`-t:Rebuild`) | pass, 0 warnings, 0 errors. Offline, NU1900 (no vulnerability data) is itself an error under `--warnaserror`, so the clone was first restored from the local cache with `-p:NuGetAudit=false`; nothing was downloaded | `logs/release-build.log` |
+| `scripts/public-release-audit.ps1` at `c3a347b` and at `8a0692b` | passed both times | `logs/public-release-audit.log`, `logs/public-release-audit-final.log` |
+| RAC stage tests `tests/test_motion_package_stage.py` | 27 passed | (phase-2 RAC run) |
+| Full RAC suite on `b39f63a` | 2026 tests, 0 failures, 0 errors, 62 skipped, 376 s; ruff clean | `rac-full-suite.xml` |
+| RAC stage, real CPU Blender on the P04 blocker-1 candidate | ok in 5.3 s, 13 files, verify true | `rac-stage/` |
+| RAC offline consumer on both Framewright revisions | verify true; plan new, then candidate, replay skip | `real-compiler/consume-revisions.json` |
+| Unreal headless import and verify | imported r1 and r2; fresh verify passed | `unreal/` |
+
+The backend tests cover: the happy path (no server paths in browser JSON, the
+compiler request, an identical zip on a second download, no shipping manifest);
+same inputs → same package and a changed input → the next revision (including
+changed licence evidence); the approval and unchanged-clip gates (candidate
+file, receipt, library bytes, licence evidence); invalid clip names and kinds;
+four compiler-unavailable cases; thirteen ways a package can lie (unbound file,
+private path in UTF-8 and UTF-16, changed bytes, wrong size, path escape, local
+path in the manifest, wrong kind, wrong time, wrong revision, wrong manifest
+sha, another request id, a human approval); refusal scrubbing; a package changed
+after recording is never downloaded; restart and project scope; project
+deletion; reconciliation (adopt, interrupted before outputs, queued, a foreign
+receipt); and the v37 → v38 upgrade with its backup.
+
+#### Sabotage sweep
+
+`tools/sabotage.py` breaks one guard at a time, runs the tests that should catch
+it, restores the file and confirms the bytes by sha256. A compile error would
+count as NOT A TEST, never as caught.
+
+| Row | Guard broken | Caught by | Verdict | Bytes restored |
+| --- | --- | --- | --- | --- |
+| F01 | an unapproved attempt is exported | `OnlyAnApproved` | CAUGHT | yes |
+| F02 | a changed candidate file is exported | `OnlyAnApproved` | CAUGHT | yes |
+| F03 | changed licence evidence is exported | `OnlyAnApproved` | CAUGHT | yes |
+| F04 | a contact edge can be given another kind | `OnlyAnApproved` | CAUGHT | yes |
+| F05 | a compiler reading another request schema is offered | `OnlyAnApproved` | CAUGHT | yes |
+| F06 | the same inputs are packaged again | `TheSameInputs` | CAUGHT | yes |
+| F07 | one key with other choices is replayed as the first export | `TheSameInputs` | CAUGHT | yes |
+| F08 | every export is revision 1 | `TheSameInputs` | CAUGHT | yes |
+| F09 | an unbound file in the package is accepted | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F10 | a file naming the workstation is accepted | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F11 | a file that differs from its hash is accepted | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F12 | manifest events other than those asked for are accepted | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F13 | a receipt for another request is accepted | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F14 | a receipt claiming human approval is accepted | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F15 | a package changed after recording is downloaded | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F16 | a refusal keeps this workstation's folders | `APackageTheStudioCannotVerify` | CAUGHT | yes |
+| F17 | a queued export found after a restart is run | `ARestartReconciles` | CAUGHT | yes |
+| F18 | a receipt for another request is adopted after a restart | `ARestartReconciles` | CAUGHT | yes |
+| F19 | the upgrade never creates the export table | `ADatabaseFromBeforeMotionPackages` | CAUGHT | yes |
+| F20 | exports are visible from another project | `AnExportSurvivesARestart` | CAUGHT | yes |
+| F21 | a deleted project keeps its exports | `AnExportSurvivesARestart` | CAUGHT | yes |
+| W01 | the panel asks the compiler before it is opened | G02 desktop journey | CAUGHT | yes |
+| W02 | an unapproved attempt is offered | G02 desktop journey | CAUGHT | yes |
+| W03 | the chosen kind is not sent | G02 desktop journey | CAUGHT | yes |
+| W04 | a clip name an engine cannot hold can be exported | G02 desktop journey | CAUGHT | yes |
+| W05 | a finished export is not shown until a reload | G02 desktop journey | CAUGHT | yes |
+
+Server: 21 of 21 caught; the G02 class passed 7 of 7 after the sweep. Browser: 5 of 5 caught; the desktop journey passed after the sweep (`sabotage-server.json`, `sabotage-e2e.json`, `logs/sabotage-output/`). W01 was first caught at a later step than intended: while approved attempts were still being read there was no status line, so the panel, open from the start, was caught only when pressing its summary closed it. `8a0692b` makes the journey read the panel's open state before it is opened; rerun, W01 is caught at that step ("Expected: false, Received: true") and the bytes were restored (`sabotage-e2e-rerun.json`, `logs/sabotage-e2e-rerun-2.log`).
+
+RAC stage (`tools/sabotage_rac_stage.py`): S01–S10 all CAUGHT and restored
+byte-exact; the RAC suite was green after the sweep (`sabotage-rac-results.json`).
+
+#### Limits
+
+- **No human verdict and no cooked playtest.** Nobody has looked at the exported
+  motion. The Unreal check is a headless import and verify, not playback.
+- **No assistant tool.** The export is a manual panel plus HTTP routes. No MCP or
+  WebMCP tool proposes or starts an export.
+- **One clip per package.** A package holds the one approved attempt's clip. Bundling
+  several approved clips into one package is not offered.
+- **One engine and one rig on the real chain.** Unreal 5.8.4 and the UAL1 53-bone rig.
+- **The Unreal sandbox now also holds `door-knock` r1 and r2** beside the phase-1
+  clips (registry before and after in `unreal/`). It is the G02 scratch sandbox;
+  `RACTraceSandbox` was not touched.
+- **The stand-in compiler does not enforce the licence policy**, and its FBX files
+  are labelled text. The real chain is the proof of the FBX.
+
+#### Checkpoint
+
+Framewright clone `scratchpad/g02fw`, branch `feat/directed-performance-g02`, from
+`f29e0bf`. RAC clone `scratchpad/rac-g02`, `b39f63a` on top of `8008ec0`. Nothing
+was pushed.
+
+| Repository | Commit | What |
+| --- | --- | --- |
+| RAC `rac-g02` | `b39f63a` | feat: add a motion-package run-stage for studio exports |
+| Framewright `g02fw` | `43350e3` | feat: export an approved motion candidate as a versioned motion package |
+| Framewright `g02fw` | `bc6a94e` | feat: export a game-engine package from the Scene inspector |
+| Framewright `g02fw` | `c3a347b` | test: check a real compiler's motion package with its own consumer |
+| Framewright `g02fw` | `8a0692b` | test: check the package panel is closed until the artist opens it |
+
+`src/storyboard-studio-web/package.json` shows as modified in the clone; it is the
+known CRLF phantom (`git diff --ignore-cr-at-eol` is empty) and was not staged.
+
+**Next:**
+1. Land RAC `b39f63a` with the rest of `feat/directed-performance-g02`, then pin it
+   in Framewright so the `motion-package` stage is available outside the clone.
+2. A human verdict on the exported motion in a lit, interactive Unreal session,
+   once rendering is allowed again; then a cooked playtest with a trace.
+3. If wanted: an assistant tool that proposes an export (clip name and kinds) for
+   the artist to apply, sharing this service's gate.
+
+#### After the merge · the assembled performance as a game package
+
+Recorded on 18 December 2026, on the integration branch after both this half
+and the continuous performance were merged. RAC's two branches were merged too,
+as `feat/directed-performance` (`c556544`, in `scratchpad\rac-int`), so one
+compiler offers `animation-recipe`, `animation-sequence`,
+`interaction-candidate` and `motion-package`. The full RAC suite passes on it:
+1817 passed, 62 skipped, 0 failed (`scratchpad\integration-evidence\rac-int\rac-suite.log`).
+Its browser contract numbers the two new sections 17 (motion package) and 18
+(planned performance).
+
+The opt-in G02 fact was run against that compiler (Blender 5.3 on the CPU,
+CC0 UAL1, HALL-010 planned as Idle 0–30 then Reach 27–75):
+
+| Step | Result |
+| --- | --- |
+| First run | Failed on one assertion, as it should: the candidate was now assembled from the whole plan, so the package's events sat at 7/4, 2 and 5/2 s (frames 42, 48 and 60 at 24 fps), not the single-span 5/8, 7/8 and 11/8 s the fact pinned |
+| The fact | Now asserts exact times for each mode: assembled when the compiler offers `animation-sequence`, the contact span otherwise |
+| Candidate | Assembled ("Directed performance", from frame 0) in 64.1 s; holds at 0.0676 mm drift and 0.0851 mm penetration |
+| Export r1, again, r2 | 12.2 s; the same export in 0.03 s with nothing run; 12.1 s. 14 files each |
+| Download, twice each | identical bytes |
+| RAC `motion_package.py verify` on both extracted zips | `verified: true` (`fw-7854f33e4003-r1` and `-r2`) |
+
+The opt-in P04 fact passes against the same compiler too, in 2 m 23 s:
+attempts 1 and 3 completed, attempt 2 was refused as out of reach in the
+compiler's own words, and Use in performance answered 200 with the beats on
+their own frames (`p04-real.log`, `p04-real\`).
+
+Evidence: `scratchpad\integration-evidence\rac-int\g02-real-1.log` (the
+expected failure), `g02-real-2.log` and `g02-real\` (the zips, requests,
+receipts and `real-compiler-result.json`). Not run on the assembled package: a
+headless Unreal import. The format and consumer are the ones the single-span
+packages passed, but this clip has not been imported.
 
 ### P03-P04 · motion candidates
 
