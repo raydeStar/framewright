@@ -236,13 +236,23 @@ test('Codex ImageGen starts directly from the shot panel without a handoff modal
 
 test('sketch lab persists composition and prepares an immutable route manifest', async ({ page }, testInfo) => {
   const verifyConsole = failOnConsoleErrors(page)
-  const shotCode = testInfo.project.name === 'tablet' ? 'SH-050' : 'SH-030'
+  // A shot of its own each run, so its sketch starts empty: a seeded shot's
+  // sketch keeps whatever earlier runs and journeys drew on the shared server.
+  const shotCode = `SK-${testInfo.project.name === 'tablet' ? 'T' : 'D'}-${Date.now().toString(36).toUpperCase()}`
+  const created = await page.request.post('/api/shots', { data: {
+    code: shotCode, title: 'Profile blocking', description: 'The pilot crosses the hangar in profile.', durationFrames: 72,
+    camera: '35mm equivalent · locked profile', action: 'Walks left to right.', referenceIds: [], constraints: [],
+  } })
+  expect(created.ok()).toBe(true)
   const note = `${shotCode} profile blocking`
   await page.goto('/')
   await page.getByRole('button', { name: new RegExp(`Open ${shotCode},`) }).click()
   await page.locator('.shot-toolbar-actions').getByRole('button', { name: 'Sketch' }).click()
 
   await expect(page.getByTestId('sketch-workspace')).toBeVisible()
+  // The stage takes no marks until the shot's saved sketch has loaded: a click
+  // before then places nothing, and the text box never opens.
+  await expect(page.getByTestId('sketch-canvas')).toHaveAttribute('aria-busy', 'false')
   await expect(page.getByRole('button', { name: /Fast Draft/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Fast Draft/ })).toContainText('ComfyUI Text Draft · Text to image')
   await page.getByRole('button', { name: 'Text tool' }).click()
