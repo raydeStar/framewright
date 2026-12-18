@@ -2427,6 +2427,16 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .motion-decide textarea{width:100%;min-height:52px}
 .motion-correct{margin:6px 0;padding:8px;border:1px solid var(--line);border-radius:8px}
 .motion-attempt button{min-height:40px}
+/* G02 · game-engine motion packages */
+.motion-package-choose{display:flex;gap:6px;align-items:end;margin-bottom:8px}
+.motion-package-choose label{flex:1}
+.motion-package-choose select,.motion-package-choose button{min-height:40px;width:100%}
+.motion-package-choose button{width:auto}
+.motion-package-form input,.motion-package-form select{min-height:40px;width:100%}
+.motion-package-events td small{color:var(--quiet)}
+.motion-package-events select{min-width:9em}
+.motion-package[data-state="Completed"]{border-color:#7fbf8e}
+.motion-package .button-link{min-height:40px;display:inline-flex;align-items:center}
 .performance-history li span{display:block}
 /* P05 · proposals: staged over a frame range, reviewed and applied or rejected here. */
 .performance-propose{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:7px}

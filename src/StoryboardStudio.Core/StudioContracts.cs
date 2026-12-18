@@ -1266,6 +1266,45 @@ public sealed record UseMotionCandidateRequest(int ExpectedSceneVersion, int Exp
 
 public sealed record UsedMotionCandidateSummary(MotionCandidateSummary Attempt, SceneSummary Scene, ScenePerformanceSummary Performance);
 
+/// <summary>
+/// G02 · one event as a motion package carries it: its kind and its exact
+/// time in the clip, a fraction of seconds. A contact's opening and closing
+/// events have a fixed kind; the artist chooses gameplay, audio or fx for the rest.
+/// </summary>
+public sealed record MotionPackageEventSummary(string Name, string Kind, bool KindFixed, long Numerator, long Denominator, double Seconds);
+
+/// <summary>One file of a motion package, by its package-relative path. Server paths are never sent.</summary>
+public sealed record MotionPackageFileSummary(string Path, string Sha256, long Bytes);
+
+/// <summary>
+/// One immutable export of an approved motion candidate as a
+/// <c>framewright.motion-package/1</c> folder. <paramref name="State"/> is
+/// Queued, Running, Completed, Refused, Failed or Interrupted. The same inputs
+/// return the same export (<paramref name="Reused"/>); a changed input makes a
+/// new one, with the next revision of its clip.
+/// </summary>
+public sealed record MotionPackageSummary(
+    Guid Id, Guid AttemptId, int AttemptNumber, string State, string Progress, string? Refusal, string? Failure,
+    string PackageId, string ClipId, string ClipName, int Revision, string SkeletonProfile, string LicenseId,
+    string WeightCurve, MotionPackageEventSummary[] Events, string InputsHash,
+    string? ManifestSha256, string? ReceiptSha256, MotionPackageFileSummary[] Files, long Bytes,
+    bool Adopted, bool Reused, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
+
+/// <summary>
+/// What an approved attempt can be exported as, why it cannot when it cannot,
+/// and the packages already made from it, newest first.
+/// </summary>
+public sealed record MotionPackageExportsSummary(
+    Guid AttemptId, int AttemptNumber, bool Exportable, string? Unavailable, string? CompilerVersion,
+    string DefaultClipName, string SkeletonProfile, string LicenseId, string WeightCurve,
+    MotionPackageEventSummary[] Events, string[] ChoosableKinds, MotionPackageSummary[] Packages);
+
+/// <summary>
+/// Asks for a motion package of an approved attempt. <paramref name="EventKinds"/>
+/// maps an event to gameplay, audio or fx; an event left out is gameplay.
+/// </summary>
+public sealed record CreateMotionPackageRequest(string? ClipName, Dictionary<string, string>? EventKinds, string IdempotencyKey);
+
 public sealed record ModelProfileSummary(
     Guid AssetId, string DisplayName, string ContentHash, long Bytes, string ContentUrl,
     string Container, string SpecificationVersion, string Generator,

@@ -85,6 +85,9 @@ builder.Services.AddScoped<ScenePerformanceProposalService>();
 builder.Services.AddScoped<MotionCandidateService>();
 builder.Services.AddSingleton<MotionCandidateSignal>();
 builder.Services.AddHostedService<MotionCandidateRunner>();
+builder.Services.AddScoped<MotionPackageExportService>();
+builder.Services.AddSingleton<MotionPackageExportSignal>();
+builder.Services.AddHostedService<MotionPackageExportRunner>();
 builder.Services.AddScoped<SceneShotService>();
 builder.Services.AddScoped<SceneBlockingService>();
 builder.Services.AddScoped<SceneBlockoutRenderService>();
@@ -1160,6 +1163,24 @@ app.MapPost("/api/motion-candidates/{attemptId:guid}/decision", async Task<IResu
 app.MapPost("/api/motion-candidates/{attemptId:guid}/use", async Task<IResult> (
     Guid attemptId, UseMotionCandidateRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
     => ToHttpResult(await candidates.UseAsync(attemptId, request, cancellationToken)));
+// G02: an approved candidate as a game-engine motion package. The browser sends
+// a clip name and event kinds; it is told package-relative paths and hashes,
+// and downloads the folder as a zip. Shipping and its v1 bundles are separate.
+app.MapGet("/api/motion-candidates/{attemptId:guid}/motion-packages", async Task<IResult> (
+    Guid attemptId, MotionPackageExportService packages, CancellationToken cancellationToken)
+    => ToHttpResult(await packages.ExportsAsync(attemptId, cancellationToken)));
+app.MapPost("/api/motion-candidates/{attemptId:guid}/motion-packages", async Task<IResult> (
+    Guid attemptId, CreateMotionPackageRequest request, MotionPackageExportService packages, CancellationToken cancellationToken)
+    => ToHttpResult(await packages.CreateAsync(attemptId, request, cancellationToken)));
+app.MapGet("/api/motion-packages/{exportId:guid}", async Task<IResult> (
+    Guid exportId, MotionPackageExportService packages, CancellationToken cancellationToken)
+    => ToHttpResult(await packages.GetAsync(exportId, cancellationToken)));
+app.MapGet("/api/motion-packages/{exportId:guid}/download", async Task<IResult> (
+    Guid exportId, MotionPackageExportService packages, CancellationToken cancellationToken) =>
+{
+    var folder = await packages.DownloadAsync(exportId, cancellationToken);
+    return folder.Kind == RepositoryResultKind.Ok ? Results.File(folder.Value.Zip, "application/zip", folder.Value.FileName) : ToHttpResult(folder);
+});
 app.MapGet("/api/scenes/{sceneId:guid}/blockout", async Task<IResult> (Guid sceneId, SceneBlockoutService blockouts, CancellationToken cancellationToken)
     => ToHttpResult(await blockouts.ForSceneAsync(sceneId, cancellationToken)));
 app.MapGet("/api/webmcp/director/context", async (Guid shotId, int? displayedVersion, bool? archivedPreview, bool? directorMode, string? tool, WebMcpStoryboardService service, CancellationToken cancellationToken)

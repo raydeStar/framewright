@@ -47,6 +47,7 @@ public static class StudioDatabaseInitializer
     private const string MotionCandidateMigration = "20261217-motion-candidates-v36";
     // v35 and v36 are taken by other directed-performance branches; P05 uses v37.
     private const string PerformanceProposalMigration = "20261217-performance-proposals-v37";
+    private const string MotionPackageExportMigration = "20261218-motion-package-exports-v38";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -554,6 +555,20 @@ public static class StudioDatabaseInitializer
                 () => EnsurePerformanceProposalTableAsync(db, cancellationToken), cancellationToken);
         }
 
+        // V38 adds motion package exports: immutable, versioned game-engine
+        // packages of approved motion candidates. Existing candidates have none
+        // and are untouched; shipments keep their own v1 bundles.
+        if (!await HasMigrationAsync(db, MotionPackageExportMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, MotionPackageExportMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, MotionPackageExportMigration,
+                () => EnsureMotionPackageExportTableAsync(db, cancellationToken), cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -719,6 +734,7 @@ public static class StudioDatabaseInitializer
             HostedVideoJobsMigration => "hosted-video-approvals-provider-files-and-runs-existing-jobs-have-none",
             PerformanceProposalMigration => "project-scoped-actor-and-range-bound-performance-proposals-with-base-state-token-applied-only-through-the-performance-save",
             MotionCandidateMigration => "owned-motion-candidate-attempts-with-frozen-requests-receipts-and-final-decisions-existing-performances-have-none",
+            MotionPackageExportMigration => "immutable-versioned-motion-package-exports-of-approved-candidates-existing-candidates-and-shipments-have-none",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")
@@ -1814,6 +1830,57 @@ public static class StudioDatabaseInitializer
                 ON "SceneShotBindings" ("SceneId", "CreatedAt");
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_SceneShotBindings_ShotId_ShotVersion"
                 ON "SceneShotBindings" ("ShotId", "ShotVersion");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsureMotionPackageExportTableAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "MotionPackageExports" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_MotionPackageExports" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "AttemptId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "AttemptNumber" INTEGER NOT NULL,
+                "State" TEXT NOT NULL,
+                "Progress" TEXT NOT NULL,
+                "Version" INTEGER NOT NULL,
+                "RequestId" TEXT NOT NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "RequestHash" TEXT NOT NULL,
+                "InputsHash" TEXT NOT NULL,
+                "PackageId" TEXT NOT NULL,
+                "ClipId" TEXT NOT NULL,
+                "ClipName" TEXT NOT NULL,
+                "Revision" INTEGER NOT NULL,
+                "SkeletonProfile" TEXT NOT NULL,
+                "LicenseId" TEXT NOT NULL,
+                "WeightCurve" TEXT NOT NULL,
+                "EventsJson" TEXT NOT NULL,
+                "ClipContentHash" TEXT NOT NULL,
+                "AttemptReceiptSha256" TEXT NOT NULL,
+                "RequestJson" TEXT NOT NULL,
+                "ReceiptJson" TEXT NULL,
+                "ReceiptSha256" TEXT NULL,
+                "ManifestSha256" TEXT NULL,
+                "FilesJson" TEXT NULL,
+                "Bytes" INTEGER NOT NULL,
+                "Refusal" TEXT NULL,
+                "Failure" TEXT NULL,
+                "Adopted" INTEGER NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                "CompletedAt" TEXT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionPackageExports_ProjectId_IdempotencyKey"
+                ON "MotionPackageExports" ("ProjectId", "IdempotencyKey");
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionPackageExports_ProjectId_ClipId_Revision"
+                ON "MotionPackageExports" ("ProjectId", "ClipId", "Revision");
+            CREATE INDEX IF NOT EXISTS "IX_MotionPackageExports_AttemptId"
+                ON "MotionPackageExports" ("AttemptId");
+            CREATE INDEX IF NOT EXISTS "IX_MotionPackageExports_State"
+                ON "MotionPackageExports" ("State");
             """, cancellationToken);
     }
 
