@@ -49,8 +49,8 @@ public sealed record GenerationExecutionContext(
     string? NewAnglePrompt = null,
     // The blockout take and tagged prompt of a frozen follow-motion packet.
     BlockoutMotionInput? BlockoutMotion = null,
-    // V01b · a frozen hosted Muse packet, and the job's own record of what it did at the provider.
-    MuseVideoInput? MuseVideo = null,
+    // V01b · a frozen hosted packet, and the job's own record of what it did at the provider.
+    HostedVideoInput? HostedVideo = null,
     IHostedJobLedger? Ledger = null)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)

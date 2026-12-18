@@ -197,7 +197,7 @@ public static class VideoPlanner
             : ProductionVideoContract.VideoCanvas(context.DeliveryWidth, context.DeliveryHeight, context.Quality);
         // V01b · a paid route that is switched off, or has no key, still plans: it says what would be
         // sent and how to turn it on, and it prepares nothing.
-        var planningOnly = route is { CanDispatch: false, State: MetaMuseVideoAdapter.PlanningOnly };
+        var planningOnly = route is { CanDispatch: false, State: HostedVideoAdapter.PlanningOnly };
         var canPrepare = profile.AdapterId is not null && !planningOnly;
         var prepareNote = canPrepare ? null
             : planningOnly ? route!.Detail

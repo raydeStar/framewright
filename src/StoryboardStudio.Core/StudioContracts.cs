@@ -386,12 +386,13 @@ public sealed record H3PacketDiagnosticsSummary(
     H3PacketCheck[] Checks, bool ProviderCallMade);
 
 /// <summary>
-/// V01b · prepares a Meta Muse Video 2 packet that follows the shot's pinned
-/// take. The direction is the artist's plain words: Framewright adds the
-/// @Video and @Image tags, so typed tags are refused. <paramref name="PlanDigest"/>
-/// is the Muse plan the artist reviewed; a changed plan is refused.
+/// V01b · prepares a packet for one hosted video destination (Meta Muse Video
+/// 2 today) that follows the shot's pinned take. The direction is the artist's
+/// plain words: Framewright adds the destination's tags, so typed tags are
+/// refused. <paramref name="PlanDigest"/> is the plan the artist reviewed for
+/// that destination; a changed plan is refused.
 /// </summary>
-public sealed record PrepareMuseVideoRequest(
+public sealed record PrepareHostedVideoRequest(
     int ExpectedShotVersion, string MotionBrief, Guid? FirstFrameCandidateId = null, Guid? GuideRenderJobId = null,
     string? PlanDigest = null, string? TakeId = null);
 
@@ -413,14 +414,17 @@ public sealed record HostedVideoConsentSummary(
 public sealed record HostedVideoGenerateRequest(string ExpectedManifestHash, string ConsentDigest);
 
 /// <summary>
-/// V01b · one Muse attempt as Framewright owns it: the job, Meta's id and status
-/// as Meta gave them, the muted editing copy and the archived original. A Muse
-/// take is never current or approved by itself.
+/// V01b · one hosted attempt as Framewright owns it: the job, the provider's id
+/// and status as the provider gave them, the muted editing copy and the
+/// archived original. A hosted take is never current or approved by itself.
+/// <paramref name="ProfileId"/>, <paramref name="Destination"/> and
+/// <paramref name="Provider"/> say which destination made it.
 /// </summary>
 public sealed record HostedVideoTakeSummary(
     Guid JobId, Guid ManifestId, string ManifestHash, string State, int Progress, string Phase, string? Error,
     string? RemoteVideoId, string? RemoteStatus, Guid? EditingAssetId, string? EditingUrl, Guid? OriginalAssetId, string? OriginalUrl,
-    int EstimatedUsdCents, string? ActualUsage, bool Stale, string Origin, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
+    int EstimatedUsdCents, string? ActualUsage, bool Stale, string Origin, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt,
+    string ProfileId, string Destination, string Provider);
 
 public sealed record ShotHostedVideoTakesSummary(Guid ShotId, HostedVideoTakeSummary[] Takes);
 
@@ -1935,7 +1939,9 @@ public sealed record GenerationAdapterSummary(
     string Detail,
     bool CanDispatch,
     IReadOnlyList<GenerationRoute> Routes,
-    IReadOnlyList<GenerationPurpose> Purposes);
+    IReadOnlyList<GenerationPurpose> Purposes,
+    // V01b · a hosted video destination: prepared from a reviewed plan, sent only on an upload approval.
+    bool Hosted = false);
 
 /// <summary>The concrete graph selected behind the artist-facing draft action.</summary>
 public sealed record DraftWorkflowSummary(
