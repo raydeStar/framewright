@@ -150,6 +150,10 @@ test('P04 · a motion candidate is planned, made, rejected, corrected, approved 
     await press(page.getByTestId('scene-objects').getByRole('button', { name: /^Hall actor/ }))
     await expect(panel).toBeVisible()
     await panel.scrollIntoViewIfNeeded()
+    // The panel opens on demand: describing the compiler starts a compiler process.
+    await expect(panel.getByTestId('motion-compiler-status')).toHaveCount(0)
+    await press(panel.getByTestId('motion-candidates-summary'))
+    await expect(panel.getByTestId('motion-compiler-status')).toBeVisible()
   }
   const attempts = async () => (await (await page.request.get(`/api/scenes/${scene.id}/instances/${actorId}/motion-candidates`)).json()) as Attempt[]
 

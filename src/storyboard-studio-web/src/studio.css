@@ -2398,6 +2398,8 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .performance-history ol{margin:6px 0 0;padding-left:18px;color:var(--quiet);font-size:var(--text-2xs)}
 .performance-history li{margin-bottom:5px}
 /* P04 · motion candidates */
+.motion-candidates>details>summary{min-height:40px;padding:6px 0;cursor:pointer}
+.motion-candidates>details>summary h2{display:inline-block;margin:0}
 .motion-candidates ul,.motion-candidates ol{margin:0 0 8px;padding-left:18px;font-size:var(--text-2xs);line-height:1.45}
 .motion-actions summary{padding:9px 0;cursor:pointer;color:var(--muted);font-size:var(--text-2xs);font-weight:650}
 .motion-actions li[data-available="false"]{color:var(--quiet)}

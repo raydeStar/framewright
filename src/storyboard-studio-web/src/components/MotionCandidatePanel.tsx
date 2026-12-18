@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { studioApi } from '../api'
 import type {
   MotionCandidateSummary, MotionContactMeasureSummary, MotionLibraryOverview, MotionPlanSpanRequest, MotionPlanVerdict,
@@ -23,6 +23,10 @@ const samePlan = (a: MotionPlanSpanRequest[], b: MotionPlanSpanRequest[]) =>
  * compiler for a candidate that holds the contact. The compiler's baseline and
  * candidate are compared here; approving keeps the clip and changes nothing
  * else. Using an approved clip in the performance is its own step.
+ *
+ * It opens on demand. Describing the compiler starts a compiler process (about
+ * six seconds for the real one), so it happens once per opening, never on
+ * every actor selection or scene save.
  */
 export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty, actor, instances, onToast, onUsed }: {
   sceneId: string
@@ -45,6 +49,8 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
   const [error, setError] = useState<string>()
   const [loadError, setLoadError] = useState<string>()
   const makeKey = useRef<{ plan: string; key: string }>(undefined)
+  const [open, setOpen] = useState(false)
+  const described = useRef<MotionLibraryOverview>(undefined)
 
   const refreshAttempts = useCallback(async () => {
     setAttempts(await studioApi.motionCandidates(sceneId, actor.id))
@@ -54,8 +60,9 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
     setLoadError(undefined)
     try {
       const [library, read, list] = await Promise.all([
-        studioApi.motionLibrary(), studioApi.scenePerformance(sceneId, actor.id), studioApi.motionCandidates(sceneId, actor.id),
+        described.current ?? studioApi.motionLibrary(), studioApi.scenePerformance(sceneId, actor.id), studioApi.motionCandidates(sceneId, actor.id),
       ])
+      described.current = library
       setOverview(library); setPerformance(read); setAttempts(list)
       const firstLibrary = library.libraries.find(item => item.available) ?? library.libraries[0]
       setLibraryId(current => library.libraries.some(item => item.id === current) ? current : firstLibrary?.id ?? '')
@@ -73,15 +80,15 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
     }
   }, [sceneId, actor.id])
 
-  useEffect(() => { void load() }, [load, sceneVersion])
+  useEffect(() => { if (open) void load() }, [load, open, sceneVersion])
 
   // While the compiler works, its progress is read rather than guessed.
   const working = attempts.some(attempt => busyStates.has(attempt.state))
   useEffect(() => {
-    if (!working) return
+    if (!working || !open) return
     const timer = window.setInterval(() => { void refreshAttempts().catch(() => undefined) }, 750)
     return () => window.clearInterval(timer)
-  }, [working, refreshAttempts])
+  }, [working, open, refreshAttempts])
 
   const library = overview?.libraries.find(item => item.id === libraryId)
   const contacts = performance?.source === 'Performance' ? performance.payload.contacts : []
@@ -160,17 +167,24 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
 
   const corrected = useMemo(() => new Set(attempts.map(attempt => attempt.correctionOf).filter(Boolean)), [attempts])
 
-  if (loadError) return <section data-testid="motion-candidates" aria-label="Motion candidates">
-    <h2>Motion candidate</h2><p className="model-note" role="status">{loadError}</p>
+  const shell = (body: ReactNode) => <section data-testid="motion-candidates" aria-label="Motion candidates" className="motion-candidates">
+    <details open={open} onToggle={event => {
+      const opening = event.currentTarget.open
+      // Closing forgets the description, so the next opening asks the compiler again.
+      if (!opening) described.current = undefined
+      setOpen(opening)
+    }}>
+      <summary data-testid="motion-candidates-summary"><h2>Motion candidate</h2></summary>
+      {open && body}
+    </details>
   </section>
-  if (!overview || !performance) return <section data-testid="motion-candidates" aria-label="Motion candidates">
-    <h2>Motion candidate</h2><p className="model-note" role="status">Reading the motion library…</p>
-  </section>
+  if (!open) return shell(null)
+  if (loadError) return shell(<p className="model-note" role="status">{loadError}</p>)
+  if (!overview || !performance) return shell(<p className="model-note" role="status">Reading the motion library…</p>)
 
   const compilerNote = !overview.compiler.available ? overview.compiler.unavailable : null
   const canMake = !busy && !sceneDirty && !!checked?.ok && overview.compiler.available && !!library?.available && !!contact
-  return <section data-testid="motion-candidates" aria-label="Motion candidates" className="motion-candidates">
-    <h2>Motion candidate</h2>
+  return shell(<>
     <p className="model-note" data-testid="motion-compiler-status" role="status">{compilerNote
       ?? `The compiler can make a candidate that holds a contact${overview.compiler.version ? ` (${overview.compiler.version})` : ''}. It runs on this workstation; nothing leaves it.`}</p>
 
@@ -253,7 +267,7 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
           contactId: attempt.contactId, libraryId: attempt.libraryId, correctionOf: attempt.id, adjustCm, driftToleranceMm,
         }, crypto.randomUUID())} />)}
     </ol>}
-  </section>
+  </>)
 }
 
 function Measure({ label, testId, measure }: { label: string; testId: string; measure: MotionContactMeasureSummary }) {
