@@ -683,6 +683,21 @@ export interface MotionCandidateSummary {
   createdAt: string; updatedAt: string
 }
 export interface UsedMotionCandidateSummary { attempt: MotionCandidateSummary; scene: SceneSummary; performance: ScenePerformanceSummary }
+/** G02 · one event as a motion package carries it: its kind and its exact time in the clip, numerator / denominator seconds. */
+export interface MotionPackageEventSummary { name: string; kind: string; kindFixed: boolean; numerator: number; denominator: number; seconds: number }
+/** One file of a motion package, by its package-relative path. */
+export interface MotionPackageFileSummary { path: string; sha256: string; bytes: number }
+export interface MotionPackageSummary {
+  id: string; attemptId: string; attemptNumber: number; state: string; progress: string; refusal?: string | null; failure?: string | null
+  packageId: string; clipId: string; clipName: string; revision: number; skeletonProfile: string; licenseId: string; weightCurve: string
+  events: MotionPackageEventSummary[]; inputsHash: string; manifestSha256?: string | null; receiptSha256?: string | null
+  files: MotionPackageFileSummary[]; bytes: number; adopted: boolean; reused: boolean; createdAt: string; completedAt?: string | null
+}
+export interface MotionPackageExportsSummary {
+  attemptId: string; attemptNumber: number; exportable: boolean; unavailable?: string | null; compilerVersion?: string | null
+  defaultClipName: string; skeletonProfile: string; licenseId: string; weightCurve: string
+  events: MotionPackageEventSummary[]; choosableKinds: string[]; packages: MotionPackageSummary[]
+}
 /** What the artist reads about a stored model, measured from the stored bytes. */
 export interface ModelProfileSummary {
   assetId: string; displayName: string; contentHash: string; bytes: number; contentUrl: string

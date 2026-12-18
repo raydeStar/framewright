@@ -4,6 +4,7 @@ import { studioApi } from '../api'
 import SceneLightingControls from './SceneLightingControls'
 import ScenePerformancePanel, { type PerformanceDraft } from './ScenePerformancePanel'
 import MotionCandidatePanel from './MotionCandidatePanel'
+import MotionPackageExportPanel from './MotionPackageExportPanel'
 import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
 import { JOINT_LABELS, PERSON_JOINTS, PERSON_POSES, poseWords, resolveTurns, turnJoint, type PersonJoint } from '../scenePoses'
@@ -1049,6 +1050,8 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
               <MotionCandidatePanel key={`motion:${scene.id}:${selected.id}`} sceneId={scene.id} sceneVersion={savedScene.version}
                 sceneDirty={dirty || performanceDirty} actor={savedActor} instances={savedScene.instances} onToast={onToast}
                 onUsed={used => { setScene(used); setSavedScene(used); setDirty(false); void refreshList() }} />}
+            {selected?.clip && savedActor?.clip && savedScene &&
+              <MotionPackageExportPanel key={`motion-package:${scene.id}:${selected.id}`} sceneId={scene.id} actor={savedActor} onToast={onToast} />}
 
             <section data-testid="scene-shot">
               <h2>Shot setup</h2>
