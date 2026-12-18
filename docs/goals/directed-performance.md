@@ -1885,7 +1885,7 @@ it.
 | Blender | 5.3.0 (Steam install), `-b --factory-startup`, CPU only |
 | Unreal | 5.8.4 `UnrealEditor-Cmd.exe -run=pythonscript -unattended -nullrhi -nosplash -nopause -nosound`, sandbox project only |
 | Network | `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:9`; no installs, downloads, credentials, GPU work, ComfyUI or paid APIs |
-| Author | `raydeStar <216967621+raydeStar@users.noreply.github.com>`, with the Claude co-author line |
+| Author | the artist's GitHub no-reply identity, with the Claude co-author line |
 
 #### Evidence locations (all under `scratchpad\p04-evidence\`)
 
