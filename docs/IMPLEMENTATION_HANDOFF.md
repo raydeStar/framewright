@@ -1,5 +1,40 @@
 # Framewright implementation handoff
 
+## Guide export, returned takes and H3 diagnostics (V01a, 2026-12-17)
+
+- **Make this take in another tool** in Generate video exports a shot's guide
+  as a folder for a tool Framewright has no connection to. The folder holds:
+  the guide take byte for byte, the start frame and cast pictures, plain
+  direction with no H3 tags, `timing.csv`, a README and `manifest.json` with
+  every file's SHA-256 under a return ID. Routes:
+  `POST`/`GET /api/shots/{shotId}/video-guide-exports` and
+  `GET /api/video-guide-exports/{returnId}/download`. The zip is rebuilt from
+  the frozen record and is byte-identical on every download. A file whose
+  library copy changed is refused with 409.
+- The take that tool returns is imported against its row:
+  `POST /api/shots/{shotId}/video-guide-exports/{returnId}/takes`, multipart,
+  with the `X-Storyboard-Studio: 1` header. Size, rate, frames and length come
+  from probing the file. The tool and settings are kept as typed and labelled
+  unverified. The same bytes are the same attempt. A take is never current or
+  approved.
+- An export refuses returns (409, the reason shown on its row) once the shot's
+  version changed, the take is gone or failed, its video hash changed, or the
+  shot pins another take. Export again.
+- Migration `20261217-video-guide-exports-v34` adds `VideoGuideExports` and
+  `VideoTakeImports`. Working packages carry both. A copy keeps each export's
+  return ID.
+- Preparing a follow-motion packet accepts `planDigest`, the digest of the H3
+  plan the artist reviewed, and the panel always sends it. A different current
+  plan is refused with 409. Version 4 packets are unchanged:
+  `fixtures/video/hall-010-follow-packet-v4.json` holds HALL-010's packet, and
+  a test compares a freshly prepared one against it.
+- `GET /api/shots/{shotId}/video-manifests/{manifestId}/h3-diagnostics` reads
+  a frozen follow packet offline and returns its checks and the coverage
+  sentence: frames read on H3's grid, inputs at their hashes, tags, and the
+  local workflow file. It includes the hold that would let H3 read the whole
+  guide (four frames for HALL-010), but makes no derivative. The dialog shows
+  it after Review. No provider is asked.
+
 ## A pinned guide and read-only video destinations (V01, 2026-12-17)
 
 - A shot can pin the blockout take its video follows: **Save choice** in the

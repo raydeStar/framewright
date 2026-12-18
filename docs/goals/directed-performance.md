@@ -392,11 +392,11 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | P00 · Framewright | Existing fixtures | Record playback parity, provider plan fixtures, available H3 graph evidence and a simulated game replay in the [P00 results](#p00-results-to-fill-in-the-local-checkout). | Failing or passing reproducer for each offline hypothesis. Record live gaps explicitly. | `CONTRACT_VERIFIED` 2026-12-17 · offline baseline recorded; first divergences in [P00 results](#p00-results-to-fill-in-the-local-checkout). No live or human evidence by design. |
 | P01 · Framewright | P00 | Align root, seam, STEP and time sampling. Compute moving actor placement for blocking. Check skeleton identity for new cross-model bindings. | Browser, server and exact-frame capture agree on transforms. Reopen a legacy scene. | `CONTRACT_VERIFIED` 2026-12-17 · versioned scene motion, shared golden vectors and a scene evaluation path; browser, server and still capture agree at 0 mm; legacy scenes reopen as drawn. See [P01 results](#p01-results--one-character-moves-the-same-way-everywhere). No human or live evidence. |
 | V01 · Framewright | P00 | Select a pinned existing guide. Show read-only plans for H3, Muse and an incompatible profile in the same video panel. | No uploads. Change destination, save, reopen and preserve source identity. Direct API rejects incompatible modes. | `CONTRACT_VERIFIED` 2026-12-17 · a shot pins its guide take; H3, Muse (planning only) and an image-only route are planned from one source with no provider call; the choice survives reopen, restart, upgrade and packages; incompatible modes are refused. See [V01 results](#v01-results--a-pinned-guide-and-read-only-destination-plans). No human or live evidence. |
-| V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | NOT_STARTED |
+| V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | `CONTRACT_VERIFIED` 2026-12-17 · a shot exports its pinned guide as a hashed folder for an outside tool and imports the returned take against its return ID; probed facts, same-bytes dedupe, stale exports refuse returns; the HALL-010 version 4 follow packet is a golden regression and H3 diagnostics run offline. See [V01a results](#v01a-results--guide-export-returned-takes-and-h3-diagnostics). No live H3 experiment or human evidence. |
 | V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | NOT_STARTED |
-| G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | NOT_STARTED |
+| G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-g01`): one CC0 clip set traced through native authoring, reopened GLB and FBX, and an isolated Unreal 5.8.4 sandbox after a fresh reload; every pose within 1 mm (worst 0.263 mm). Captured failures: no root motion in Unreal (fixed on the P04 RAC branch), a reference pose taken from Idle_Loop frame 0 (open), events only as sync markers, a takeoff marker one tick late. Turn and cancel are a labelled simulation. See [G01 results](#g01-results--consumer-baseline). No cooked, rendered or human evidence. |
 | P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | NOT_STARTED |
-| P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | NOT_STARTED |
+| P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-p03`): stage `interaction-candidate` holds HALL-010's left palm on the door handle from grip to release; drift 311.5 mm and penetration 19.5 mm (baseline, fails) fall to 0.039 mm and 0.042 mm, about the same in the reopened GLB and FBX; only the arm chain changes and mesh and bind are unchanged; an unreachable anchor is refused with distances. See [P03 results](#p03-results--one-interaction-candidate). No human evidence. |
 | P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | NOT_STARTED |
 | V02 · Framewright | P04, V01a, V01b | Compare H3 and Muse on the same guide. Verify reviewed production sources, preserve Max and cut LOOK-030 with the wide shot. | Event and appearance comparisons at source and final resolution. Human picture and sound review, then final export. | NOT_STARTED |
 | G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | NOT_STARTED |
@@ -775,6 +775,831 @@ Recorded on 17 December 2026.
 - **G01** is next in the goal's rotation, but it needs the Reference Asset Compiler repository and an isolated Unreal sandbox, which need the artist's authorization.
 - **V01a** is dependency-ready and Framewright-only. It builds directly on the pinned plan: local guide export, manual result import, and isolated H3 translation behind the plan.
 - **P02** is also ready.
+
+### V01a results · guide export, returned takes and H3 diagnostics
+
+Recorded on 17 December 2026.
+
+**Run record (2026-12-17).**
+- **Code tested:** branch `feat/directed-performance-v01a`, cut from `feat/directed-performance-v01` (`88f3a89`) in the same plain clone: `c6992ce` (server), `c1b6044` (panel), `f6a6f71` (a download regression test the sweep asked for) and `6d1f036` (the B09 journey). The artist's checkout and its uncommitted edits were not touched.
+- **Tools and isolation:** as for V01 (.NET 10.0.203, Node 22.15.0, Playwright 1.64.1, the workstation's FFmpeg for the journey's takes and probes). Backend tests use isolated data roots and count every HTTP client the server builds; the journey runs its own server on port 5180.
+- **Fixtures:** `fixtures/video/hall-010-follow-packet-v4.json`, HALL-010's version 4 follow packet with local IDs replaced by `id-N`, and its README. The journey's "returned" take is the decoy take's real encoded bytes under another name.
+
+**Decisions.** The plan left these open. They were made in this session without the artist and can be revisited.
+
+1. **Exports and returns get their own records.** More than 50 places read a generation manifest's JSON, so a returned take is not dressed up as a generation job or a manifest.
+   - `VideoGuideExports` holds the frozen folder:
+     - return ID, shot and the shot version it was exported at
+     - the guide take, its video, hash and binding
+     - rate, frames, the typed destination and direction
+     - the file list with hashes, and the manifest with its hash
+   - `VideoTakeImports` holds each returned take: its export, library asset, hash, attempt, typed tool and settings, and the size, rate, frames and length the probe read.
+   - Migration `20261217-video-guide-exports-v34` adds both tables after the usual pre-migration backup. Existing shots have none.
+2. **The folder.**
+   - `guide/<shot>-guide.mp4` is the pinned take byte for byte. It stays silent, as it was rendered.
+   - `stills/01-start-frame.png` is the start frame, followed by each cast member who has a picture.
+   - `direction.txt` holds the artist's direction in plain words, with no H3 tags, plus the cast lines and the guide's length.
+   - `timing.csv` lists every frame: frame, seconds, timecode.
+   - `README.txt` says how to return a take.
+   - `manifest.json` (format `framewright-guide-export`, version 1) lists every file's role, bytes and SHA-256, and the return ID.
+   - The zip is rebuilt from the frozen record on each download, with fixed entry times. Every download is byte-identical.
+   - A file whose library copy changed is refused (409), not served.
+3. **Which guide and start frame.** Export resolves the guide exactly as preparing H3 does: the named take, else the pinned take, else the newest for an unpinned shot. A grey blockout still is refused as the start frame, so the folder never carries the stand-in as the look.
+4. **When a return is refused.** An export stops taking returns, with the reason shown on its row, when any of these happens:
+   - the shot's version changed;
+   - the take is no longer a finished take;
+   - the take's video hash changed;
+   - the shot now pins a different take.
+
+   Exporting again is the remedy. Nothing is repaired silently.
+5. **What an import proves, and what it does not.**
+   - Size, rate, frame count and length come from probing the file. The name, the claimed type and the typed settings are not trusted for these.
+   - The tool and settings are kept as typed and labelled unverified.
+   - The same bytes against the same return are the same attempt and are not stored twice. New bytes are the next attempt.
+   - An import is never current or approved. This milestone does not promote it; that is review work for V02.
+6. **Return IDs survive a copy.** A working package carries both tables. The copy gives each record a new local ID but keeps the return ID, so a take made from a folder exported before the copy can come back to the copy.
+7. **H3 translation stays in the H3 adapter.** "Behind the new plan" means a packet is now frozen only from the plan the artist reviewed:
+   - Preparing may send the reviewed H3 plan's digest.
+   - The server plans again and refuses with 409 when the digest differs.
+   - The panel always sends it.
+
+   Version 4 packets are unchanged. A golden fixture, `fixtures/video/hall-010-follow-packet-v4.json`, holds HALL-010's packet as V01 wrote it. A test compares a freshly prepared packet against it.
+8. **H3 diagnostics are read-only and offline.** `GET /api/shots/{id}/video-manifests/{manifestId}/h3-diagnostics` reads a frozen follow packet and reports eight checks:
+   - its hash;
+   - its version;
+   - its engine;
+   - the frames H3 reads, recomputed on H3's 17k+5 grid;
+   - whether every input is still in the library at its hash;
+   - the guide take;
+   - the prompt's tags;
+   - the local workflow file (hash, placeholders and visual slots).
+
+   It also says how many frames holding the last image would add for a full read: four for HALL-010. It makes no derivative and no new packet, and asks ComfyUI nothing.
+
+**Tests.**
+- `DirectedPerformanceV01aGuideExchangeTests` (4):
+  - A guide exports as a hashed folder, downloads byte-identically, and a take returns against it once without becoming current (duplicate, non-video, missing header, unknown return ID).
+  - A return against a guide that changed is refused and the export says why: new shot version, re-pin and pin back, changed hash, failed take, another shot's return ID. A download is refused when the library records another hash, and when the stored bytes changed under the same hash.
+  - Exports and returns travel in a working package with their return ID; the copy serves an identical zip and takes a return; an old database upgrades with a backup.
+  - H3 diagnostics read a frozen packet offline, a stale plan digest is refused with no new manifest, and a freshly prepared packet equals the version 4 golden fixture. A changed input hash and a changed version are reported.
+- `unit/videoPlans.test.ts` (+4): return ID, returned take, export and diagnostics wording.
+- `e2e/directed-performance-v01a.spec.ts`, on desktop Chromium and iPad Pro 11 WebKit: pin, export for "Studio X", download and read the zip's entries, import with typed settings, import the same file again, re-pin and see the stale reason with no Import, a direct late return refused with 409, reload and reopen. The shot's video and jobs are unchanged and no request left the computer.
+- `e2e/blockout-motion.spec.ts` (B09): expects `planDigest` in the prepared body, and stands in the diagnostics response to check the dialog's summary line.
+- The HALL-010 journey helpers moved to `e2e/directedPerformanceHall.ts`; the V01 journey imports them unchanged.
+
+**Results:**
+- V01a backend tests: 4 of 4. Full backend project at `c1b6044`: 664 of 664 (V01's 660 plus V01a's 4).
+- `npm run check`: typecheck, lint, format and 208 of 208 unit tests.
+- V01a journey: 2 of 2 (about 35 s per browser).
+- Full browser suite at `c1b6044` (both browsers): 288 passed, 8 skipped by design, 6 failed. Two were real: B09 expected the old prepared body and saw a 404 for diagnostics of its stand-in manifest; fixed in `6d1f036`, and B09 then passed 6 of 6. The other four passed alone on rerun: the P01 capture sweep (desktop), two paint-sections tests (tablet, a strict-mode name match) and a WebKit `assets/events` access-control console line. They ran while other helpers ran Blender and their own suites on this machine; recorded as load-sensitive, not as passes of the full run.
+- `scripts/public-release-audit.ps1`: passed for tracked and untracked candidate files.
+
+**Detection check.** Each defect was introduced in the clone and the matching tests run; the file was then restored and touched.
+
+| Defect introduced | Caught by |
+| --- | --- |
+| A return after the shot moved on is accepted | Stale-return test |
+| A return against a changed guide video is accepted | Stale-return test |
+| A return after the shot was re-pinned is accepted | Stale-return test |
+| The import never checks whether the export is stale | Stale-return test |
+| The same file again becomes a second attempt | Export-and-return test |
+| A download serves a file that no longer matches its hash | Stale-return test. The first sweep missed it: no test changed a file after export. The two download refusals were added (`f6a6f71`) and it is caught. |
+| The timing sheet counts seconds from frame 1 | Export-and-return test (`82,3.4167,00:03:10`) |
+| A take import is accepted without the local header | Export-and-return test (403) |
+| Preparing ignores the reviewed plan digest | Diagnostics test (409, no new manifest) |
+| The H3 packet wording drifts from version 4 | Diagnostics test (golden fixture) and B09's prompt test |
+| Diagnostics report no hold for a full read | Diagnostics test |
+| A package copy gives the export a new return ID | Package test |
+| The upgrade never creates the export tables | Package-and-upgrade test |
+| A return ID shows nine characters | Unit return-ID and export tests |
+| A fractional rate is rounded away | Unit returned-take test |
+| A failed H3 check reads as passed | Unit diagnostics test |
+| A new pin does not refresh the exports | V01a journey: the row stays not stale after re-pinning |
+| A stale export still offers Import take | V01a journey |
+| A duplicate reads as a new attempt | V01a journey |
+| The export ignores the start frame chosen in the dialog | V01a journey: the export is refused for the grey still. The first sweep's version of this case and the previous one did not compile, so they "failed" at build; both were rewritten to compile and are caught by assertions. |
+
+**Not done, and limits.**
+- No live H3 experiment was run: the NVIDIA driver on this workstation (610.88) bluescreened it twice, and live generation needs the artist's authorization. The four-frame hold is reported, not tried.
+- The returned take in the journey is a Framewright take under another name, not a real outside tool's output. A real tool's file at another size or rate is covered by the probe notes in the backend test only.
+- A returned take cannot yet be promoted, compared or cut; that is V02.
+- Diagnostics read the local workflow file named in configuration; they do not ask ComfyUI which graph it would actually run.
+- `scripts/verify.ps1` was not run: it restores and installs dependencies, which this offline session does not allow. No physical stylus or human review; the screenshots were AI-read.
+
+### G01 results · consumer baseline
+
+**What was asked.** Pick one cleared baseline. Follow it from authoring, through
+an export, to Unreal after a reload. Compare the root, landmark joints and timed
+events at 30, 60 and 120 Hz. Save the first divergence with units. Capture turn
+and cancel failures.
+
+**What was built.** RAC already had a way to export a packet and check the GLB and
+FBX by reopening them. It had no way to put the same clip in front of several
+consumers and compare what each one shows. G01 adds that, in RAC:
+
+- `scripts/blender/library_motion_trace.py` makes a library GLB the native
+  authority (a saved `.blend` and a packet) and traces any `.blend`, GLB or FBX.
+- `scripts/ue5/trace_reloaded_clips.py` imports the FBX into an Unreal sandbox in
+  one process and traces it in a second, fresh process. It refuses any project
+  that lacks the sandbox marker.
+- `src/reference_asset_compiler/motion_trace.py` compares traces and replays
+  events and root travel through a small, labelled simulation.
+- `rac animation trace-compare` writes the comparison as retained evidence.
+- `scripts/anim/consumer_baseline.py` runs the whole chain, keeps every log, and
+  never retries.
+
+**The baseline.** Quaternius Universal Animation Library 1, Standard, under CC0
+1.0. It ships a Godot GLB with 46 clips on a 53-bone rig. Four clips were used:
+
+- Interact (61 frames): a left-hand reach that holds, then withdraws.
+- Roll_RM (45 frames): a dodge roll with 499.14 cm of root travel.
+- Walk_Loop (41 frames) and Idle_Loop (76 frames).
+
+All four run at 30 fps. Declared events, kept in a sidecar beside the packet:
+
+- Interact: grip 0.625 s, knock 0.875 s, release 1.375 s. These are HALL-010's
+  frames 42, 48 and 60, with the clip starting at shot frame 27 at 24 fps.
+- Roll_RM: takeoff 0.2 s, land 0.9 s.
+
+**What was measured.** Each consumer was traced at every source frame and at 30, 60
+and 120 Hz. A trace records:
+
+- the root and six landmarks (hips, head, both hands, both feet) in UE-local
+  centimetres;
+- the root's heading change;
+- the rest pose;
+- the events the file itself carries.
+
+Every trace was then compared with the native one.
+
+| Consumer | Worst pose difference | First sample beyond 1 mm | Heading difference | Events |
+| --- | --- | --- | --- | --- |
+| Reopened GLB (Blender) | 0.004 mm (Roll_RM, right hand, 1.2 s) | none | 0° | none carried |
+| Reopened FBX (Blender) | 0.007 mm (Roll_RM, right foot, 0.5 s) | none | 0° | none carried |
+| Unreal 5.8.4, fresh reload | 0.263 mm (Interact, left foot, 0 s) | none | 0° | all 5, as sync markers |
+
+The Idle_Loop difference in Unreal grows with the sampling rate: 0.044 mm at
+source, 0.117 mm at 60 Hz, 0.176 mm at 120 Hz. This is interpolation between
+frames, still well inside the 1 mm alarm.
+
+Frame counts and lengths match after the reload. Unreal counts intervals (60 for
+Interact's 61 samples) and reports 29.9999993 fps.
+
+**What the pose numbers hide.** All of the following were found after the reload.
+
+1. **Root motion is lost in Unreal.** Root motion is enabled on Roll_RM, but
+   Unreal extracts nothing from it.
+   - All 499.14 cm of travel stays in the pose.
+   - The import adds the armature object as a new top bone, "Rig" (54 bones
+     against 53), and "Rig" never moves.
+   - The likely cause is that Unreal extracts root motion from that top bone.
+     This was not verified by changing the export.
+   - RAC's own export receipt already warned that Unreal root extraction
+     "still needs destination verification". This is that verification, and it
+     fails.
+   - Simulation: an actor turning 90° or 180° at 0.4 s leaves the mesh up to
+     499.14 cm from the capsule. The capsule should have travelled 355.29 cm
+     after a 90° turn and 57.59 cm after a 180° turn.
+2. **The reference pose is a clip frame, not the rest pose.** Interchange warned
+   that the FBX bind poses were invalid and rebound skinning to the time-zero
+   pose.
+   - Unreal's reference pose equals Idle_Loop's first frame: 0.00 mm at every
+     landmark.
+   - It is 699 mm from the authored rest at the right hand.
+   - What this does to skin deformation was not measured, because no rendering
+     was allowed.
+3. **Bones are renamed.** Dots become underscores (`DEF-hand.L` → `DEF-hand_L`).
+4. **Events survive only as sync markers.** The GLB and FBX files carry no events.
+   Events reached Unreal only because the sandbox importer wrote them as sync
+   markers.
+   - Interact's markers came back exact.
+   - Roll_RM's came back as 0.200000003 s and 0.899999976 s (float32).
+   - Simulation: the takeoff marker fires one tick late at 30, 60 and 120 Hz
+     (33.3, 16.7 and 8.3 ms late). 0.2 s falls exactly on a tick, and the stored
+     time is just past it.
+5. **Smaller findings.** The library carries a stray skinned "Icosphere" mesh, and
+   Interchange reports no smoothing groups.
+
+**Cancel results (simulation).** These replay Interact's reloaded events at 30, 60
+and 120 Hz, with the grip–release contact.
+
+| Cancelled at | Events that fire | Contact |
+| --- | --- | --- |
+| 0.5 s, before the grip | none | never opens |
+| 1.0 s, during the contact | grip and knock | released once, by the cancellation |
+| 1.6 s, after the release | grip, knock and release | released once, by the release |
+
+The reloaded ticks match the authored ticks in every Interact case.
+
+**Decisions made without the artist.**
+
+- I chose UAL1 because it is CC0, already on this machine, and has a reach, a
+  root-motion move and two loops.
+- The library has no cleared turn clip. Turns are therefore an actor-yaw turn
+  during Roll_RM, in simulation.
+- I placed Interact's events to match HALL-010's beats at 24 fps. The library
+  reaches with the left hand; HALL-010 names the right palm.
+- I set the playback alarm at 1 mm, the goal's figure, for every rate.
+- I did not fix root extraction or the bind pose. G01 records the baseline; the
+  fixes belong to later milestones, and RAC first.
+
+#### Run record
+
+| Item | Value |
+| --- | --- |
+| RAC | clone of `main` @ `1db6b77`; branch `feat/directed-performance-g01` @ `ade44f8` |
+| Python | 3.12.7; numpy 2.1.3, scipy 1.15.1, pytest 9.0.3, ruff 0.16.5 |
+| Blender | 5.3.0, background, factory settings, CPU only |
+| Unreal | 5.8.4-58902052 `UnrealEditor-Cmd.exe` with `-run=pythonscript -unattended -nullrhi -nosplash -nopause -nosound`; content-only sandbox project; Interchange FBX import |
+| Library | UAL1 Standard Godot GLB, sha256 `1b7bf6786636…`; license text sha256 `11eac7504a28…` (CC0 1.0) |
+| Events sidecar | `declared-events.json`, sha256 `3ee13f330726…` |
+| Run | attempt `a4`. Times in seconds: native 3.2, inspect 1.9, export 4.4, GLB trace 1.6, FBX trace 1.8, Unreal import 8.8, Unreal reload trace 7.7. Every step exited 0. |
+| Retained | `scratchpad\g01-evidence\a4\` holds `baseline.json` (`error: null`), `comparison.json` (sha256 `c127cc2a15ce…`), `simulations.json` (`a3296b64eb7d…`), every trace, log and export. The sandbox is `scratchpad\ue-sandbox\RACTraceSandbox\`. |
+| GPU | none used: Unreal ran with `-nullrhi`, Blender only reopened and exported files |
+
+The command, from the RAC clone (local paths shortened):
+
+```powershell
+py -3.12 scripts/anim/consumer_baseline.py sandbox --output <scratch>\ue-sandbox\RACTraceSandbox
+py -3.12 scripts/anim/consumer_baseline.py run --library <UAL1>\Godot\AnimationLibrary_Godot_Standard.glb --license <UAL1>\License.txt --clips Interact,Roll_RM,Walk_Loop,Idle_Loop --fps 30 --events <scratch>\g01-evidence\declared-events.json --blender <Blender 5.3>\blender.exe --unreal-cmd <UE_5.8>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe --sandbox <scratch>\ue-sandbox\RACTraceSandbox\RACTraceSandbox.uproject --output <scratch>\g01-evidence\a4 --contact grip,release --cancel 0.5,1.0,1.6 --turn Roll_RM:90:0.4 --turn Roll_RM:180:0.4
+```
+
+Attempts `a1`–`a3` were earlier manual runs. They were made while the trace
+scripts were still changing (event placement, mesh choice, an API that does not
+exist in 5.8). `a3` is kept; its numbers agree with `a4`. Only `a4` comes from
+the committed code.
+
+The P03 branch changed the Blender trace script (it can now follow a point in a
+bone). The whole chain was therefore run again as `p03-evidence\a5`. Every
+consumer had the same findings and the same worst differences (0.0043, 0.0065
+and 0.2632 mm).
+
+#### Tests and checks
+
+| Check | Result |
+| --- | --- |
+| `py -3.12 -m pytest tests/test_motion_trace.py` | 17 passed |
+| `py -3.12 -m pytest` (whole RAC suite, G01 commit alone, via `scripts/verify.py`) | 1537 passed, 62 skipped, 217 subtests passed, 171.6 s |
+| `py -3.12 -m ruff check src tests scripts` | all checks passed |
+| `py -3.12 scripts/check_stage_syntax.py` | 460 stage files parsed, 0 failed |
+| `scripts/verify.py` with `PIP_NO_INDEX=1` | pytest, ruff and stage syntax passed. The wheel build stopped: its isolated build needs `hatchling>=1.26` from PyPI. hatchling is not installed here, and nothing was downloaded. So the wheel build and the installed-wheel check did not run (log: `verify-g01.log`). |
+
+#### Detection and sabotage
+
+Each guard was broken on its own, the G01 tests were run, and the file was
+restored and its hash checked. `scratchpad\g01-evidence\sabotage-results.json`
+holds the output.
+
+| Row | Guard broken | Result |
+| --- | --- | --- |
+| G1 | 1 mm pose alarm (raised to 10 mm) | caught |
+| G2 | the first divergence is the earliest sample | **missed, then caught** |
+| G3 | different sampling is not compared point by point | caught |
+| G4 | a vanished event is reported missing | caught |
+| G5 | an event moved by more than half a frame | caught |
+| G6 | float requantization is recorded | caught |
+| G7 | renamed bones are a finding | caught |
+| G8 | an extra skeleton root is a finding | caught |
+| G9 | a changed rest/bind pose is a finding | caught |
+| G10 | root travel left in the pose is not extraction | caught |
+| G11 | non-finite positions are refused | caught |
+| G12 | `within_threshold` counts pose divergence | caught |
+| G13 | events fire on their first crossing | caught |
+| G14 | cancellation releases an open contact | caught |
+| G15 | nothing fires after a cancellation | caught |
+| G16 | authored and reloaded ticks are compared | caught |
+| G17 | the actor's turn bends capsule travel | caught |
+| G18 | travel left in the pose separates mesh and capsule | caught |
+| G19 | comparison evidence is retained, not overwritten | caught |
+| G20 | the driver runs Unreal only in a marked sandbox | caught |
+| G21 | the Unreal script refuses an unmarked project | caught |
+
+G2 was a real test gap. The test put only one sample over the alarm, so
+"report the last one" looked the same as "report the first one". The test now
+has a larger divergence after the first one and checks both the first divergence
+and the worst. It was rerun and caught. The record is in
+`sabotage-results-G2-rerun.json`.
+
+The Blender trace script's own refusals (one armature, unit scale, the
+declared-events schema) are not unit-tested: they need Blender. The a4 run
+exercised the passing path only.
+
+#### Limits
+
+- **Simulated, not played.** Turn and cancel are a fixed-tick simulation of the
+  reloaded data. They are not Unreal's notify dispatch, montage blending or
+  character movement. No PIE, no game code and no cooked build ran, because
+  rendering and GPU work are not allowed on this driver.
+- **Skeleton only.** The comparison covers the skeleton and declared events. Skin
+  deformation, the effect of the time-zero rebind, and intersections are not
+  measured.
+- **Root cause not proven.** The cause of the lost root motion ("Rig" as the top
+  bone) is likely but untested. A fix belongs in RAC's export, proven there first.
+- **Not human-reviewed.** No human looked at any motion. Nothing here is an
+  artistic judgement.
+
+#### Checkpoint
+
+The RAC branch `feat/directed-performance-g01` @ `ade44f8` is local only. It was
+landed in the real RAC checkout as a ref, not pushed.
+
+Next:
+
+- P03 builds on this branch.
+- The root-extraction and bind-pose findings should become RAC export fixes,
+  each proven with this trace before any consumer relies on root motion or the
+  rest pose.
+
+### P03 results · one interaction candidate
+
+**What was asked.** RAC goes first. Produce one bounded interaction candidate and
+a versioned receipt. Include an explicit target calibration, contact intervals,
+and event times in both source and output. Deliver corrected and baseline clips,
+reopened GLB and FBX, measured contact, and evidence that mesh and bind are
+unchanged. An unreachable anchor must fail clearly.
+
+**What was built, in RAC.** A new `run-stage` stage, `interaction-candidate`. It
+is a narrow, versioned operation that Framewright's P04 can call through the same
+CompilerGateway path it already uses for other stages.
+
+- `src/reference_asset_compiler/animation_interaction.py` checks the request,
+  calibrates the anchor, holds the contact with RAC's existing `solve_contact`
+  and measures it.
+- `scripts/anim/interaction_candidate.py` runs the export and reopen checks and
+  writes the receipt.
+- `stages.py` registers the stage, including the request version it `accepts`.
+- `scripts/blender/library_motion_trace.py` can now follow a point fixed in a
+  bone, which is how the palm is measured in the reopened files.
+- `docs/ANIMATION_INTERACTION.md` describes the schema, and section 15 of
+  `docs/BROWSER_STUDIO_CONTRACT.md` points to it.
+
+**How it works.** These steps run in order:
+
+1. Read the request, then load the inspected recipe. Every hash is checked.
+2. Find the source frames on either side of the contact (0.6 s and 1.4 s for
+   grip 0.625 s and release 1.375 s). Hold the palm fully on those frames and
+   everything between them, and ease 0.1 s outside them. This makes every moment
+   of the contact interpolate between two frames that are both on the anchor.
+3. Solve the contact with the unchanged two-bone solver.
+4. Measure the palm against the anchor in the baseline and in the candidate.
+5. Export both clips through RAC's existing export, which reopens GLB and FBX
+   and checks every bone at every frame.
+6. Reopen the candidate GLB and FBX in Blender, follow the palm in each, and
+   measure it again.
+7. Compare the two exported models.
+
+Nothing is retimed and no metadata is removed. The receipt says `retimed: false`.
+
+**The HALL-010 case.**
+
+- **Clip.** UAL1 `Interact` (61 frames at 30 fps, 2 s): a reach that holds, then
+  withdraws. It is CC0, the same library as G01.
+- **Effector.** `DEF-upper_arm.L` → `DEF-forearm.L` → `DEF-hand.L`.
+- **Palm point.** Half-way from the wrist to the middle knuckle,
+  (−0.02, −6.08, 0.26) cm in the hand's axes.
+- **Anchor.** `door.handle` at (14.2, 54.3, 127.59) cm in actor space, facing
+  the actor (normal 0, −1, 0). Calibration is `explicit`.
+- **Shot placement.** The clip starts at shot frame 27 at 24 fps.
+
+| Event | Source time | Shot frame | Notes |
+| --- | --- | --- | --- |
+| grip | 0.625 s | 42 (1.75 s) | opens the contact |
+| knock | 0.875 s | 48 (2.0 s) | |
+| release | 1.375 s | 60 (2.5 s) | closes the contact |
+| rearFootPlant | 2.2917 s | 82 | after the 2 s clip; reported as not covered, not attached |
+
+**Contact, grip to release.** The packet is measured at twice the source rate.
+The reopened files are measured at source, 60 and 120 Hz.
+
+| | Drift along the surface | Penetration | Verdict (10 mm, 5 mm) |
+| --- | --- | --- | --- |
+| Baseline (packet) | 311.48 mm, worst at release | 19.47 mm | fails |
+| Candidate (packet) | 0.039 mm | 0.042 mm | passes |
+| Candidate, reopened GLB | 0.041 mm | 0.055 mm | passes |
+| Candidate, reopened FBX | 0.042 mm | 0.055 mm | passes |
+
+The small remaining error falls between source frames, just after the grip, at
+60 and 120 Hz. At source frames it is under 0.001 mm.
+
+**Mesh and bind.**
+
+- **Only the arm changed.** Only the three chain bones' tracks differ; the
+  receipt lists any other bone that changed, and none did.
+- **Exported model unchanged.** The baseline and candidate GLBs have the same
+  model fingerprint (`de8e3e37…`): geometry, UVs, indices, weights, skin bind,
+  materials and images. The candidate also matches the full library export from
+  the same native character (`compare-models`, preserved).
+- **Native character unchanged.** Its fingerprint was the same before and after
+  both exports.
+- **Round trips.** Worst errors were 0.0002 cm and 0.0012° for GLB and FBX.
+
+**The unreachable anchor.** The same request, with the anchor 150 cm further
+along +Y, is refused in 1.6 s. No output, receipt or attempt folder is written.
+The message is:
+
+> anchor door.handle is out of reach of left_palm: unreachable contact at
+> 0.5333s; adjust pelvis/target first. The shoulder end of the chain is
+> 205.7-207.7 cm from the anchor during the contact; the limb reaches 54.7 cm.
+> Move the anchor, the actor or the pose first.
+
+**The interface, for P04.** A full copy is in `scratchpad\p03-evidence\interface\`:
+
+- `README.md` and `SCHEMA.md`;
+- the example request, run-stage result, receipt and refusal;
+- the candidate GLB and FBX, and the baseline GLB.
+
+In short:
+
+- **Operation.** `interaction-candidate`, `contract_version` 1. It accepts
+  `reference-asset-compiler.interaction-request.v1` and produces
+  `reference-asset-compiler.interaction-receipt.v1`.
+- **Request.** `schema`, `request_id`, `recipe` {path, sha256}, `clip`,
+  `effector` {name, chain[3], offset_cm, pole?}, `anchor` {id, surface_normal,
+  calibration: explicit position_cm | effector_at source_s + adjust_cm},
+  `contact` {opens, closes, blend_s}, `events` [{name, source_s}], `placement`
+  {rate {numerator, denominator}, clip_start_frame}, `tolerances` {drift_mm,
+  penetration_mm}. Unknown fields are refused.
+- **Receipt.** Hashes of every input and output; `skeleton_bones`, `units`,
+  `motion` (fps, frames, in place, not retimed); `anchor` and its calibration;
+  `contact` (interval, held frames, solved interval); `events` (source s, output
+  s and frame, on_frame); `events_not_covered`; baseline, candidate and reopened
+  contact; `untouched_bones`; `exports`; `model_comparison`; `attempt_directory`;
+  `contact_passed`. `human_approved`, `production_ready` and `gameplay_tested`
+  are always false.
+- **Invocation.**
+  `rac run-stage interaction-candidate --source request.json --output <attempt>\candidate.glb --report <attempt>\receipt.json --blender <blender>`.
+  It is discovered with `rac run-stage --list`. An unknown stage or request
+  version means the capability is unavailable.
+
+**Decisions made without the artist.**
+
+- **Left palm, not right.** HALL-010 names `actor.rightPalm`. The only cleared
+  reach clip reaches with the left hand, so the candidate holds the left palm.
+  It is named `left_palm` and nothing pretends it is the right one.
+- **Anchor placement.** The handle is 4 cm below where the library palm arrives
+  at grip. This gives the solver a real correction to make while staying
+  reachable. It is my calibration, not a measured set.
+- **Palm point.** I chose the half-way point from wrist to middle knuckle; the
+  library has no palm bone.
+- **Ease time.** 0.1 s on either side of the held frames. A shorter ease is
+  allowed if the clip has no room.
+- **Version 1 is narrow.** One contact, a stationary actor, no root motion.
+  Several contacts and moving actors are refused rather than approximated.
+
+#### Run record
+
+| Item | Value |
+| --- | --- |
+| RAC | branch `feat/directed-performance-p03` @ `2e1d366`, on G01 `ade44f8`, on `main` `1db6b77` |
+| Python | 3.12.7; numpy 2.1.3, scipy 1.15.1, pytest 9.0.3, ruff 0.16.5 |
+| Blender | 5.3.0, background, factory settings, CPU only |
+| Recipe | `p03-evidence\a5\inspect\recipe.json`, made by `consumer_baseline.py run` with the P03 trace script. The a5 run also repeats G01: same findings, same worst differences (0.0043, 0.0065 and 0.2632 mm). |
+| Candidate run | `p03-evidence\runs\r4\`: `ok: true`, 12.4 s, candidate GLB sha256 `b0ba2449fb94…`. This is the same GLB as runs r1 and r3 from earlier code, so the GLB is deterministic. The FBX hash differs on every export. |
+| Refusal run | `p03-evidence\runs\u2\`: `ok: false`, exit 1, only the run-stage stdout and stderr captures. |
+| Earlier attempts | r1 (before the reopened-file measurement), r2 (refused: the recipe still bound the older trace script — RAC's own hash check working), r3 (before the `contact_passed` helper), u1 (same refusal). All are kept. |
+| GPU | none |
+
+#### Tests and checks
+
+| Check | Result |
+| --- | --- |
+| `py -3.12 -m pytest tests/test_animation_interaction.py tests/test_motion_trace.py` | 39 passed (22 new tests for P03, counting each parameter case; 17 for G01) |
+| `py -3.12 -m pytest` (whole suite at `2e1d366`, via `scripts/verify.py`) | 1559 passed, 62 skipped, 217 subtests passed, 252.7 s (G01 alone: 1537; the difference is the 22 new cases) |
+| `py -3.12 -m ruff check src tests scripts` | all checks passed |
+| `py -3.12 scripts/check_stage_syntax.py` | 461 stage files parsed, 0 failed |
+| `scripts/verify.py` with `PIP_NO_INDEX=1` | pytest, ruff and stage syntax passed. The wheel build stopped, as it did for G01: its isolated build needs `hatchling>=1.26` from PyPI, which was not downloaded. So the wheel build and the installed-wheel check did not run (log: `verify-p03.log`). |
+
+#### Detection and sabotage
+
+Each guard was broken on its own, the P03 tests were run, and the file was
+restored and its hash checked. Each row was caught by the test written for it.
+The output is in `p03-evidence\sabotage-results.json`.
+
+| Row | Guard broken | Result |
+| --- | --- | --- |
+| P1 | an unsupported request version is refused | caught |
+| P2 | unknown request fields are refused | caught |
+| P3 | the chain is exactly three bones | caught |
+| P4 | a moving actor is refused | caught |
+| P5 | a zero surface normal is refused | caught |
+| P6 | contact events must be declared | caught |
+| P7 | a root-motion clip is refused | caught |
+| P8 | contact events outside the clip are refused | caught |
+| P9 | events after the clip are reported not covered | caught |
+| P10 | shot frames are mapped exactly (no rounding) | caught |
+| P11 | the contact opens before it closes | caught |
+| P12 | the calibration time lies in the clip | caught |
+| P13 | the bracketing source frames are held fully | caught |
+| P14 | an unreachable anchor is refused with distances | caught |
+| P15 | the baseline is measured against the anchor | caught |
+| P16 | penetration is depth through the surface | caught |
+| P17 | tolerances decide `passed` | caught |
+| P18 | only the chain may change | caught |
+| P19 | reopened files are measured inside the contact only | caught |
+| P20 | a reopened file that drifts fails | caught |
+| P21 | the verdict needs every reopened file | caught |
+| P22 | earlier outputs and receipts are never replaced | caught |
+| P23 | the listing names the accepted request version | caught |
+
+**What made the reopened-file rows testable.** P19–P21 use a stand-in Blender, a
+small script that writes a trace with a known drift, so the measurement plumbing
+is tested without Blender. Only the real r4 run proves that Blender follows the
+palm.
+
+**One defect found during building.** The first design eased inside the contact
+interval. That left the palm 1.9 mm off the anchor at the grip instant in the
+test fixture, because the grip falls between source frames. The hold now covers
+the bracketing frames, and P13 guards it.
+
+#### Limits
+
+- **Not looked at.** No person has seen the candidate. A held hand can still read
+  as stiff or wrong, and that is the artist's call.
+- **Skeletal contact only.** The contact point is skeletal. The skinned palm
+  surface, the fingers' grip and door collision are not measured.
+- **GLB only for mesh and bind.** The mesh and bind comparison is over the GLB
+  payload. The FBX's mesh is not compared separately. The FBX's bones are
+  checked by the export round trip and the palm measurement.
+- **Not in Unreal.** The candidate was not imported into Unreal. G01 shows what
+  would happen: no events in the file, and the time-zero bind pose. These
+  matter before P04 relies on Unreal.
+- **Library stands in for the set.** HALL-010's actual set, actor placement and
+  right-hand performance are not available offline. A library clip stands in.
+
+#### Checkpoint
+
+The RAC branch `feat/directed-performance-p03` @ `2e1d366` is local only. It was
+landed in the real RAC checkout as a ref, not pushed.
+
+Next, P04 (Framewright):
+
+- write the request from its own IDs;
+- call the stage through CompilerGateway;
+- refuse when the stage or request version is missing;
+- show the receipt for review.
+
+That is Framewright work, and it was not started here.
+
+### P04 results, RAC side · an inspected recipe from a licensed library
+
+**What was asked.** Framewright's P04 must call the compiler with IDs and
+validated parameters only. P03's `interaction-candidate` needs an inspected
+`animation-recipe.v1`, which binds a native `.blend`, a packet, a skeleton and
+license records by hash. Framewright holds none of those. Add one narrow,
+version-negotiated stage that builds that recipe from a licensed library GLB, so
+Framewright can chain `animation-recipe` → `interaction-candidate` through
+`rac run-stage`.
+
+**What was built, in RAC.** A new `run-stage` stage, `animation-recipe`.
+
+- `src/reference_asset_compiler/animation_recipe.py` checks the request, reads the
+  GLB's JSON chunk without Blender, and builds the native command and the recipe.
+  It also describes the inspected skeleton and clips for the receipt.
+- `scripts/anim/animation_recipe.py` runs the stage. It binds the library in
+  Blender, writes and inspects the recipe, and writes the receipt.
+- `scripts/anim/consumer_baseline.py` now builds its native step and its recipe
+  with the same two shared functions, instead of its own copy. The shared builder
+  reproduces P03's `a5/recipe.json` exactly.
+- `stages.py` registers the stage, including the request version it `accepts`.
+- `schemas/animation-recipe-request.schema.json` publishes the request's shape. A
+  test keeps it in step with the code.
+- `docs/ANIMATION_RECIPE.md` describes the contract. Section 16 of
+  `docs/BROWSER_STUDIO_CONTRACT.md` points to it, and the `recipe` row of
+  `docs/ANIMATION_INTERACTION.md` names the new stage.
+
+**How it works.** These steps run in order:
+
+1. Validate the request before reading anything. Unknown fields are refused.
+2. Verify the library and license-text hashes.
+3. Read the GLB's JSON chunk. Every requested clip must be one of its animations,
+   and its skins must form exactly one armature. Both are checked before Blender
+   starts.
+4. Bind the native authority with `library_motion_trace.py native`, as G01 did.
+   This writes `native.blend`, `clips.json` and the native trace, with declared
+   events beside each clip.
+5. Write `animation-recipe.v1` and inspect it with `animation_pipeline.py inspect`.
+6. Copy the inspected recipe to `--output` and reload it through `load_recipe`,
+   which checks every hash again. Then write the receipt.
+
+The rest stays in `<output-stem>-recipe-attempt###` beside the output. A failure
+keeps that folder and adds `failure.json`.
+
+**The contract.**
+
+```
+rac run-stage animation-recipe --source <request.json> --output <recipe.json> --report <receipt.json> --blender <blender>
+```
+
+- **Request** (`reference-asset-compiler.animation-recipe-request.v1`):
+  - `request_id`;
+  - `library` `{path, sha256}` (a `.glb`);
+  - `license` `{id, evidence {path, sha256}}`, where `id` is one of `CC0-1.0`,
+    `CC-BY-4.0` or `CC-BY-SA-4.0`;
+  - `clips`;
+  - `rate` `{numerator, denominator}`, a whole number of frames per second;
+  - optional `events` `{clip: [{name, source_s}]}`;
+  - `asset`, a label.
+- **Receipt** (`reference-asset-compiler.animation-recipe-receipt.v1`,
+  `contract_version` 1):
+  - `request_id`;
+  - every input and output hash;
+  - `recipe` `{path relative to the receipt, sha256}`;
+  - `skeleton`: bone count, ordered names, parents, units and coordinates;
+  - per clip: `duration_s`, `frame_count`, `rate`, `root_motion` and `in_place`,
+    `loop` and `events`;
+  - `human_approved: false` and `production_ready: false`.
+- **Refusals** print `[RECIPE] FAILED: <reason>` and exit 1. `run-stage` passes the
+  reason on as `error`. These are refused by name before Blender starts, and
+  nothing is written:
+  - a clip not in the GLB, with the clips it does hold;
+  - more than one armature, or none;
+  - missing license evidence, or a license the policy does not admit;
+  - a hash mismatch, for the library or the license evidence;
+  - a missing file;
+  - unknown or missing fields, or an unsupported version;
+  - an existing output or report.
+
+  A refusal inside Blender names the step and the reason Blender gave.
+
+**Chain proof.** Run on commit `3eed73c` with Python 3.12.7 and Blender 5.3.0, in
+background with factory settings, CPU only and offline. The library was the same
+CC0 Quaternius UAL1 Standard GLB as G01 (sha256 `1b7bf6786636…`), with its
+License.txt (`11eac7504a28…`).
+
+1. `animation-recipe` for `Interact` at 30/1, with grip 0.625 s, knock 0.875 s and
+   release 1.375 s. It finished in 5.6 s: native binding 2.8 s and inspection
+   2.5 s.
+   - Receipt: 53 bones, root first; units cm, Z up, xyzw, UE-local.
+   - Interact: 61 frames, 2.0 s, 30/1, `root_motion` false, and the three events.
+   - The Interact tracks are bit-identical to P03's `a5` packet. The skeleton is
+     identical except for its `source_sha256`.
+2. `interaction-candidate` with P03's `example-request.json`, changed only to point
+   at the new recipe (path and sha256). It finished in 11.3 s.
+
+| Measure (limits 10 mm drift, 5 mm penetration) | P03 (`a5` recipe) | P04 chain (`animation-recipe` recipe) |
+| --- | --- | --- |
+| Baseline drift / penetration | 311.4761 / 19.4690 mm (fails) | 311.4761 / 19.4690 mm (fails) |
+| Candidate, packet | 0.03903 / 0.04175 mm | 0.03903 / 0.04175 mm |
+| Reopened GLB | 0.04128 / 0.05527 mm | 0.04128 / 0.05527 mm |
+| Reopened FBX | 0.04168 / 0.05542 mm | 0.04168 / 0.05542 mm |
+| Events (shot frames) | grip 42, knock 48, release 60; rearFootPlant 82 not covered | the same |
+| Bones changed | only the three chain bones | the same |
+| Model fingerprint | `de8e3e37…`, preserved | `de8e3e37…`, preserved |
+
+The chain was also run on Python 3.11.9 (`r1`/`c1`) and on the pre-commit tree
+(`r2`/`c2`). Every contact number was identical to the last digit.
+
+Each run makes a new native `.blend`, with a new hash. The packet and recipe
+hashes change with it, but the motion does not.
+
+Real refusal (`x3`): a request for `Door_Knock` was refused with "clip Door_Knock
+is not in AnimationLibrary_Godot_Standard.glb; it holds: A_TPose, …", and nothing
+was written.
+
+**Tests and checks** (Python 3.12.7, the G01/P03 interpreter, offline):
+
+| Check | Result |
+| --- | --- |
+| P03 baseline (`2e1d366`, P03 helper) | 1559 passed, 62 skipped |
+| Whole suite at `3eed73c` | 1593 passed, 62 skipped, 217 subtests passed: 34 new, same skips |
+| Whole suite at `a9d4717` | 1594 passed, 62 skipped, 217 subtests passed (35 new in all; same skips) |
+| `tests/test_animation_recipe.py` | 34 passed |
+| `py -3.12 -m ruff check src tests scripts` (ruff 0.16.5) | all checks passed |
+| `py -3.12 scripts/check_stage_syntax.py` | 462 stage files parsed, 0 failed |
+| Wheel build | not run: `hatchling` is not installed for either interpreter, and nothing was downloaded |
+
+On Python 3.11.9, the `python` on PATH, the counts differ but the change is the
+same:
+
+- P03's tree, exported with `git archive`: 1554 passed, 67 skipped.
+- P04: 1587 passed, 67 skipped, with an identical skip list.
+
+**Sabotage.** One deliberate break at a time, each run against
+`tests/test_animation_recipe.py` (or `tests/test_motion_trace.py` for S19–S20).
+After each break the file was restored from the bytes read before it and touched.
+The tree was then confirmed identical by hash, and the suite was rerun green
+(34 passed; 18 passed for S19–S20). The harness ran in the foreground. Results
+are in `sabotage-results.json`.
+
+| Row | Break | Caught by | Reason read |
+| --- | --- | --- | --- |
+| S01 | unknown request fields accepted | `test_malformed_requests_are_refused_before_anything_is_read` | DID NOT RAISE RecipeRefused (native_blend) |
+| S02 | missing license not refused by name | `test_license_evidence_that_changed_or_is_missing_is_refused` | "license must give id and evidence" ≠ "needs license evidence" |
+| S03 | library hash not verified | `test_a_library_whose_bytes_changed_is_refused_and_nothing_is_written` | error was a launch failure, not "library: hash mismatch" |
+| S04 | clip absent from the GLB not checked | `test_a_clip_the_library_lacks_is_refused_before_blender_starts` | DID NOT RAISE; stage error ≠ "clip Wave is not in Library.glb" |
+| S05 | zero armatures accepted | `test_the_library_is_checked_for_its_clips_and_one_armature_without_blender` | DID NOT RAISE for 0 armatures |
+| S06 | skins counted, not skeletons | same | `assert 2 == 1` (two skins over one skeleton) |
+| S07 | receipt claims human approval | `test_the_stage_binds_inspects_and_describes_the_recipe` | `assert True is False` |
+| S08 | recipe path absolute, not relative | same | absolute path ≠ `recipe.json` |
+| S09 | duration counts frames, not intervals | `test_the_inspected_facts_come_from_the_packet_and_skeleton` | clip facts differ |
+| S10 | root-motion flag dropped | `test_the_stage_binds_inspects_and_describes_the_recipe` | `assert False is True` (Roll_RM) |
+| S11 | events written under a key the binder ignores | `test_declared_events_are_written_in_the_binders_own_form` | `source_s` ≠ `time_s` |
+| S12 | existing report overwritten | `test_an_existing_output_or_report_is_never_replaced` | no "choose a fresh output and report" |
+| S13 | non-whole rates accepted | `test_malformed_requests_are_refused_before_anything_is_read` | DID NOT RAISE (30000/1001) |
+| S14 | Blender's refusal reason lost | `test_a_refusal_inside_blender_is_named_and_leaves_no_recipe` | "failed: exit 1" ≠ "failed: one armature required…" |
+| S15 | stage advertises another version | `test_the_stage_is_listed_with_the_request_version_it_accepts` | accepts v2 ≠ v1 |
+| S16 | baseline driver keeps its own recipe copy | `test_the_baseline_driver_builds_its_recipe_with_the_shared_builder` | functions differ (`is`) |
+| S17 | published schema lets unknown fields through | `test_the_published_schema_describes_the_request_the_stage_accepts` | `additionalProperties` true |
+| S18 | a crash that is not a refusal loses its reason | `test_a_refusal_inside_blender_is_named_and_leaves_no_recipe[RuntimeError…]` | "failed: exit 1" ≠ "failed: the library importer stopped" |
+| S19 | FBX keeps the armature's own name over a native root | `test_a_native_root_bone_stays_the_fbx_top_bone_so_unreal_can_extract_its_travel` | `'Rig' == 'Armature'` |
+| S20 | a synthetic root's armature renamed too | same | `'Armature' == 'Rig'` |
+
+20 of 20 caught. Only the headless Unreal run, not a unit test, catches an exporter
+that computes the right name and then does not apply it. That run is below.
+
+#### Optional: the two Unreal import defects G01 found
+
+Both were investigated headless with Unreal 5.8.4 `UnrealEditor-Cmd.exe -nullrhi`.
+The project was the marked sandbox `scratchpad\ue-sandbox\RACTraceSandbox`, and
+`consumer_baseline.py run` used G01's arguments (UAL1 Interact, Roll_RM,
+Walk_Loop and Idle_Loop at 30 fps). There was no GPU and no rendering, and each
+attempt imported into a fresh `/Game/Trace_<attempt>` folder.
+
+**1. Root motion is lost: fixed, in a separate commit (`a9d4717`).**
+
+*Cause.* Unreal makes the FBX armature node "Rig" a new, motionless top bone and
+takes root motion from it. The travel lives in the native `root` bone below it.
+
+*Fix.* In `scripts/blender/animation_packet.py`, when the native skeleton has its
+own `root` bone, the armature object is exported to FBX as `Armature`, which Unreal
+drops. A synthetic packet root (the armature object's own animation) keeps the old
+behaviour. The export receipt now records `fbx_armature_name`.
+
+| Unreal, after a fresh reload | Before (`u0`, `3eed73c`) | After (`u3`, fix) |
+| --- | --- | --- |
+| Skeleton bones / top bone | 54 / `Rig` | 53 / `root` |
+| Roll_RM travel extracted | 0.0 cm | 499.143 cm (authored 499.143 cm) |
+| Roll_RM travel left in the pose | 499.143 cm | 0.0 cm |
+| Turn simulation at 60 Hz, 90° at 0.4 s: capsule travel / mesh–capsule separation | 0.0 / 499.14 cm | 353.99 / 0.0 cm (authored 353.99 / 0.0) |
+| Same, 180° | 0.0 / 499.14 cm | 38.40 / 0.0 cm (authored 38.40 / 0.0) |
+| Finding "root motion not extracted" | present | gone |
+| Worst landmark difference: GLB / FBX / Unreal | 0.0043 / 0.0065 / 0.2632 mm | 0.0043 / 0.0065 / 0.2632 mm (unchanged) |
+
+`u0` reproduces P03's `a5` findings exactly. `u1` was the first try of the same
+rename and gave the same result as `u3`.
+
+**2. The reference pose is a clip frame: not fixed.**
+
+*What the Unreal source says.* The cause is in Unreal's own Interchange source
+(installed with the engine):
+
+- `Parsers/Fbx/Private/FbxScene.cpp:720` marks the root joint's bind pose invalid
+  when `FbxPose::IsValidBindPoseVerbose` fails at a 0.0001 tolerance.
+- `InterchangeGenericCommonSkeletalMeshesAndAnimationsProperties.cpp` then rebinds
+  the skin to the time-zero pose. That is the first take, Idle_Loop, because the
+  takes are sorted by name.
+
+*What was tried.* Blender's exporter does put every bone in the bind pose.
+Exporting the FBX from the rest pose instead of the first clip's frame 0 (`u2`)
+changed nothing: the "invalid bind poses" warning stayed, and so did the 699.161 mm
+gap at the right hand.
+
+*Why it stops here.* Finding which node or matrix fails the SDK check needs the
+FBX SDK or a debugger. Neither is available headless here, so this was not pursued
+further. Adding a fake rest take that sorts first would hide the defect, not fix
+it.
+
+#### Run record
+
+| Item | Value |
+| --- | --- |
+| RAC | scratch clone `scratchpad\rac-dp`, branch `feat/directed-performance-p04` from P03 `2e1d366`: `3eed73c` (stage), `a9d4717` (Unreal root). Landed as a ref in `the artist's RAC checkout` by `git fetch`. That checkout stayed on `main` with its 17 uncommitted files untouched. |
+| Python | 3.12.7 (numpy 2.1.3, scipy 1.15.1, pytest 9.0.3, ruff 0.16.5); also 3.11.9 for a second suite run and chain |
+| Blender | 5.3.0 (Steam install), `-b --factory-startup`, CPU only |
+| Unreal | 5.8.4 `UnrealEditor-Cmd.exe -run=pythonscript -unattended -nullrhi -nosplash -nopause -nosound`, sandbox project only |
+| Network | `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:9`; no installs, downloads, credentials, GPU work, ComfyUI or paid APIs |
+| Author | `raydeStar <216967621+raydeStar@users.noreply.github.com>`, with the Claude co-author line |
+
+#### Evidence locations (all under `scratchpad\p04-evidence\`)
+
+- `interface\`:
+  - `animation-recipe-request.v1.schema.json`, also in the repo as
+    `schemas/animation-recipe-request.schema.json`;
+  - `SCHEMA.md`, a copy of `docs/ANIMATION_RECIPE.md`;
+  - `example-request.json`, `example-receipt.json` and
+    `example-run-stage-result.json` (`r3`);
+  - `example-refused-request.json` and `example-refusal.json` (`x3`);
+  - `example-interaction-request.json` and `example-interaction-receipt.json`
+    (`c3`);
+  - `run-stage-list-entry.json`, the exact `run-stage --list` entry at `3eed73c`.
+- `chain\`: the request files, the recipe runs `r1`–`r3`, the interaction runs
+  `c1`–`c3`, the refusals `x1` and `x3`, and the full `run-stage --list` output.
+- `ue\u0`–`u3`, and `ue-findings.py`, which summarises them.
+- `sabotage.py` and `sabotage-results.json`.
+- `logs\`: every suite run, both skip lists, the sabotage log and the baseline
+  export `base-p03\`.
+
+#### Not done
+
+- **Unreal's reference pose.** It is still the first take's frame 0; see above.
+- **Wheel build.** `hatchling` is missing and nothing was downloaded.
+- **Framewright's consumer.** The P04 CompilerGateway call is not part of this
+  helper's scope, and nothing in Framewright was edited.
+- **Real-Blender tests.** The `RAC_BLENDER`-gated real-Blender tests were not
+  enabled. The real-Blender proof is the chain and the Unreal runs above.
+- **Human checks.** There was no hands-on visual or artistic check, no Unreal
+  rendering and no cooked build.
+- **Push.** Nothing was pushed.
 
 ### P03-P04 · motion candidates
 
