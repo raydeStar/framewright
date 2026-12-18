@@ -393,7 +393,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | P01 · Framewright | P00 | Align root, seam, STEP and time sampling. Compute moving actor placement for blocking. Check skeleton identity for new cross-model bindings. | Browser, server and exact-frame capture agree on transforms. Reopen a legacy scene. | `CONTRACT_VERIFIED` 2026-12-17 · versioned scene motion, shared golden vectors and a scene evaluation path; browser, server and still capture agree at 0 mm; legacy scenes reopen as drawn. See [P01 results](#p01-results--one-character-moves-the-same-way-everywhere). No human or live evidence. |
 | V01 · Framewright | P00 | Select a pinned existing guide. Show read-only plans for H3, Muse and an incompatible profile in the same video panel. | No uploads. Change destination, save, reopen and preserve source identity. Direct API rejects incompatible modes. | `CONTRACT_VERIFIED` 2026-12-17 · a shot pins its guide take; H3, Muse (planning only) and an image-only route are planned from one source with no provider call; the choice survives reopen, restart, upgrade and packages; incompatible modes are refused. See [V01 results](#v01-results--a-pinned-guide-and-read-only-destination-plans). No human or live evidence. |
 | V01a · Framewright | V01 | Add local guide export and manual result import. Implement isolated H3 translation and diagnostics behind the new plan. | Reimport, stale take rejection, historical packet regression tests and offline coverage checks. Live H3 experiments recorded separately. | `CONTRACT_VERIFIED` 2026-12-17 · a shot exports its pinned guide as a hashed folder for an outside tool and imports the returned take against its return ID; probed facts, same-bytes dedupe, stale exports refuse returns; the HALL-010 version 4 follow packet is a golden regression and H3 diagnostics run offline. See [V01a results](#v01a-results--guide-export-returned-takes-and-h3-diagnostics). No live H3 experiment or human evidence. |
-| V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | NOT_STARTED |
+| V01b · Framewright | V01 | Add the gated Meta adapter, server-side credential slot, explicit upload approval, owned jobs, probe and recovery. | Mock the entire protocol first. Confirm one authorized 5 s reference edit separately. Reopen the exact take. | `CONTRACT_VERIFIED` 2026-12-17 · Meta Muse Video 2 behind two switches (off by default) and a server-side DPAPI key slot; the frozen packet carries no seed or local paths; every file, the estimate and the notices are shown before an explicit Upload and generate; owned jobs persist each stage and a restart reconnects instead of resubmitting; takes import muted, unpromoted and stale-aware. The whole protocol runs against a loopback stand-in. Live 5 s edit: BLOCKED, it needs a Meta key the artist enters and an authorized paid upload; Meta's endpoints, price and limits are this goal's unverified assumptions. See [V01b results](#v01b-results--meta-muse-video-2-on-a-mocked-protocol). |
 | G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-g01`): one CC0 clip set traced through native authoring, reopened GLB and FBX, and an isolated Unreal 5.8.4 sandbox after a fresh reload; every pose within 1 mm (worst 0.263 mm). Captured failures: no root motion in Unreal (fixed on the P04 RAC branch), a reference pose taken from Idle_Loop frame 0 (open), events only as sync markers, a takeoff marker one tick late. Turn and cancel are a labelled simulation. See [G01 results](#g01-results--consumer-baseline). No cooked, rendered or human evidence. |
 | P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | `CONTRACT_VERIFIED` 2026-12-17 · an actor's clip becomes a performance (`framewright.performance/1`, migration v33): one clip span, named beats, a held handle contact pinned to a prop and its model, an independent cast and five locks, written only by Save as immutable revisions. A beat change and its undo are new revisions. A stale write is refused, and a replayed one is answered once. Locks guard both the performance and the scene. It survives restart, upgrade and a working package, and works by hand in both browsers. All 53 deliberate defects were caught. See [P02 results](#p02-results--an-actors-performance-saved-as-revisions). No human or live evidence. |
 | P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-p03`): stage `interaction-candidate` holds HALL-010's left palm on the door handle from grip to release; drift 311.5 mm and penetration 19.5 mm (baseline, fails) fall to 0.039 mm and 0.042 mm, about the same in the reopened GLB and FBX; only the arm chain changes and mesh and bind are unchanged; an unreachable anchor is refused with distances. See [P03 results](#p03-results--one-interaction-candidate). No human evidence. |
@@ -885,6 +885,145 @@ Recorded on 17 December 2026.
 - A returned take cannot yet be promoted, compared or cut; that is V02.
 - Diagnostics read the local workflow file named in configuration; they do not ask ComfyUI which graph it would actually run.
 - `scripts/verify.ps1` was not run: it restores and installs dependencies, which this offline session does not allow. No physical stylus or human review; the screenshots were AI-read.
+
+### V01b results · Meta Muse Video 2 on a mocked protocol
+
+Recorded on 17 December 2026.
+
+Status: **CONTRACT_VERIFIED** (every mocked contract passes). Live 5 s edit: **BLOCKED / not run**.
+
+- Branch: `feat/directed-performance-v01b`, rebased onto V01a `6d1f036`.
+- Commits: `856512a` (server + backend tests), `cb9dcd4` (web + browser journey). Tested revision: `cb9dcd4`.
+- Clone: `scratchpad\v01b`. Environment: Windows 11, .NET 10.0.203, Node 22.15.0, Playwright 1.64.1, FFmpeg/ffprobe N-118380 on PATH.
+- Offline throughout: `HTTP(S)_PROXY=http://127.0.0.1:9`. No request reached Meta, ComfyUI, a GPU or a paid API. No key was requested, entered or read from the user's stores.
+- The Meta protocol, model name, limits, price and 30-day expiry are **planning assumptions dated 2026-12-17, not revalidated** with Meta.
+
+#### Design decisions
+
+1. **Gate.** Two separate switches. `Integrations:Meta:MuseVideoEnabled` is saved with the generation settings, off by default. The key lives in its own DPAPI slot.
+   - The adapter is `PlanningOnly` unless both are present. While it is planning only, the V01 plan stays `NeedsDecision`, `CanPrepare=false`, and the remedy names what is missing.
+   - Prepare is refused with a 409. Nothing falls back silently.
+2. **Credential slot.** `<DataRoot>/credentials/meta.dpapi`, with Windows CurrentUser DPAPI and its own entropy. It sits beside the OpenAI slot, which is untouched.
+   - The routes are `GET`/`PUT`/`DELETE /api/integrations/meta/credential`. They are trusted-local only, and writes need `X-Storyboard-Studio: 1`.
+   - Only `CredentialStatus` is ever returned.
+   - The remote-file binding uses an opaque slot id: a hash of the envelope, never the key.
+   - The end-user id is `fw-` plus 32 hex characters, stored once per install in `credentials/meta-end-user.txt`.
+   - Backups include only the database and assets, so the credentials folder is outside them.
+3. **Endpoint policy.** The default is `https://api.meta.ai/`, and only configuration can change it. Plain `http` is accepted only for loopback, and a non-Meta host needs `AllowCustomEndpoint`. A project can never supply the URL.
+   - The e2e launcher pins the endpoint to the loopback stand-in on `127.0.0.1:5185`, so no journey can reach Meta.
+4. **Frozen packet.** A new `museVideo` manifest section. `followBlockout` stays v4, byte for byte, and the V01a golden test is green.
+   - Fixed settings: model `muse-video-2.0`, duration 5, ratio 16:9, resolution 720p.
+   - Inputs:
+     - `@Video1` is the pinned guide. It is conformed into a new 1280×720, 24 fps library copy when the take differs; the take itself is never changed.
+     - `@Image1` is the look (the start frame).
+     - `@Image2` is the first cast picture.
+   - The artist writes plain words only: `@Video1`-style and `<Picture n>` tags are refused. The tags are compiled in, and each tag must map to exactly one input.
+   - The packet has no seed, no H3 tags and no local paths. Each input carries its asset id and SHA-256.
+   - The estimate is 80¢, kept apart from the usage Meta reports.
+   - The plan digest is checked: a changed plan returns 409.
+5. **Probe before upload.** The guide must be an MP4 (`ftyp`), 4–30 s, unrotated (ffprobe `side_data rotation`), and pass the existing probe for 1280×720, 24 fps and the frame count. Anything else gets a clear refusal before anything is frozen.
+6. **Consent.**
+   - `GET /api/manifests/{id}/hosted-consent` lists every file: role, tag, the name it is sent under (`guide.mp4`, `look.png`, `cast.png`), library name, bytes and SHA-256.
+   - It also gives the total, the estimate with its date, and the notices: Meta keeps the uploads, results expire after 30 days, the route is outside zero data retention, the editing copy is muted, there is no seed, the details are planning assumptions, and a repeat attempt is charged again.
+   - The consent digest covers all of it.
+   - `POST …/hosted-generate` is the only way to dispatch. It needs the trusted-local header, the manifest hash and the consent digest.
+   - The approval record is written in the same save as the job and its run record.
+   - The ordinary `/dispatch` route always refuses Muse packets. A stale or used approval is refused.
+   - No WebMCP or MCP tool can call it. The only caller is the dialog's Upload and generate button.
+7. **Owned jobs.** This reuses the orchestrator and `IGenerationAdapter`/`IRecoverableGenerationAdapter`. A ledger persists each stage:
+   1. Remote file ids per project and key slot, reused only inside one project and one slot within 24 h.
+   2. A submission-started mark.
+   3. The video id, recorded via `ReportSubmittedAsync`, before polling starts.
+   - Recovery: a restart resumes the owned id. A submission that started without an id fails as "may have received … did not send it again".
+   - Polling: every 10–20 s (20 ms+ only for loopback). It honours `Retry-After` and 429s, and shows Meta's status as given.
+   - Download: the take must be H.264 MP4, unrotated, and pass the probe for size, fps and frames. The original is archived unchanged, and the editing copy is stream-copied with no audio.
+   - Import: the take is content-addressed, so duplicates are deduplicated. The job completes **without promotion**: the shot, its version, current asset and approval are untouched.
+   - A result for an older shot version is flagged stale, never applied.
+8. **UI.**
+   - Production setup has a Meta Muse Video 2 card: the switch, a masked "Meta key" field, and Save/Remove Meta key. The labels avoid the OpenAI card's "API key" and "Save encrypted".
+   - In the video panel, Muse becomes preparable when the gate is on.
+   - Review shows the consent, then "Upload and generate".
+   - The shot panel lists its Muse attempts: state, Meta's status, a muted take labelled "not current · not approved", and a link to the original. They reopen exactly after a reload.
+   - Muse is excluded from ordinary engines and from the shot's promotable takes.
+9. **Migration** `20261217-hosted-video-jobs-v35` runs after v34. It takes a pre-migration backup and adds three tables, each with a project query filter.
+
+#### Evidence
+
+| Check | Result | Artefact |
+| --- | --- | --- |
+| V01b backend (mocked protocol, 23 cases incl. 13-mode failure theory) | 23/23 pass | `backend-focused-final.txt` |
+| Directed-performance backend (P00, P01, V01, V01a incl. golden, V01b) | 68/68 pass | `backend-focused-final.txt` |
+| Full backend suite after rebase and clean (`--no-incremental`) rebuild | 687/687 pass | `backend-full-final.txt`, `clean-rebuild.txt` |
+| `npm run check` (typecheck, lint, format, 213 unit incl. 5 V01b) | pass | `npm-check.txt` |
+| E2E V01b journey, desktop Chromium + iPad WebKit, port 5184, stand-in 5185 | 2/2 pass (and again after the button rename) | `e2e-final.txt`, `e2e-rerun.txt` |
+| E2E V01 and V01a journeys, both browsers | 4/4 pass | `e2e-final.txt` |
+| E2E follow-motion journey (`blockout-motion.spec.ts`, needs 6d1f036) | 6/6 pass on rerun; 2 failed first (see below) | `e2e-final.txt`, `e2e-rerun.txt` |
+| E2E setup-touching journeys: cutout, new-angle, first-run, 3 studio setup journeys | 34 + 6 pass | `e2e-rerun.txt` |
+| Sabotage sweep: 14 backend + 3 web breaks | 17/17 CAUGHT | `sabotage/`, `sabotage-run.txt`, `sabotage-gate-rerun.txt`, `web-sabotage.json` |
+| Public release audit on `cb9dcd4` | pass | `release-audit.txt` |
+
+What the mocked protocol proves (backend `StandIn` handler, which counts every request):
+
+- **Ordering.** The attachments and tags are in order: the guide, then the look, then the cast picture.
+- **Body.** The keys are in order: model, duration, ratio, resolution, reference_videos, reference_images, prompt, user. The body has no seed and no paths.
+- **Credentials.** The bearer comes from the slot, and the user id is the opaque install id.
+- **Before approval.** Nothing is sent.
+- **Failure modes.** Each is reported as Meta gave it, with no import and no resubmission: 401 on upload, create and poll; 429 waited out; 5xx and timeout-after-send fail as ambiguous; expired, failed, cancelled and rejected statuses; a malformed body; a non-MP4, VP9 or rotated download.
+- **Restarts.** A restart mid-poll resumes without a second create. A restart mid-submission fails without resending.
+- **Uploads.** They are never reused across projects or keys.
+- **Results.** Duplicate content is deduplicated. A stale result does not overwrite newer work.
+- **Migration.** It has a backup.
+- **Key exposure.** The key is in no API response, package, manifest, audit event, job, or hosted table.
+
+The browser journey proves the following against a Node stand-in, with real FFmpeg conform, probe and mute, in both browsers:
+
+- The switch and key are set through the UI, and the key field clears after saving.
+- The consent lists 3 files with their sent and library names, the estimate and the notices.
+- Before approval, `/dispatch` returns 409, H3 dispatch returns 400, a wrong digest returns 409, and a request without the header returns 403. Zero stand-in calls are made.
+- After approval, the stand-in receives exactly 3 uploads, 1 create, at least 3 polls and 1 download.
+- After a reload mid-poll, the same job and status are shown and nothing is sent again.
+- The take returns muted, and the shot's current asset, version, stage and approval are unchanged.
+- After a second reload, the take reopens identically.
+- The generated key is in no page or API text response. The asset event stream is excluded because it never ends.
+
+Regression found and fixed in the run:
+- In both browsers, `blockout-motion.spec.ts:260` hit a strict-mode violation. The Meta card's "Save Meta key" button also matched `generation-settings` `/^Save/`, a selector that cutout and new-angle use too.
+- The button was renamed "Encrypt and store Meta key" in the web commit. blockout-motion, cutout, new-angle, first-run, V01b and the three studio setup journeys then passed in both browsers.
+- None of the load flakes the coordinator named reappeared.
+
+#### Sabotage sweep
+
+Each break was applied to the rebased server source (`856512a`'s code), built (no case passed on a build failure; every build succeeded), and run against the named test. The file was then restored byte for byte with its mtime. A clean rebuild and the full 687-test restored run followed. The server code did not change after the sweep; only the test gained the off-with-key case, and the gate break was rerun against it. The web breaks ran the unit file directly.
+
+| Break | Named test | Verdict | Why it failed |
+| --- | --- | --- | --- |
+| Route Ready with a key while switched off | `MuseStaysPlanningOnly…` | CAUGHT (2nd run) | `Assert.False` on the plan's CanPrepare (line 97). The first run **MISSED**: the test never saved a key while the switch was off. The case was added, then the break was rerun. |
+| Credential status echoes the key | `MuseStaysPlanningOnly…` | CAUGHT | `AssertKeyNowhere`: the PUT credential response contained the key. |
+| Orchestrator dispatches Muse without approval | `PreparingFreezes…WithoutApproval` | CAUGHT | Dispatch went past the gate and returned 500 instead of the 409 refusal. |
+| Upload and generate accepts a mismatched consent digest | `UploadAndGenerateNeedsTheExactConsent…` | CAUGHT | Expected 409; got 202 with a queued job. |
+| Muse packet keeps the H3 seed | `PreparingFreezes…` | CAUGHT | `Assert.False`: the packet still had `videoSeed`. |
+| Pictures sent out of tag order | `UploadAndGenerate…` | CAUGHT | `reference_images` file ids were out of order. |
+| Restart forgets the owned id and resubmits | `ARestartMidPoll…` | CAUGHT | Phase and error text differ: a fresh submission instead of a reconnect. |
+| Interrupted submission sent again | `ARestartMidPoll…` | CAUGHT | Expected the "may have received … not sent again" failure. |
+| Editing copy keeps Meta's sound | `UploadAndGenerate…` | CAUGHT | Editing bytes still carry `+audio`, not `-muted`. |
+| Remote file reused across projects and keys | `UploadsAreNeverReusedAcrossProjectsOrKeys` | CAUGHT | The upload count differs: a file was reused. |
+| Rotated guide accepted | `PreparingFreezes…` | CAUGHT | Expected a refusal; got 200 with a prepared manifest. |
+| Finished Muse take promoted onto the shot | `UploadAndGenerate…` | CAUGHT | Shot version went 3 → 4. |
+| Plain-http non-loopback endpoint accepted | `TheEndpointIsMetasOverHttps…` | CAUGHT | `Assert.Null`: the policy returned an endpoint. |
+| v35 migration without a backup | `AnExistingDatabaseGainsTheHostedTablesAfterABackup` | CAUGHT | No `schema-backups` directory. |
+| Web: Muse listed as an ordinary engine | unit `the hosted follow engine is never an ordinary video engine…` | CAUGHT | `deepEqual` engine ids. |
+| Web: Muse take offered as the shot's promotable take | unit `a Muse take never becomes the shot video…` | CAUGHT | `deepEqual` take ids. |
+| Web: planning-only Muse offers Follow | unit `follow is offered for H3 switched on, or for Muse only when it can actually send` | CAUGHT | `equal` false/true. |
+
+#### Limits and not done
+
+- **The live 5 s Muse edit is BLOCKED and was not run.** It needs a key the user enters and their explicit authorization for a paid upload. No key was requested, Meta was not called, and the user's credential stores were not read.
+- **The protocol is assumed.** Endpoints, fields (`file_id` objects, `purpose`, `user`), status words, usage shape, price, limits and retention are planning assumptions dated 2026-12-17, not checked against Meta's documentation or service.
+- **Working packages.** A package carries Muse jobs as history but not their hosted runs, approvals or remote file ids. Those belong to the project and key that made them, so a copied project shows its takes without Meta's status or the archived original.
+- **Upload reuse.** Reuse is limited to one project, one key slot and 24 hours. A remote file Meta expired sooner would surface as Meta's own error on create; it is not retried with a re-upload.
+- **Promotion.** A Muse take is reviewed beside the shot. Promoting it to the shot's current video, or to Max, is deliberately not offered here.
+- **Physical checks.** No physical stylus or human visual acceptance was run. The screenshots in `test-results` are AI-inspected only.
+- **Docs and goal ledger.** No docs were edited in the branch; this ledger lives in scratch for the coordinator to fold into the goal ledger.
 
 ### P02 results · an actor's performance, saved as revisions
 
