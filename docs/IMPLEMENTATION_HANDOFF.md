@@ -1,5 +1,54 @@
 # Framewright implementation handoff
 
+## Motion candidates from a cleared library (P04, 2026-12-18)
+
+- **Action library.** Nine actions (idle, approach, stop, look, reach, grip,
+  release, step back, pivot), covered by server-side cleared libraries in
+  `Integrations:ReferenceAssetCompiler:MotionLibraries` (clip, in and out
+  points, entry and exit feet, speed, loop, events, library and licence
+  hashes). An action is unavailable, with its reason, when nothing cleared
+  covers it, a hash fails, the rig or rate is unknown or the compiler lacks a
+  stage. The browser never sees a path. Feet, speeds and events are labelled
+  declared, not measured.
+- **Plans.** One to four spans in start order; each pair must overlap by 1 to
+  round(0.5 s × fps) frames. A gap, an exact touch, a long overlap, a nested
+  span or a foot mismatch is refused by pair. The held contact must lie in one
+  anchor span, outside its blends. RAC has no multi-clip assembly, so only the
+  contact span is compiled, and the panel says so.
+- **Owned attempts.** Table `MotionCandidates` (migration
+  `20261217-motion-candidates-v36`, pre-migration backup, project filter).
+  The server freezes both RAC requests under
+  `{dataRoot}/motion-candidates/{id}/`, persists the attempt as Queued, then
+  signals `MotionCandidateRunner`, which runs `animation-recipe` and then
+  `interaction-candidate` through `ICompilerGateway`. Stale versions are 409;
+  a repeated key returns the same attempt, another body under it is 409; a
+  missing compiler or stage is 503 and queues nothing. On startup a Queued
+  attempt becomes Interrupted and a Running one is adopted once, only from
+  its own receipt and output. Nothing is resubmitted automatically.
+- **Validation.** Both receipts are checked (schema, ids, hashes, library and
+  licence, rate, bones, units and axes, contact interval, events on the
+  performance's frames, only the chain changed, model preserved,
+  human_approved false) before the GLB is imported through the
+  content-addressed model import. A compiler refusal is stored with RAC's own
+  reason.
+- **Review.** Approve, or reject with a note; both are final, and the
+  approved clip and receipt never change. One correction per rejected or
+  refused attempt nudges the anchor or the drift tolerance. "Use in
+  performance" writes a new scene version and a new performance revision in
+  one transaction against the versions read, idempotently.
+- **Routes.** `GET /api/motion-library`; `POST .../motion-plan/check`;
+  `GET`/`POST /api/scenes/{sceneId}/instances/{instanceId}/motion-candidates`;
+  `GET /api/motion-candidates/{id}`; `POST .../decision`; `POST .../use`.
+  No MCP or WebMCP tool makes, decides or uses a candidate.
+- **UI.** A Motion candidate panel under the Performance panel in the Motion
+  inspector, opened on demand (it describes the compiler once per opening;
+  doing it on every selection made a P02 tablet race visible).
+- **E2E stand-in.** `scripts/e2e-compiler-stub.ps1` now answers both stages
+  with P03's fixed numbers; `scripts/run-e2e-server.ps1` configures it.
+- Not proven: using a real RAC candidate (the scene refuses its clip: it keys
+  the armature node `Rig` and its rest pose drifts by 2.3e-6; RAC's fix comes
+  first); a used clip's compiled offset (it plays from frame 0); human review.
+
 ## Performance proposals for one actor and range (P05, 2026-12-17)
 
 - A **performance proposal** is a staged change to one actor's performance

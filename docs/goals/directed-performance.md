@@ -397,7 +397,7 @@ Each row is a proposed reviewable increment. Evidence from the existing reposito
 | G01 · RAC / isolated UE | P00 | Establish one cleared baseline using existing RAC authoring and an Unreal sandbox. | Existing clip, root and event traces compared after reload. Capture turn and cancel failures. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-g01`): one CC0 clip set traced through native authoring, reopened GLB and FBX, and an isolated Unreal 5.8.4 sandbox after a fresh reload; every pose within 1 mm (worst 0.263 mm). Captured failures: no root motion in Unreal (fixed on the P04 RAC branch), a reference pose taken from Idle_Loop frame 0 (open), events only as sync markers, a takeoff marker one tick late. Turn and cancel are a labelled simulation. See [G01 results](#g01-results--consumer-baseline). No cooked, rendered or human evidence. |
 | P02 · Framewright | P01 | Add Performance to the scene. Save and reopen a one-clip track, events, handle anchor, independent cast and locks. | Change one beat, undo, refuse a stale write and restore from a working package. | `CONTRACT_VERIFIED` 2026-12-17 · an actor's clip becomes a performance (`framewright.performance/1`, migration v33): one clip span, named beats, a held handle contact pinned to a prop and its model, an independent cast and five locks, written only by Save as immutable revisions. A beat change and its undo are new revisions. A stale write is refused, and a replayed one is answered once. Locks guard both the performance and the scene. It survives restart, upgrade and a working package, and works by hand in both browsers. All 53 deliberate defects were caught. See [P02 results](#p02-results--an-actors-performance-saved-as-revisions). No human or live evidence. |
 | P03 · RAC first | P02 contract, G01 rig | Produce one bounded interaction candidate and a versioned receipt. Include explicit target calibration, contact intervals and source-to-output event times. | Corrected and baseline clips, reopened GLB/FBX, measured contact and unchanged mesh/bind evidence. Unreachable anchors fail clearly. | `CONTRACT_VERIFIED` 2026-12-17 · in RAC (`feat/directed-performance-p03`): stage `interaction-candidate` holds HALL-010's left palm on the door handle from grip to release; drift 311.5 mm and penetration 19.5 mm (baseline, fails) fall to 0.039 mm and 0.042 mm, about the same in the reopened GLB and FBX; only the arm chain changes and mesh and bind are unchanged; an unreachable anchor is refused with distances. See [P03 results](#p03-results--one-interaction-candidate). No human evidence. |
-| P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | NOT_STARTED |
+| P04 · Framewright | P02, proven P03 interface | Queue the compiler job, validate and compare its result. Add action spans, match transitions and support a small reusable action library. | Manual HALL-010 playback, rejection and one local correction survive restart. Approved clips remain immutable. | `CONTRACT_VERIFIED` 2026-12-18 · RAC (`feat/directed-performance-p04`): stage `animation-recipe` makes an inspected recipe from a licensed library and chains into `interaction-candidate`, reproducing P03's numbers. Framewright (migration v36): a nine-action library from cleared sources; one to four spans whose transitions are checked and named; owned compiler attempts frozen before dispatch and reconciled after a restart without resubmitting; receipts validated and compared; final approve or reject; one local correction; and Use in performance as one transaction. Through Framewright's own gateway, the real compiler (Blender on the CPU) turns the library clip's 311.5 mm drift / 19.5 mm penetration (fails) into 0.039 / 0.042 mm (holds), and refuses an anchor 150 cm out in its own words. The manual journey passes on desktop and tablet with a stand-in compiler; 21 of 21 server and 4 of 4 browser defects caught. **Use of a real candidate: BLOCKED on RAC.** The scene's binding rules refuse its clip, which keys the armature node `Rig` and whose rest pose drifts by 2.3e-6; RAC owns the fix. A used clip plays from frame 0, not from its compiled offset. See [P04 results, RAC side](#p04-results-rac-side--an-inspected-recipe-from-a-licensed-library) and [Framewright side](#p04-results-framewright-side--motion-candidates-from-a-cleared-library). No human evidence. |
 | V02 · Framewright | P04, V01a, V01b | Compare H3 and Muse on the same guide. Verify reviewed production sources, preserve Max and cut LOOK-030 with the wide shot. | Event and appearance comparisons at source and final resolution. Human picture and sound review, then final export. | NOT_STARTED |
 | G02 · Framewright / game | P04, G01 | Export a versioned motion package, import in a sandbox and test controlled movement, warping and interruption. | Correct skeleton, curve and event round trip. Cooked playtest at target rates, performance trace and human verdict. | NOT_STARTED |
 | P05 · Framewright | P04 | Add context-bound proposals for a selected actor and range. Show preserved locks and changed spans. | Real host and manual paths produce equivalent saved state. Reject and reconnect without losing work. | `CONTRACT_VERIFIED` 2026-12-17 · context-bound proposals for one actor and one frame range (migration v37): staged by hand, by server MCP or by browser WebMCP through one service, bound to the scene version, revision and payload hash they read, refused by name when they reach outside their range, touch a lock or come from a stale context. The diff shows changed beats, contacts and spans, before and after, and the locks kept. Only the artist applies (one revision through the ordinary save, idempotent, stale → 409 and marked stale) or rejects (nothing written). Manual and assisted applies of the same change store the same hash. Proposals survive reload, restart, upgrade and a working package, and a page without WebMCP reviews and applies them. 26 of 26 deliberate defects caught. See [P05 results](#p05-results--proposals-for-one-actor-and-range). **Actual-host check: not run** (no real MCP or WebMCP host; only an in-process JSON-RPC test client and a labelled `document.modelContext` shim), so the exit criterion's "real host" half stays open. No human or live evidence. |
@@ -1918,12 +1918,282 @@ it.
   rendering and no cooked build.
 - **Push.** Nothing was pushed.
 
+### P04 results, Framewright side · motion candidates from a cleared library
+
+Recorded on 18 December 2026.
+
+**Run record.** Branch `feat/directed-performance-p04` in its own plain clone
+(`scratchpad\p04fw`), cut from `9063e56`. Commits `817b30f` (server,
+migration v36, tests), `8ccef46` (Motion candidate panel, stand-in compiler
+stages, e2e), `a9c3821` (opt-in real-compiler check), `3a7d2e5` (the panel
+opens on demand), `71c3519` (button style) and `82d29a3` (two checks now fail
+on an assertion). Merged into the integration branch `feat/directed-performance`
+as `4dc9e9f`, after V01b and P05; the migrations run v35, v36, v37 in order.
+After that merge: focused backend (directed performance, portable project,
+migration, MCP, Meta Muse, hosted, compiler) 186 passed, 1 skipped (the
+opt-in real-compiler fact), 0 failed; `npm run check` 227 passed. Finding 4
+below (CA1861 breaking the Release `--warnaserror` build) was fixed on the
+integration branch in `6181e6c`, together with three more of the same warning
+in the P05 tests. Evidence (logs, screens, real-compiler output, sabotage
+results) is in `scratchpad\p04-evidence\framewright\`; log names below are
+relative to it. .NET 10.0.203, Node 22.15.0, Playwright 1.64.1, RAC `a9d4717`,
+Blender 5.3 on the CPU. Offline; no GPU, credentials or provider calls.
+
+#### What P04 adds
+
+**Action library.** Nine actions: idle, approach, stop, look, reach, grip,
+release, step back and pivot. Each has a target kind: none, a point
+(approach, look) or an anchor (reach, grip, release). Each also lists the
+variations it allows. Coverage comes from server-side cleared libraries in
+`Integrations:ReferenceAssetCompiler:MotionLibraries`. Each covered action
+declares its clip, its source in and out points, its entry and exit feet,
+its speed in cm/s, a loop flag and its events. The browser never sees a path.
+
+An action is unavailable, with the reason, in four cases:
+- no cleared source covers it;
+- the library GLB or the licence evidence fails its configured hash;
+- the rig profile or sample rate is unknown;
+- the compiler lacks either stage, or a stage does not read the request
+  version.
+
+Feet, speeds and events are labelled "declared", not measured.
+
+**Spans and transitions.** A plan holds one to four spans, in start order.
+Each consecutive pair must overlap by 1 to round(0.5 s × fps) frames, which
+is 12 at 24 fps. The planner refuses, naming the pair ("Spans 1 and 2
+(Idle → Reach): …"):
+- a gap;
+- an exact touch;
+- an overlap that is too long;
+- a nested span;
+- a declared foot mismatch.
+
+The held contact must lie wholly inside one span that aims at an anchor, and
+outside both of its blends. Performance events must keep the order of the
+library's declared events. The checked plan is stored with the attempt. RAC
+has no multi-clip assembly, so the compiler runs only the span that holds
+the contact. The panel and the attempt both say so: "The compiler makes one
+clip per attempt…".
+
+**Owned attempt.** Migration `20261217-motion-candidates-v36` adds the
+`MotionCandidates` table, takes a pre-migration backup and is filtered per
+project.
+- The browser posts IDs, frames and numbers only.
+- The server freezes both RAC requests into
+  `{dataRoot}/motion-candidates/{id}/` and persists the attempt, its two
+  request ids and its frozen inputs as Queued. Only then does it signal the
+  runner.
+- The runner runs `animation-recipe`, then `interaction-candidate`.
+- A stale scene version or performance revision returns 409.
+- The same idempotency key with the same body returns the same attempt; with
+  another body it returns 409.
+- A missing compiler or stage returns 503, and nothing is queued.
+
+**Validate and compare.** The recipe receipt is checked for:
+- schema, operation, contract version and request id;
+- the recipe hash;
+- the library and licence hashes;
+- the clip's rate;
+- the skeleton (bone count, and UE-local cm with Z up);
+- human_approved false.
+
+The candidate receipt is checked for:
+- schema, contract version and request id;
+- the request, recipe and output hashes;
+- the bone count;
+- units (UE-local cm Z up, and glTF metres +Y up);
+- the clip, the source rate and no retiming;
+- the contact interval;
+- every sent event on the performance's own frame, in order, at the
+  performance rate;
+- only_chain_changed, with no other bones changed;
+- model_preserved;
+- human_approved false.
+
+Only then is the GLB imported, through the existing content-addressed model
+import. The content hash must equal the receipt's output hash, and the clip
+must be in the file. A compiler refusal is stored as Refused, with RAC's own
+reason.
+
+**Restart.** On startup a Queued attempt becomes Interrupted ("Nothing was
+sent"). A Running attempt is adopted exactly once, and only if its own
+`candidate/receipt.json` and `candidate.glb` exist and the receipt's request
+id is the attempt's own. Otherwise it is Interrupted. Nothing is resubmitted
+automatically. Staleness compares the frozen inputs (actor, prop, contact,
+events, rate) with the scene now. A stale result is kept and flagged; it
+cannot be approved into use.
+
+**Review.**
+- Approve or reject; rejecting needs a note.
+- A decision is final; a second one returns 409. The approved clip and its
+  receipt never change.
+- One local correction makes attempt N+1 with `correctionOf` set. Only a
+  rejected or refused attempt can be corrected, and only once. The correction
+  nudges the anchor (cm, actor space with Z up, at most 200 per axis) or the
+  drift tolerance (1–50 mm), not both.
+- Approving binds nothing. "Use in performance" saves a new scene version (the
+  actor's clip binding is now the approved clip) and a new performance
+  revision ("Motion candidate N"). Both are written in one transaction against
+  the versions the artist read, and the step is idempotent.
+
+**Manual UI.** The Motion candidate panel sits under the Performance panel in
+the Motion inspector. It opens on demand. Its controls are native buttons,
+selects and inputs, keyboard reachable and at least 40 px high. The e2e
+approves from the keyboard on the desktop and taps everything on the tablet.
+
+#### Evidence
+
+| Check | Result | Where |
+| --- | --- | --- |
+| Focused backend `DirectedPerformanceP04` | 25 passed (15 methods; the receipt theory has 11 cases); the real-compiler fact skips without its variables | `logs/focused-2.log` |
+| Full backend suite, once (at `71c3519`; the backend was unchanged after it except for `82d29a3`, whose P04 class passed 25 of 25 in the sabotage reruns) | 696 passed, 1 skipped (the opt-in real-compiler fact), 0 failed, 697 in all, 3 m 10 s | `logs/full-backend.log` |
+| Release build with `--warnaserror` | 0 new warnings. One existing CA1861 in `DirectedPerformanceP01PlaybackTests.cs:106` (inherited from P01) fails `--warnaserror` | see finding 4 |
+| `npm --prefix src/storyboard-studio-web run check` | typecheck, lint and format pass; 215 of 215 unit tests | `logs/web-check-4.log` |
+| E2E P04, desktop and tablet, port 5188 | 2 passed | `logs/e2e-p04-final.log` (2 passed at HEAD), `logs/e2e-p04-p02-p01-2.log`, `screens/` |
+| E2E specs that share the stub or the viewer | 31 passed and 1 failed before the fix (P02 tablet; finding 3). After the fix, P01, P02 and P04 passed 6 of 6, and P02 tablet repeated 5 times: 5 passed. At `82d29a3`, the final P04 journey passed 2 of 2 | `logs/e2e-affected-1.log`, `logs/e2e-p02-tablet-*.log` |
+| Opt-in real-compiler check | passed in 2 m 21 s (describe 6.3 s; attempts 50.2 s, 28.7 s refused, 47.2 s) | `real-compiler/`, `logs/real-compiler-2.log` |
+| Public release audit | passed for tracked and untracked candidate files | `logs/public-release-audit.log` |
+| Sabotage sweep (`python -I`) | Server: 21 of 21 caught, each by an xUnit assertion, at `82d29a3`; the exact bytes were restored each time and P04 reran at 25 of 25. E2E: 4 of 4 caught by Playwright `expect` assertions; restored, the desktop journey passed. See "Sabotage" below for the first sweep | `sabotage-server.json`, `sabotage-e2e.json` |
+
+##### Real-compiler numbers (RAC `a9d4717`, Blender 5.3 CPU, UAL1 `Interact`)
+
+HALL-010 was laid out as in the P03-equivalent backend test, with the
+library's own character as the actor:
+- actor at [1, 0, 2], turned a quarter about Y;
+- door at [1.5, 0, 1.9];
+- handle at local [0.042, 1.2759, 0.043];
+- the left hand held from frame 42 to 60.
+
+Framewright computed the anchor at [14.2, 54.3, 127.59] cm with surface
+normal [0, -1, 0]. Both match P03's request. The plan was Idle 0–30 then
+Reach 27–75, so `clip_start_frame` was 27.
+
+| Attempt | Outcome | Baseline drift / penetration | Candidate drift / penetration |
+| --- | --- | --- | --- |
+| 1 | Completed in 50.2 s; 53 bones, only the chain changed, model preserved | 311.476 / 19.469 mm, fails | 0.039 / 0.042 mm, holds |
+| 2 (anchor +150 cm in Y) | Refused in 28.7 s: "anchor door.handle is out of reach of left_palm: unreachable contact at 0.5333s; adjust pelvis/target first. The shoulder end of the chain is 205.9-207.9 cm from the anchor during the contact; the limb reaches 54.7 cm. Move the anchor, the actor or the pose first." | — | — |
+| 3 (corrected back) | Completed in 47.2 s; same candidate bytes as attempt 1 (`b0ba2449…`), imported once and deduplicated | 311.476 / 19.469 mm | 0.039 / 0.042 mm |
+
+Grip, knock and release landed on frames 42, 48 and 60. The rear foot plant
+(82) is reported as outside the compiled span.
+
+#### Sabotage
+
+Run with `python -I sabotage.py <clone> server|e2e`. Each case breaks one
+guard and runs the tests that should notice. Afterwards it restores the exact
+bytes (checked by SHA-256) and finally reruns the group.
+
+##### Final server sweep, at `82d29a3`
+
+All 21 cases were caught by an xUnit assertion:
+
+- a stale scene version;
+- one key with another body;
+- one key twice;
+- receipt checks: the request id, the output hash, an event frame, bones
+  outside the chain, and a human-approval claim;
+- a decision changed;
+- a rejection without a note;
+- a second correction;
+- a queued attempt left queued at restart (`Assert.Fail`: "Attempt 3 is
+  still Queued");
+- another request's receipt adopted;
+- a second delivery imported again;
+- a gap between spans;
+- a hold across a blend;
+- an unapproved attempt used;
+- a missing interaction stage;
+- glTF axes sent;
+- an upgrade without the table;
+- a project filter removed.
+
+Afterwards P04 passed 25 of 25.
+
+##### The first sweep, at `71c3519`, kept for honesty
+
+- 20 cases were caught and 1 was missed.
+- The miss was the rejection-note case. My script ran the wrong test; the
+  check lives in `ACorrectionChangesOneLocalThing…`. With the right filter, it
+  is caught.
+- Three catches were not assertion failures:
+  - The stage case crashed with a 500, because my sabotage left a null. It
+    was reworked to stop checking the stage.
+  - The upgrade case surfaced as a 500 on the first request. The test now
+    asserts the table and its indexes.
+  - The queued case was a `TimeoutException` from the wait loop. The wait
+    helpers now end in `Assert.Fail`.
+- These are commit `82d29a3`. Files: `sabotage-server-1.json`,
+  `sabotage-server-rerun-1..3.json`, `logs/sabotage-output/`.
+
+##### E2E, desktop P04 journey
+
+All 4 cases were caught by an `expect`:
+
+- An edited plan keeps its verdict: the verdict stays visible.
+- Reject without a note: Reject is enabled.
+- A correction that sends nothing: attempt 2 never completes.
+- Use does not refresh the scene: "In performance revision 2." never
+  appears.
+
+Restored, the journey passed (`sabotage-e2e.json`).
+
+#### Findings
+
+1. **A real RAC candidate cannot be put into use yet. This blocks P04
+   VERIFIED, and RAC owns the fix.** Framewright's existing scene-binding
+   rules refuse the candidate's clip for two independent reasons:
+   - The clip animates the armature node `Rig`, with three constant identity
+     channels, so the scene says "That clip moves bones this object's skeleton
+     does not have, starting with Rig."
+   - The candidate's rest transforms differ from the library's by up to
+     2.3e-6 (DEF-thigh.R scale), so the `rac-skeleton-v1` fingerprint differs
+     at 1e-6 quantisation: actor `fd3fee67…`, candidate `eea43602…`.
+
+   The real check asserts that this refusal leaves the scene, the performance
+   and the attempt untouched. I did not loosen Framewright's skeleton identity
+   rules. RAC's candidate export should keep the source skeleton's rest
+   transforms exactly and should not key the armature object.
+2. **"Use in performance" plays the clip from frame 0.** P02 has exactly one
+   span, equal to the actor's clip binding, and a binding has no delay. The
+   compiler places the hold from `clip_start_frame` (27 in HALL-010), so the
+   used clip's beats land 27 frames early. The panel says this next to the
+   button. Honouring the offset needs a span or binding start offset in a
+   later performance version.
+3. **The first panel version made P02's tablet journey flaky.** P02 failed in
+   2 of 4 runs, against 5 of 5 passes at `9063e56`. Each actor selection and
+   each scene save made `GET /api/motion-library` start the compiler (about
+   2 s with the stand-in, about 6 s with RAC). That widened a race already in
+   P02's spec: a reload followed 167 ms later by a navigation, which WebKit
+   logs as a cancelled `/api/studio` fetch. The fix is in the product: the
+   panel opens on demand and describes the compiler once per opening. P02's
+   spec still contains the race.
+4. **The Release `--warnaserror` build already failed.** CA1861 in
+   `DirectedPerformanceP01PlaybackTests.cs:106` (from P01) breaks
+   `scripts/verify.ps1`'s Release build at the baseline too. P04 adds no
+   warnings. I fixed the six analyzer warnings P04 had introduced.
+
+#### Not done
+
+- No browser journey with a real compiler, and no live "use" of a real
+  candidate (finding 1).
+- No OS-process restart under a browser journey. Restart reconciliation is
+  proven by hosting the application again on the same data root in backend
+  tests, and by a browser reload in the e2e.
+- No human review of the motion, the panel or the screenshots. AI inspection
+  of the screenshots only.
+- No multi-span assembly (RAC has none). Approach and look do not yet aim at a
+  point when compiled; only the contact span is compiled.
+- `scripts/verify.ps1` was not run, because of finding 4 and to keep within
+  the offline and installation rules (it runs `npm ci`).
+- The stand-in's `e2e-compiler-stub.sh` forwards to the same PowerShell. It
+  was exercised only on Windows.
+
 ### P05 results · proposals for one actor and range
 
 Recorded on 17 December 2026.
 
 **Run record (2026-12-17).**
-- **Code tested:** branch `feat/directed-performance-p05` in its own plain clone, cut from `9063e56` ("merge: P02 performances into V01a for P04"). Commits `76a2237` (server and backend tests) and `641826d` (web, unit and e2e). The artist's checkout and its uncommitted edits on `feat/blockout-to-frame` were not touched. P04's output is **not** in this base (see dependency impact below). Merged into the integration branch `feat/directed-performance` as `6f415d4`, after V01b; both migrations (v35 hosted video, v37 proposals) kept in order. After that merge: focused backend (directed performance, portable project, migration, MCP, Meta Muse, hosted) 117 passed of 117, `npm run check` 227 passed, 0 failed.
+- **Code tested:** branch `feat/directed-performance-p05` in its own plain clone, cut from `9063e56` ("merge: P02 performances into V01a for P04"). Commits `76a2237` (server and backend tests) and `641826d` (web, unit and e2e). The artist's checkout and its uncommitted edits on `feat/blockout-to-frame` were not touched. P04's output is **not** in this base (see dependency impact below). Merged into the integration branch `feat/directed-performance` as `6f415d4`, after V01b; both migrations (v35 hosted video, v37 proposals) kept in order. After that merge: focused backend (directed performance, portable project, migration, MCP, Meta Muse, hosted) 117 passed of 117, `npm run check` 227 passed, 0 failed. P04 was merged after it (`4dc9e9f`): the same suites, now with motion candidates, pass 186 of 186 run (1 opt-in skip), and proposals still cannot change spans, so an agent cannot alter a span that P04's Use in performance wrote. A Use writes a new revision, which makes any pending proposal for that actor stale, as for any other save.
 - **Tools, packages and isolation:** .NET 10.0.203, Node 22.15.0, Playwright 1.64.1, ModelContextProtocol.AspNetCore 2.2.0. `node_modules` is the real checkout's, through a junction; nothing was installed or downloaded (`dotnet restore` was satisfied from the local NuGet cache with every proxy pointed at a closed port). Every browser run used its own server on port 5186 and its own temporary data root. No credential, provider, GPU, login or ComfyUI queue was touched; every outbound proxy pointed at `127.0.0.1:9`, and the journey asserts that no request left the loopback host.
 - **Fixtures:** no new committed fixtures. HALL-010 is built through the ordinary routes from `rigged-figure.glb` and `clip-arm-raise.glb`, as in P02: "Hall actor" plays "Step forward"; a door is a box stand-in; revision 1 holds grip 42, knock 48, release 60, rear foot plant 82 at 24 fps over 120 frames and the right hand on the handle from 42 to 60. The browser journey adds a second actor, "Hall extra", so a proposal for the wrong actor is a real possibility rather than an invalid id.
 
