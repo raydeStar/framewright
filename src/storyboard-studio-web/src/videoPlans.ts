@@ -1,4 +1,4 @@
-import type { ShotVideoChoiceSummary, VideoGuideTakeSummary, VideoPlanMediaSummary, VideoPlanSummary } from './types'
+import type { ShotVideoChoiceSummary, VideoGuideTakeSummary, VideoPlanMediaSummary, VideoPlanSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary } from './types'
 
 /**
  * V01 · words for the video panel's destinations. Every value comes from the
@@ -64,4 +64,28 @@ export function initialDestination(plans: readonly VideoPlanSummary[], saved?: s
 export function choiceIsSaved(choice: ShotVideoChoiceSummary | null | undefined, guide: VideoGuideTakeSummary | null | undefined, destinationId: string | undefined) {
   return Boolean(choice && guide && destinationId
     && choice.renderJobId === guide.renderJobId && choice.contentHash === guide.contentHash && choice.destinationId === destinationId)
+}
+
+/** V01a · the first eight characters of a return ID, as the folder's name shows it. */
+export function shortReturnId(returnId: string): string {
+  return returnId.replace(/-/g, '').slice(0, 8)
+}
+
+/** V01a · one line for a returned take: attempt, tool, and what the probe read. */
+export function describeReturnedTake(take: VideoTakeImportSummary): string {
+  const fps = Number.isInteger(take.framesPerSecond) ? String(take.framesPerSecond) : take.framesPerSecond.toFixed(3)
+  return `Attempt ${take.attempt} · ${take.tool} · ${take.width} × ${take.height} · ${take.frameCount} frames at ${fps} fps`
+}
+
+/** V01a · what an export holds and where takes go back. */
+export function describeExport(item: VideoGuideExportSummary): string {
+  const files = item.files.length
+  const seconds = item.frameCount / item.framesPerSecond
+  return `${files} files · ${item.frameCount} frames (${Number.isInteger(seconds) ? seconds : seconds.toFixed(2)} s) · return ID ${shortReturnId(item.returnId)}`
+}
+
+/** V01a · the H3 diagnostics in one line: frames read, and whether every check passed. */
+export function describeDiagnostics(report: H3PacketDiagnosticsSummary): string {
+  const failed = report.checks.filter(check => !check.passed).map(check => check.name)
+  return `H3 reads ${report.framesRead} of ${report.referenceFrames} guide frames · ${failed.length === 0 ? 'every check passed' : `check: ${failed.join(', ')}`}`
 }

@@ -2658,3 +2658,22 @@ dialog.studio-dialog.reference-overlay[open]{display:grid;place-items:center;pad
   .reference-overlay-panel{max-height:calc(100vh - 20px)}
   .reference-overlay-panel header>.secondary{padding-inline:9px}
 }
+
+/* V01a · the manual route and H3's offline diagnostics. */
+.guide-exchange { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line, #d8d8d8); border-radius: 8px; }
+.guide-exchange header { display: grid; gap: 2px; }
+.guide-exchange header small, .guide-exports small { color: var(--muted, #666); }
+.guide-exchange-export { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.guide-exchange-export label { display: grid; gap: 4px; flex: 1 1 220px; }
+.guide-exports, .guide-returned { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.guide-exports > li { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line, #e4e4e4); }
+.guide-exports > li > p { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin: 0; }
+.guide-import { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.guide-import input:not([type="file"]) { flex: 1 1 160px; min-height: 36px; }
+.guide-returned li { display: grid; gap: 2px; }
+.guide-returned video { width: min(100%, 320px); border-radius: 6px; background: #111; }
+.h3-diagnostics { padding: 8px 12px; border: 1px solid var(--line, #d8d8d8); border-radius: 8px; }
+.h3-diagnostics summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.h3-diagnostics ul { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; }
+.h3-diagnostics li { display: grid; gap: 1px; }
+.h3-diagnostics li[data-passed="false"] strong { color: var(--danger, #b3261e); }

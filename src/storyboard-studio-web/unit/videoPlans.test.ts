@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { choiceIsSaved, describeEstimate, describeGuideTake, describeLostFrames, describePlanGuide, describeSend, initialDestination, planStatusLabel } from '../src/videoPlans.ts'
-import type { ShotVideoChoiceSummary, VideoGuideTakeSummary, VideoPlanSummary } from '../src/types.ts'
+import { choiceIsSaved, describeDiagnostics, describeEstimate, describeExport, describeGuideTake, describeLostFrames, describePlanGuide, describeReturnedTake, describeSend, initialDestination, planStatusLabel, shortReturnId } from '../src/videoPlans.ts'
+import type { H3PacketDiagnosticsSummary, ShotVideoChoiceSummary, VideoGuideExportSummary, VideoGuideTakeSummary, VideoPlanSummary, VideoTakeImportSummary } from '../src/types.ts'
 
 const plan = (overrides: Partial<VideoPlanSummary> = {}): VideoPlanSummary => ({
   profileId: 'comfyui-h3-blockout-motion', name: 'MiniMax H3 · follow this performance', shortName: 'H3', model: 'H3', locality: 'Local',
@@ -69,4 +69,30 @@ test('the choice is saved only when the same take, video and destination are sto
   assert.equal(choiceIsSaved(choice, { ...take, renderJobId: 'take-2' }, 'meta-muse-video-2'), false)
   assert.equal(choiceIsSaved(choice, { ...take, contentHash: 'b'.repeat(64) }, 'meta-muse-video-2'), false)
   assert.equal(choiceIsSaved(null, take, 'meta-muse-video-2'), false)
+})
+
+test('V01a: a return ID is shown by its first eight characters, as the folder name shows it', () => {
+  assert.equal(shortReturnId('3f2b9c1a-0d4e-4c5f-9a8b-7c6d5e4f3a2b'), '3f2b9c1a')
+})
+
+test('V01a: a returned take says its attempt, typed tool and what the probe read', () => {
+  const take: VideoTakeImportSummary = {
+    id: 't', returnId: 'r', assetId: 'a', contentUrl: '/api/assets/a/content', contentHash: 'h', attempt: 2, tool: 'Studio X 2.1', settings: 'seed 7',
+    width: 1280, height: 720, framesPerSecond: 23.976, frameCount: 120, durationSeconds: 5.005, origin: 'Returned', notes: [], createdAt: '', duplicate: false,
+  }
+  assert.equal(describeReturnedTake(take), 'Attempt 2 · Studio X 2.1 · 1280 × 720 · 120 frames at 23.976 fps')
+  assert.equal(describeReturnedTake({ ...take, framesPerSecond: 24 }), 'Attempt 2 · Studio X 2.1 · 1280 × 720 · 120 frames at 24 fps')
+})
+
+test('V01a: an export names its files, length and return ID', () => {
+  const item = { returnId: 'aaaabbbb-cccc-dddd-eeee-ffff00001111', frameCount: 120, framesPerSecond: 24, files: [{}, {}, {}, {}, {}, {}, {}, {}] } as unknown as VideoGuideExportSummary
+  assert.equal(describeExport(item), '8 files · 120 frames (5 s) · return ID aaaabbbb')
+  assert.equal(describeExport({ ...item, frameCount: 100 }), '8 files · 100 frames (4.17 s) · return ID aaaabbbb')
+})
+
+test('V01a: the H3 diagnostics line names the frames read and any failed check', () => {
+  const report = { framesRead: 107, referenceFrames: 120, checks: [{ name: 'Packet hash', passed: true, detail: '' }, { name: 'Workflow', passed: true, detail: '' }] } as unknown as H3PacketDiagnosticsSummary
+  assert.equal(describeDiagnostics(report), 'H3 reads 107 of 120 guide frames · every check passed')
+  assert.equal(describeDiagnostics({ ...report, checks: [{ name: 'Workflow', passed: false, detail: '' }, { name: 'Inputs in the library', passed: false, detail: '' }] }),
+    'H3 reads 107 of 120 guide frames · check: Workflow, Inputs in the library')
 })

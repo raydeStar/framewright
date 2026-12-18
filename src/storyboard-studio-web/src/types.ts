@@ -336,6 +336,28 @@ export interface ShotVideoPlansSummary {
   shotId: string; shotVersion: number; intentDigest: string; guide?: VideoGuideTakeSummary | null; guidePinned: boolean
   takes: VideoGuideTakeSummary[]; choice?: ShotVideoChoiceSummary | null; plans: VideoPlanSummary[]; refusal?: string | null
 }
+/** V01a · one file in an exported guide folder. */
+export interface VideoGuideExportFileSummary { path: string; role: string; sha256: string; bytes: number }
+/** V01a · a take returned from a tool outside Framewright: typed settings unverified, picture facts probed, never current by itself. */
+export interface VideoTakeImportSummary {
+  id: string; returnId: string; assetId: string; contentUrl: string; contentHash: string; attempt: number; tool: string; settings: string
+  width: number; height: number; framesPerSecond: number; frameCount: number; durationSeconds: number; origin: string; notes: string[]
+  createdAt: string; duplicate: boolean
+}
+/** V01a · an exported guide, its return ID, and why it can no longer take a return, if it cannot. */
+export interface VideoGuideExportSummary {
+  returnId: string; shotId: string; shotCode: string; shotVersion: number; guideRenderJobId: string; guideContentHash: string
+  framesPerSecond: number; frameCount: number; destination: string; manifestHash: string; files: VideoGuideExportFileSummary[]
+  downloadUrl: string; stale?: string | null; takes: VideoTakeImportSummary[]; createdAt: string
+}
+export interface ShotVideoGuideExportsSummary { shotId: string; exports: VideoGuideExportSummary[] }
+/** V01a · what a frozen H3 follow packet would give H3, read offline. */
+export interface H3PacketDiagnosticsSummary {
+  manifestId: string; schemaVersion: number; adapterId: string; framesRead: number; unreadFrames: number; referenceFrames: number
+  outputFrames: number; holdFramesForFullRead?: number | null; coverage: string; promptTags: string[]
+  media: { tag: string; role: string; assetId: string; contentHash: string; present: boolean; hashMatches: boolean }[]
+  workflowSha256?: string | null; checks: { name: string; passed: boolean; detail: string }[]; providerCallMade: boolean
+}
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {
   jobId: string; manifestId: string; bindingId: string

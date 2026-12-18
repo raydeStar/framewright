@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -218,7 +218,7 @@ export const studioApi = {
   blockoutMotionPlan: (shotId: string, startCandidateId?: string) =>
     request<BlockoutMotionPlanSummary>(`/api/shots/${shotId}/blockout-motion${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
   // Freezes a video packet that follows the blockout take; nothing is sent until dispatch.
-  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string; guideRenderJobId?: string }) =>
+  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string; guideRenderJobId?: string; planDigest?: string }) =>
     request<GenerationManifestSummary>(`/api/shots/${shotId}/blockout-motion`, { method: 'POST', body: JSON.stringify(body) }),
   // V01: every registered destination's plan from one guide, from local data only. Reading it saves and sends nothing.
   videoPlans: (shotId: string, query: { expectedShotVersion: number; quality: 'Low' | 'Medium' | 'High'; renderJobId?: string; startCandidateId?: string }) => {
@@ -227,6 +227,17 @@ export const studioApi = {
     if (query.startCandidateId) params.set('startCandidateId', query.startCandidateId)
     return request<ShotVideoPlansSummary>(`/api/shots/${shotId}/video-plans?${params.toString()}`)
   },
+  // V01a: the manual route. Exporting freezes a folder to download; nothing is uploaded.
+  exportVideoGuide: (shotId: string, body: { expectedShotVersion: number; direction: string; guideRenderJobId?: string; destination?: string; firstFrameCandidateId?: string }) =>
+    request<VideoGuideExportSummary>(`/api/shots/${shotId}/video-guide-exports`, { method: 'POST', body: JSON.stringify(body) }),
+  videoGuideExports: (shotId: string) => request<ShotVideoGuideExportsSummary>(`/api/shots/${shotId}/video-guide-exports`),
+  importVideoTake: async (shotId: string, returnId: string, file: File, tool: string, settings: string) => {
+    const form = new FormData(); form.append('file', file); form.append('tool', tool); form.append('settings', settings)
+    const response = await fetch(`/api/shots/${shotId}/video-guide-exports/${returnId}/takes`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: form })
+    if (!response.ok) { const text = await response.text(); let problem: { error?: string; title?: string } | undefined; try { problem = JSON.parse(text) } catch { /* keep text */ } throw new ApiError(problem?.error || problem?.title || text || `${response.status} ${response.statusText}`, response.status) }
+    return response.json() as Promise<VideoTakeImportSummary>
+  },
+  h3Diagnostics: (shotId: string, manifestId: string) => request<H3PacketDiagnosticsSummary>(`/api/shots/${shotId}/video-manifests/${manifestId}/h3-diagnostics`),
   videoChoice: (shotId: string) => request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`),
   // Saves which take the video follows and where it would be made; nothing is prepared or sent.
   saveVideoChoice: (shotId: string, body: { expectedRevision: number; renderJobId: string; contentHash: string; fromFrame: number; toFrame: number; destinationId: string }) =>

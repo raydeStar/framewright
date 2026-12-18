@@ -6,7 +6,7 @@ import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
 import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
 import { BLOCKOUT_MOTION_ADAPTER, videoEngines } from '../blockoutMotion'
-import { choiceIsSaved, describeEstimate, describeGuideTake, describeLostFrames, describePlanGuide, describeSend, initialDestination, planStatusLabel } from '../videoPlans'
+import { choiceIsSaved, describeDiagnostics, describeEstimate, describeExport, describeGuideTake, describeLostFrames, describePlanGuide, describeReturnedTake, describeSend, initialDestination, planStatusLabel, shortReturnId } from '../videoPlans'
 import BlockoutContract from './BlockoutContract'
 import CameraMoveEndpoints from './CameraMoveEndpoints'
 import FilmExportDialog from './FilmExportDialog'
@@ -14,7 +14,7 @@ import Artwork from './Artwork'
 import ConfirmDialog from './ConfirmDialog'
 import Dialog from './Dialog'
 import MusicCompositionWorkspace from './MusicCompositionWorkspace'
-import type { AssetPlacementSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, VideoPlanSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
+import type { AssetPlacementSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, VideoPlanSummary, VideoGuideExportSummary, H3PacketDiagnosticsSummary, AssetSummary, AudioMasteringStatus, CandidateVersionSummary, CommentSummary, DraftWorkflowSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, JobSummary, ProductionExportReadiness, ReferenceSummary, ShotContinuityReport, ShotSummary, ShotVisualAuditSummary, SketchPoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VideoQuality, VisualReconciliationAction, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, SceneBlockoutPairSummary } from '../types'
 
 const SketchWorkspace = lazy(() => import('./SketchWorkspace'))
 
@@ -1386,6 +1386,8 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
   const [savedChoice, setSavedChoice] = useState<ShotVideoChoiceSummary | null>()
   const [savingChoice, setSavingChoice] = useState(false)
   const [planRefresh, setPlanRefresh] = useState(0)
+  // V01a: what the frozen H3 packet would give H3, read offline after preparing.
+  const [diagnostics, setDiagnostics] = useState<H3PacketDiagnosticsSummary>()
   useEffect(() => {
     // A shot with no blockout pair, or a pair that cannot be read, simply offers none.
     void studioApi.blockoutPairs(shot.id).then(setPairs, () => setPairs([]))
@@ -1484,7 +1486,7 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
     setManifest(undefined)
     setPreflight(undefined)
   }
-  const prepare = async () => { setBusy(true); setError(undefined); try { const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId, guideRenderJobId: videoPlans?.guide?.renderJobId }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (activeEngine) setPreflight(await studioApi.generationPreflight(prepared.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
+  const prepare = async () => { setBusy(true); setError(undefined); try { setDiagnostics(undefined); const prepared = follow ? await studioApi.prepareBlockoutMotion(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, quality, takeId, guideRenderJobId: videoPlans?.guide?.renderJobId, planDigest: selectedPlan?.planDigest }) : await (async () => { await onSaveEndpoints(firstFrameCandidateId, lastFrameCandidateId); return studioApi.prepareVideoManifest(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, lastFrameCandidateId, confirmEndpointCompatibility: confirmed, quality, takeId }) })(); setManifest(prepared); if (follow && activeEngine === BLOCKOUT_MOTION_ADAPTER) setDiagnostics(await studioApi.h3Diagnostics(shot.id, prepared.id).catch(() => undefined)); if (activeEngine) setPreflight(await studioApi.generationPreflight(prepared.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the video packet.') } finally { setBusy(false) } }
   // After a blocked check (a model file ComfyUI lacks, say) the artist fixes
   // it outside Framewright and asks again; the frozen packet is unchanged.
   const recheck = async () => { if (!manifest || !activeEngine) return; setBusy(true); setError(undefined); try { setPreflight(await studioApi.generationPreflight(manifest.id, activeEngine)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not check the video packet again.') } finally { setBusy(false) } }
@@ -1503,6 +1505,7 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
         <label className="video-follow-toggle"><input type="checkbox" checked={follow} onChange={event => chooseFollow(event.target.checked)} /><span><strong>Follow the animated blockout take (experimental)</strong><small>H3 takes the camera move, timing and blocking from the shot&apos;s blockout take, and its look from the start frame. The take decides where the shot lands, so there is no end frame.</small></span></label>
         {follow && <FollowPerformancePanel plans={videoPlans} destinationId={destinationId} savedChoice={savedChoice} saving={savingChoice} onDestination={chooseDestination} onGuide={chooseGuide} onSave={() => void saveChoice()} onExplore={() => chooseFollow(false)} />}
       </div>}
+      <GuideExchangePanel shot={shot} direction={brief} guideRenderJobId={follow ? videoPlans?.guide?.renderJobId : undefined} startCandidateId={firstFrameCandidateId} pinRevision={savedChoice?.revision} />
       {pair && !follow && <div className="video-blockout-pair" data-testid="video-blockout-pair">
         <span><strong>Blockout pair · {describeBlockoutPair(pair)}</strong><small>A start draft and the end rendered to match it. Using it fills in both frames and a brief of what moved between their stills; you review both before anything is prepared.</small></span>
         <button type="button" className="secondary compact" onClick={useBlockoutPair}>Use blockout pair</button>
@@ -1530,6 +1533,12 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
       <p className="safety-copy"><Music2 size={15} />The frozen video prompt explicitly excludes music, dialogue, voices, narration, and sound effects. Add them later on separate timeline tracks.</p>
       {manifest && <div className="video-manifest-proof"><LockKeyhole size={16} /><span><strong>{manifest.videoQuality ?? quality} video settings ready</strong><small>{follow ? `v${firstCandidate?.version ?? shot.version} + the blockout take's motion` : lastCandidate ? `v${firstCandidate?.version ?? shot.version} → v${lastCandidate.version}` : `v${firstCandidate?.version ?? shot.version} + natural motion`} · generation has not started</small></span></div>}
       <GenerationPacketProof summary={preflight} />
+      {diagnostics && manifest && <details className="h3-diagnostics" data-testid="h3-diagnostics" data-frames-read={diagnostics.framesRead}>
+        <summary>{describeDiagnostics(diagnostics)}</summary>
+        <p>{diagnostics.coverage}</p>
+        <ul aria-label="H3 packet checks">{diagnostics.checks.map(check => <li key={check.name} data-passed={check.passed}><strong>{check.passed ? '✓' : '✗'} {check.name}</strong><span>{check.detail}</span></li>)}</ul>
+        <small>Read from this computer only: nothing was sent to ComfyUI.</small>
+      </details>}
       {!follow && <div className="adapter-picker" role="radiogroup" aria-label="Video generation engine">{listedEngines.map(adapter => <button type="button" role="radio" aria-checked={selectedAdapter === adapter.id} key={adapter.id} className={selectedAdapter === adapter.id ? 'selected' : ''} onClick={() => { setSelectedAdapter(adapter.id); setPreflight(undefined) }}><i><Film size={17} /></i><span><strong>{adapter.name}</strong><small>{adapter.detail}</small></span><em className={adapter.canDispatch ? 'ready' : 'protected'}>{adapter.canDispatch ? adapter.state : 'Setup'}</em></button>)}</div>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
@@ -1571,6 +1580,72 @@ function FollowPerformancePanel({ plans, destinationId, savedChoice, saving, onD
       <small role="status">{saved ? 'Reopening the shot restores this take and destination. Nothing is queued.' : 'Saves the take and destination only. Nothing is prepared, uploaded or queued.'}</small>
     </div>}
   </div>
+}
+
+/**
+ * V01a · the manual route: export the guide as a folder for a tool Framewright
+ * has no connection to, and import the take it returns against its return ID.
+ * Nothing is uploaded; an imported take is never current or approved by itself.
+ */
+function GuideExchangePanel({ shot, direction, guideRenderJobId, startCandidateId, pinRevision }: { shot: ShotSummary; direction: string; guideRenderJobId?: string; startCandidateId?: string; pinRevision?: number }) {
+  const [exports, setExports] = useState<VideoGuideExportSummary[]>()
+  const [destination, setDestination] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [notice, setNotice] = useState<string>()
+  const refresh = useCallback(() => studioApi.videoGuideExports(shot.id).then(result => setExports(result.exports), reason => setError(reason instanceof Error ? reason.message : 'Could not read the exported guides.')), [shot.id])
+  // A new shot version or a new pin can make an export stale, so either reads the list again.
+  useEffect(() => { void refresh() }, [refresh, shot.version, pinRevision])
+  const exportGuide = async () => {
+    setBusy(true); setError(undefined); setNotice(undefined)
+    try {
+      const made = await studioApi.exportVideoGuide(shot.id, { expectedShotVersion: shot.version, direction, guideRenderJobId, destination: destination.trim() || undefined, firstFrameCandidateId: startCandidateId })
+      setNotice(`Guide exported. Download the folder; return ID ${shortReturnId(made.returnId)}.`)
+      await refresh()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not export the guide.') } finally { setBusy(false) }
+  }
+  const importTake = async (returnId: string, file: File, tool: string, settings: string) => {
+    setBusy(true); setError(undefined); setNotice(undefined)
+    try {
+      const take = await studioApi.importVideoTake(shot.id, returnId, file, tool, settings)
+      setNotice(take.duplicate ? `That file is already attempt ${take.attempt}; nothing new was added.` : `Imported as attempt ${take.attempt}. It is not current and not approved.`)
+      await refresh()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not import the take.') } finally { setBusy(false) }
+  }
+  return <section className="guide-exchange" data-testid="guide-exchange" aria-label="Make this take in another tool">
+    <header><strong>Make this take in another tool</strong><small>Exports the pinned guide, the start frame and cast pictures, the direction, a timing sheet and hashes as a folder. Nothing is uploaded.</small></header>
+    <div className="guide-exchange-export">
+      <label>Outside tool<input aria-label="Outside tool" value={destination} maxLength={200} placeholder="A tool outside Framewright" onChange={event => setDestination(event.target.value)} /></label>
+      <button type="button" className="secondary compact" onClick={() => void exportGuide()} disabled={busy || !direction.trim()}>{busy ? 'Working…' : 'Export guide'}</button>
+    </div>
+    {notice && <p className="guide-exchange-notice" role="status">{notice}</p>}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {exports && exports.length > 0 && <ul className="guide-exports" aria-label="Exported guides">{exports.map(item => <GuideExportRow key={item.returnId} item={item} busy={busy} onImport={importTake} />)}</ul>}
+  </section>
+}
+
+function GuideExportRow({ item, busy, onImport }: { item: VideoGuideExportSummary; busy: boolean; onImport: (returnId: string, file: File, tool: string, settings: string) => Promise<void> }) {
+  const [file, setFile] = useState<File>()
+  const [tool, setTool] = useState(item.destination)
+  const [settings, setSettings] = useState('')
+  const short = shortReturnId(item.returnId)
+  return <li data-testid="guide-export" data-return-id={item.returnId} data-stale={Boolean(item.stale)}>
+    <p><strong>{item.destination}</strong><span>{describeExport(item)}</span><a href={item.downloadUrl} download>Download folder</a></p>
+    {item.stale
+      ? <p className="endpoint-help" role="status"><CircleAlert size={14} />{item.stale}</p>
+      : <div className="guide-import">
+        <input type="file" accept="video/*" aria-label={`Returned take for ${short}`} onChange={event => setFile(event.target.files?.[0])} />
+        <input aria-label={`Tool for ${short}`} value={tool} maxLength={200} onChange={event => setTool(event.target.value)} />
+        <input aria-label={`Settings for ${short}`} value={settings} maxLength={4000} placeholder="Settings you used (recorded as typed, unverified)" onChange={event => setSettings(event.target.value)} />
+        <button type="button" className="secondary compact" disabled={busy || !file} onClick={() => { if (file) void onImport(item.returnId, file, tool, settings) }}>Import take</button>
+      </div>}
+    {item.takes.length > 0 && <ul className="guide-returned" aria-label={`Takes returned for ${short}`}>{item.takes.map(take => <li key={take.id} data-testid="returned-take" data-attempt={take.attempt}>
+      <strong>{describeReturnedTake(take)}</strong>
+      <small>{take.origin}</small>
+      {take.notes.map(note => <small key={note}>{note}</small>)}
+      <video src={take.contentUrl} controls muted preload="metadata" aria-label={`Returned take attempt ${take.attempt}`} />
+    </li>)}</ul>}
+  </li>
 }
 
 /** One destination's plan, or why it cannot follow a performance at all. */
