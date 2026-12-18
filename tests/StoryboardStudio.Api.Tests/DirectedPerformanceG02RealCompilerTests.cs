@@ -148,8 +148,15 @@ public sealed class DirectedPerformanceG02RealCompilerTests(ITestOutputHelper ou
             var view = (await client.GetFromJsonAsync<MotionPackageExportsSummary>($"/api/motion-candidates/{attempt.Id}/motion-packages"))!;
             Assert.True(view.Exportable, view.Unavailable);
             Assert.Equal(("ual1-rigify", "CC0-1.0", "LeftHandIKAlpha"), (view.SkeletonProfile, view.LicenseId, view.WeightCurve));
-            Assert.Equal([("grip", "contact_open", 5L, 8L), ("knock", "gameplay", 7L, 8L), ("release", "contact_close", 11L, 8L)],
-                view.Events.Select(x => (x.Name, x.Kind, x.Numerator, x.Denominator)));
+            // A compiler with animation-sequence assembles the whole plan into one clip that
+            // plays from the performance's frame 0, so the beats sit on the performance's own
+            // times (frames 42, 48 and 60 at 24 fps). Without it the clip is the reach span,
+            // which starts at frame 27, so they sit 27 frames earlier in that clip.
+            output.WriteLine($"candidate: {(attempt.Assembled ? "assembled from the whole plan" : "the contact span only")}");
+            (string, string, long, long)[] events = attempt.Assembled
+                ? [("grip", "contact_open", 7L, 4L), ("knock", "gameplay", 2L, 1L), ("release", "contact_close", 5L, 2L)]
+                : [("grip", "contact_open", 5L, 8L), ("knock", "gameplay", 7L, 8L), ("release", "contact_close", 11L, 8L)];
+            Assert.Equal(events, view.Events.Select(x => (x.Name, x.Kind, x.Numerator, x.Denominator)));
 
             async Task<MotionPackageSummary> Export(Dictionary<string, string> kinds, string label)
             {
