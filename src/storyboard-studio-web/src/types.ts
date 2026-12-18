@@ -142,7 +142,7 @@ export interface AssetSummary { id: string; projectId: string; kind: 'Image' | '
   reviewAnswersAssetId?: string | null; reviewAnswersNote: string }
 export interface AssetCollectionSummary { id: string; projectId: string; name: string; color: string; sortOrder: number; assetCount: number; createdAt: string; updatedAt: string }
 /** Where one asset is actually used, across shots, scenes and clip bindings. */
-export interface AssetUsageSummary { assetId: string; shots: number; scenes: number; clips: number; where: string[] }
+export interface AssetUsageSummary { assetId: string; shots: number; scenes: number; clips: number; where: string[]; performances?: number }
 export interface AssetPlacementSummary { id: string; assetId: string; shotId: string; shotCode: string; shotTitle: string; role: string; createdAt: string }
 export interface AssetGenerationReference { id: string; assetId: string; label: string; detail: string; imageUrl: string; source: 'Shot' | 'Asset' | 'Authority' }
 export interface RevisionGenerationSource { label: string; version: number; description: string; lockedConstraint: string; imageAssetId?: string; imageUrl?: string; visualVariant: number }
@@ -535,6 +535,44 @@ export interface SceneMotionSampleSummary {
 /** Every object in one scene version at one scene time, as the viewport draws it. */
 export interface SceneMotionEvaluationSummary {
   sceneId: string; sceneVersion: number; time: number; instances: SceneMotionSampleSummary[]
+}
+
+/** P02 · one named beat at a whole frame of the performance (frame 0 is scene time 0). */
+export interface PerformanceEventV1 { id: string; name: string; frame: number }
+/** The one clip span a performance holds in this build: the actor's own clip binding, over the whole timeline. */
+export interface PerformanceSpanV1 {
+  id: string; clipAssetId: string; clipName: string; sourceIn: number; sourceOut: number; speed: number; loop: boolean
+  rootMotion: 'Hold' | 'Offset'; motionVersion: number; startFrame: number; endFrame: number
+}
+export type PerformanceEffector = 'RightHand' | 'LeftHand' | 'RightFoot' | 'LeftFoot'
+/** A hand or sole held on a point of another object, in that object's own space (metres), for a frame interval. */
+export interface PerformanceContactV1 {
+  id: string; effector: PerformanceEffector; propInstanceId: string; propAssetId: string | null
+  localTarget: number[]; startFrame: number; endFrame: number; toleranceMm: number
+}
+export interface PerformanceCastV1 { identityMode: string; characterReferenceId: string | null; wardrobeReferenceId: string | null }
+export interface PerformanceLocksV1 { contactWindows: boolean; propAnchors: boolean; camera: boolean; timing: boolean; casting: boolean }
+/** The versioned content of one performance revision ("framewright.performance/1"). */
+export interface ScenePerformancePayloadV1 {
+  schema: string; framesPerSecond: number; durationFrames: number
+  spans: PerformanceSpanV1[]; events: PerformanceEventV1[]; contacts: PerformanceContactV1[]
+  cast: PerformanceCastV1; locks: PerformanceLocksV1; rationale: string
+}
+export interface ScenePerformanceRevisionSummary {
+  revision: number; kind: 'Save' | 'Undo'; origin: string; restoresRevision: number | null
+  changes: string[]; payloadHash: string; sceneVersion: number; createdAt: string
+}
+/**
+ * An actor's performance, or the read-only projection of its clip binding
+ * (source "Clip binding", revision 0) when it has none yet.
+ */
+export interface ScenePerformanceSummary {
+  id: string | null; sceneId: string; instanceId: string; instanceName: string; sceneVersion: number
+  revision: number; source: 'Performance' | 'Clip binding'; readOnly: boolean
+  payload: ScenePerformancePayloadV1; payloadHash: string | null
+  findings: string[]; history: ScenePerformanceRevisionSummary[]
+  /** The revision an undo would restore; null when the head is where the performance starts. */
+  undoRestores?: number | null
 }
 /** What the artist reads about a stored model, measured from the stored bytes. */
 export interface ModelProfileSummary {

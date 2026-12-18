@@ -916,6 +916,89 @@ public sealed record SceneMotionSampleSummary(
 /// <summary>Every object in one scene version at one scene time, as the viewport draws and a capture renders it.</summary>
 public sealed record SceneMotionEvaluationSummary(Guid SceneId, int SceneVersion, double Time, SceneMotionSampleSummary[] Instances);
 
+// P02 · a performance in the scene (docs/goals/directed-performance.md, sections 5 and 7).
+
+/// <summary>
+/// One named beat, at a whole frame of the performance's own timeline (frame 0
+/// is scene time 0). Ids are the artist's stable handles for a beat, so a
+/// rename is not a move.
+/// </summary>
+public sealed record PerformanceEventV1(string Id, string Name, int Frame);
+
+/// <summary>
+/// One span of motion. In this build a performance holds exactly one, and it is
+/// the actor's own clip binding: the same clip, trim, speed, loop, root motion
+/// and motion version, covering the whole timeline. The binding stays the one
+/// source that moves the actor; the span says which binding a revision was
+/// made against.
+/// </summary>
+public sealed record PerformanceSpanV1(
+    string Id, Guid ClipAssetId, string ClipName, double SourceIn, double SourceOut, double Speed, bool Loop,
+    string RootMotion, int MotionVersion, int StartFrame, int EndFrame);
+
+/// <summary>
+/// A hand or sole held on one point of another object in the scene for a frame
+/// interval. <paramref name="LocalTarget"/> is in the prop's own space, in
+/// metres, so moving the prop moves the target with it.
+/// <paramref name="PropAssetId"/> is the model revision the point was chosen
+/// on (null for a stand-in), so re-pinning the prop makes the anchor stale
+/// rather than silently meaning a different point.
+/// </summary>
+public sealed record PerformanceContactV1(
+    string Id, string Effector, Guid PropInstanceId, Guid? PropAssetId, double[] LocalTarget,
+    int StartFrame, int EndFrame, double ToleranceMm);
+
+/// <summary>Who the actor is, kept with the performance so replacing a stand-in with a model keeps it.</summary>
+public sealed record PerformanceCastV1(string IdentityMode, string? CharacterReferenceId, string? WardrobeReferenceId);
+
+/// <summary>
+/// What a later change may not touch. A locked value can change only in a
+/// revision made after the lock was taken off, never in the same save.
+/// The camera lock guards the scene's camera; the rest guard this payload,
+/// and timing and prop anchors also guard the actor's clip and the prop's
+/// model revision in the scene.
+/// </summary>
+public sealed record PerformanceLocksV1(bool ContactWindows, bool PropAnchors, bool Camera, bool Timing, bool Casting);
+
+/// <summary>
+/// The versioned, validated content of one performance revision.
+/// <paramref name="Schema"/> is "framewright.performance/1".
+/// </summary>
+public sealed record ScenePerformancePayloadV1(
+    string Schema, int FramesPerSecond, int DurationFrames,
+    PerformanceSpanV1[] Spans, PerformanceEventV1[] Events, PerformanceContactV1[] Contacts,
+    PerformanceCastV1 Cast, PerformanceLocksV1 Locks, string Rationale);
+
+/// <summary>
+/// One immutable revision. <paramref name="Kind"/> is Save or Undo; an undo
+/// names the revision whose content it restored. <paramref name="Changes"/>
+/// says in plain words what differs from the revision before it.
+/// </summary>
+public sealed record ScenePerformanceRevisionSummary(
+    int Revision, string Kind, string Origin, int? RestoresRevision, string[] Changes, string PayloadHash,
+    int SceneVersion, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// The performance an actor has, or the read-only one-span projection of its
+/// clip binding when it has none yet (<paramref name="Source"/> "Clip binding",
+/// revision 0). <paramref name="Findings"/> lists what no longer agrees with
+/// the scene, such as a re-pinned prop or a changed clip.
+/// <paramref name="UndoRestores"/> is the revision an undo would restore, or
+/// null when the head is where the performance starts.
+/// </summary>
+public sealed record ScenePerformanceSummary(
+    Guid? Id, Guid SceneId, Guid InstanceId, string InstanceName, int SceneVersion,
+    int Revision, string Source, bool ReadOnly,
+    ScenePerformancePayloadV1 Payload, string? PayloadHash,
+    string[] Findings, ScenePerformanceRevisionSummary[] History, int? UndoRestores = null);
+
+/// <summary>Saves a new revision built on <paramref name="ExpectedRevision"/> (0 for the first) of an unchanged scene.</summary>
+public sealed record SaveScenePerformanceRequest(
+    int ExpectedSceneVersion, int ExpectedRevision, string IdempotencyKey, ScenePerformancePayloadV1 Payload);
+
+/// <summary>Restores the content the head revision was built on, as a new revision.</summary>
+public sealed record UndoScenePerformanceRequest(int ExpectedSceneVersion, int ExpectedRevision, string IdempotencyKey);
+
 public sealed record ModelProfileSummary(
     Guid AssetId, string DisplayName, string ContentHash, long Bytes, string ContentUrl,
     string Container, string SpecificationVersion, string Generator,
@@ -2012,7 +2095,7 @@ public sealed record CreateAssetPlacementRequest(Guid ShotId, string Role);
 /// an artist tidying up had no way to tell what was safe to archive.
 /// </summary>
 public sealed record AssetUsageSummary(
-    Guid AssetId, int Shots, int Scenes, int Clips, string[] Where);
+    Guid AssetId, int Shots, int Scenes, int Clips, string[] Where, int Performances = 0);
 
 public sealed record AssetPlacementSummary(Guid Id, Guid AssetId, Guid ShotId, string ShotCode, string ShotTitle, string Role, DateTimeOffset CreatedAt);
 

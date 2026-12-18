@@ -341,6 +341,8 @@ public sealed class StudioRepository(
             await db.MusicCompositionRevisions.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);
             await db.MusicCompositions.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);
             await db.SceneShotBindings.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);
+            await db.ScenePerformanceRevisions.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);
+            await db.ScenePerformances.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);
             await db.SceneAnnotations.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);
             await db.SceneProposals.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);
             await db.SceneBlockoutItems.IgnoreQueryFilters().Where(x => x.ProjectId == projectId).ExecuteDeleteAsync(cancellationToken);

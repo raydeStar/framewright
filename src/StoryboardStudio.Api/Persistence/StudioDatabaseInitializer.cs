@@ -41,6 +41,7 @@ public static class StudioDatabaseInitializer
     private const string StandInJointsMigration = "20261210-stand-in-joint-pose-v30";
     private const string SceneMotionVersionMigration = "20261217-scene-motion-version-v31";
     private const string ShotVideoChoiceMigration = "20261217-shot-video-choice-v32";
+    private const string ScenePerformanceMigration = "20261217-scene-performance-v33";
     private const string VideoGuideExportMigration = "20261217-video-guide-exports-v34";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
@@ -488,6 +489,21 @@ public static class StudioDatabaseInitializer
             }, cancellationToken);
         }
 
+        // V33 adds performances: one per actor, with immutable revisions. A
+        // scene saved before it has none; its clips open as read-only one-span
+        // projections and play exactly as before.
+        if (!await HasMigrationAsync(db, ScenePerformanceMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, ScenePerformanceMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, ScenePerformanceMigration,
+                () => EnsureScenePerformanceTablesAsync(db, cancellationToken), cancellationToken);
+        }
+
+        // V34 adds exported guides and the takes returned against them. Existing shots have none.
         if (!await HasMigrationAsync(db, VideoGuideExportMigration, cancellationToken))
         {
             if (existingDatabase && !migrationBackupCreated)
@@ -658,6 +674,7 @@ public static class StudioDatabaseInitializer
             StandInJointsMigration => "person-stand-ins-store-a-custom-pose-as-a-turn-at-every-joint",
             SceneMotionVersionMigration => "scene-instance-clip-bindings-record-their-scene-motion-version-existing-rows-are-legacy-version-1",
             ShotVideoChoiceMigration => "shot-pins-the-blockout-take-its-video-follows-and-a-destination-profile-existing-shots-have-no-choice",
+            ScenePerformanceMigration => "project-scoped-actor-performances-with-immutable-versioned-revisions-one-per-instance-existing-clips-are-projections",
             VideoGuideExportMigration => "guide-exports-with-return-ids-and-manually-imported-takes-existing-shots-have-none",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
@@ -1702,6 +1719,47 @@ public static class StudioDatabaseInitializer
                 ON "SceneShotBindings" ("SceneId", "CreatedAt");
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_SceneShotBindings_ShotId_ShotVersion"
                 ON "SceneShotBindings" ("ShotId", "ShotVersion");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsureScenePerformanceTablesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "ScenePerformances" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_ScenePerformances" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "Revision" INTEGER NOT NULL,
+                "HeadRevisionId" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformances_SceneId_InstanceId"
+                ON "ScenePerformances" ("SceneId", "InstanceId");
+
+            CREATE TABLE IF NOT EXISTS "ScenePerformanceRevisions" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_ScenePerformanceRevisions" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "PerformanceId" TEXT NOT NULL,
+                "Revision" INTEGER NOT NULL,
+                "ParentRevision" INTEGER NULL,
+                "RestoresRevision" INTEGER NULL,
+                "Kind" TEXT NOT NULL,
+                "Origin" TEXT NOT NULL,
+                "PayloadJson" TEXT NOT NULL,
+                "PayloadHash" TEXT NOT NULL,
+                "SourcePayloadHash" TEXT NULL,
+                "ChangesJson" TEXT NOT NULL,
+                "SceneVersion" INTEGER NOT NULL,
+                "ActorAssetId" TEXT NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformanceRevisions_PerformanceId_Revision"
+                ON "ScenePerformanceRevisions" ("PerformanceId", "Revision");
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformanceRevisions_ProjectId_IdempotencyKey"
+                ON "ScenePerformanceRevisions" ("ProjectId", "IdempotencyKey");
             """, cancellationToken);
     }
 

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Box, Check, Copy, Image, LoaderCircle, Maximize2, MessageCirclePlus, Minimize2, Pause, Play, Plus, Save, Trash2, X } from 'lucide-react'
 import { studioApi } from '../api'
 import SceneLightingControls from './SceneLightingControls'
+import ScenePerformancePanel, { type PerformanceDraft } from './ScenePerformancePanel'
 import ConfirmDialog from './ConfirmDialog'
 import { STAND_IN_KIT, STAND_IN_MAX_SIZE, STAND_IN_MIN_SIZE, createImageCard, createStandIn, resizeStandIn, type StandInKind } from '../sceneStandIns'
 import { JOINT_LABELS, PERSON_JOINTS, PERSON_POSES, poseWords, resolveTurns, turnJoint, type PersonJoint } from '../scenePoses'
@@ -86,6 +87,9 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
 }) {
   const [list, setList] = useState<SceneListItem[]>([])
   const [scene, setScene] = useState<SceneSummary>()
+  // The scene as the server last returned it. A performance follows the saved
+  // clip binding, so its panel reads this rather than the working copy.
+  const [savedScene, setSavedScene] = useState<SceneSummary>()
   const [models, setModels] = useState<AssetSummary[]>([])
   const [selectedId, setSelectedId] = useState<string>()
   // The joint the Pose handle and the joint fields turn on a person stand-in.
@@ -94,7 +98,21 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   // Opening another scene or starting a new one replaces the one on screen.
   // With unsaved edits that used to discard them without a word.
   const [pendingLeave, setPendingLeave] = useState<{ label: string; go: () => void }>()
-  const guardLeave = (label: string, go: () => void) => { if (dirty) setPendingLeave({ label, go }); else go() }
+  // P02: each actor's unsaved performance draft, kept while other objects are
+  // selected, and asked about like unsaved scene changes before this scene goes.
+  const performanceDrafts = useRef(new Map<string, PerformanceDraft>())
+  const [performanceDirty, setPerformanceDirty] = useState(false)
+  const keepPerformanceDraft = useCallback((instanceId: string, entry?: PerformanceDraft) => {
+    if (entry) performanceDrafts.current.set(instanceId, entry); else performanceDrafts.current.delete(instanceId)
+    setPerformanceDirty(performanceDrafts.current.size > 0)
+  }, [])
+  const guardLeave = (label: string, go: () => void) => {
+    if (dirty || performanceDirty) setPendingLeave({ label, go })
+    else go()
+  }
+  // Drafts belong to the scene on screen; whatever replaces it starts with none.
+  const sceneOnScreen = scene?.id
+  useEffect(() => { performanceDrafts.current.clear(); setPerformanceDirty(false) }, [sceneOnScreen])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
@@ -185,7 +203,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
           const first = scenes.find(item => item.id === initialSceneId) ?? scenes[0]
           const opened = await studioApi.scene(first.id)
           if (live && ticket === openSequence.current) {
-            setScene(opened); setDirty(false); await loadDirection(opened.id); await loadProvenance(opened)
+            setScene(opened); setSavedScene(opened); setDirty(false); await loadDirection(opened.id); await loadProvenance(opened)
           }
         }
       } catch (reason) {
@@ -201,7 +219,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
     try {
       const opened = await studioApi.scene(sceneId)
       if (ticket !== openSequence.current) return
-      setScene(opened); setSelectedId(undefined); setDirty(false)
+      setScene(opened); setSavedScene(opened); setSelectedId(undefined); setDirty(false)
       await loadDirection(sceneId)
       await loadProvenance(opened)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'That scene could not be opened.') }
@@ -213,7 +231,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
     try {
       const created = await studioApi.createScene(`Scene ${list.length + 1}`)
       if (ticket !== openSequence.current) return
-      setScene(created); setSelectedId(undefined); setDirty(false)
+      setScene(created); setSavedScene(created); setSelectedId(undefined); setDirty(false)
       // A new scene starts with no notes, proposals, or provenance; keeping the
       // previous scene's would show one scene's direction against another's
       // objects.
@@ -298,6 +316,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
       })
       const editedWhileSaving = editSequence.current !== savedEdit
       setScene(current => editedWhileSaving && current?.id === saved.id ? { ...current, version: saved.version } : saved)
+      setSavedScene(saved)
       setDirty(editedWhileSaving)
       await refreshList()
       onToast(`${saved.name} saved as version ${saved.version}.`)
@@ -380,6 +399,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   }, [proposalSignal, scene, loadDirection])
 
   const selected = useMemo(() => scene?.instances.find(item => item.id === selectedId), [scene, selectedId])
+  const savedActor = savedScene?.id === scene?.id ? savedScene?.instances.find(item => item.id === selectedId) : undefined
   const reference = useMemo(() => references.find(asset => asset.id === referenceId), [references, referenceId])
   // Revisions of one picture share its name, so a picture in a stack says
   // which version it is and whether it is the current one: a cut out and the
@@ -598,7 +618,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
       const ticket = ++openSequence.current
       const built = await studioApi.applySceneBlockout(plan.id, plan.title)
       if (ticket !== openSequence.current) return
-      setScene(built); setSelectedId(undefined); setDirty(false)
+      setScene(built); setSavedScene(built); setSelectedId(undefined); setDirty(false)
       await loadDirection(built.id)
       await loadProvenance(built)
       await loadPlans(referenceId)
@@ -626,8 +646,10 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   if (loading) return <main className="workspace workspace-loading" role="status"><LoaderCircle className="spin" /><p>Opening scenes</p></main>
 
   return <main className={`workspace scene-workspace${directorMode ? ' director-mode' : ''}`} data-testid="scene-workspace">
-    {pendingLeave && <ConfirmDialog title="Discard unsaved scene changes?" confirmLabel="Discard changes" cancelLabel="Keep editing" onCancel={() => setPendingLeave(undefined)} onConfirm={() => { const { go } = pendingLeave; setPendingLeave(undefined); go() }}>
-      <p>{scene?.name ?? 'This scene'} has changes that are not saved. If you {pendingLeave.label} now, they are lost. Keep editing to save them first.</p>
+    {pendingLeave && <ConfirmDialog title={dirty ? 'Discard unsaved scene changes?' : 'Discard the unsaved performance?'} confirmLabel="Discard changes" cancelLabel="Keep editing" onCancel={() => setPendingLeave(undefined)} onConfirm={() => { const { go } = pendingLeave; setPendingLeave(undefined); performanceDrafts.current.clear(); setPerformanceDirty(false); go() }}>
+      <p>{dirty
+        ? `${scene?.name ?? 'This scene'} has changes that are not saved. If you ${pendingLeave.label} now, they are lost. Keep editing to save them first.`
+        : `A performance in ${scene?.name ?? 'this scene'} has changes that are not saved. If you ${pendingLeave.label} now, they are lost. Keep editing to save them first.`}</p>
     </ConfirmDialog>}
     <header className="scene-header">
       <div>
@@ -1005,6 +1027,15 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
                 <p className="model-note">A rigid part needs no skeleton. The pivot is the one point the swing leaves where it is.</p>
               </div>}
             </section>
+
+            {selected?.clip && (savedActor?.clip && savedScene
+              ? <ScenePerformancePanel key={`${scene.id}:${selected.id}`} sceneId={scene.id} sceneVersion={savedScene.version} sceneDirty={dirty}
+                  actor={savedActor} instances={savedScene.instances} references={studio.references} onToast={onToast}
+                  kept={performanceDrafts.current.get(selected.id)} onKeep={keepPerformanceDraft} />
+              : <section data-testid="scene-performance" aria-label="Performance">
+                  <h2>Performance</h2>
+                  <p className="model-note" data-testid="performance-status" role="status">Save the scene first: a performance follows {selected.name}'s clip as the scene saved it.</p>
+                </section>)}
 
             <section data-testid="scene-shot">
               <h2>Shot setup</h2>
