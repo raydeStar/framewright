@@ -176,7 +176,7 @@ test('Muse Video 2 uploads only what the artist approved, polls the stand-in to 
   await expect(panel.getByTestId('video-plan')).toContainText('Scaled from 1920 × 1080 to 1280 × 720')
   const review = dialog.getByRole('button', { name: 'Review what is uploaded' })
   await expect(review).toBeEnabled()
-  const preparedResponse = page.waitForResponse(response => response.url().endsWith(`/api/shots/${hall.shot.id}/muse-video`) && response.request().method() === 'POST')
+  const preparedResponse = page.waitForResponse(response => response.url().endsWith(`/api/shots/${hall.shot.id}/hosted-video/${MUSE}`) && response.request().method() === 'POST')
   await review.click()
   const prepared = await (await preparedResponse).json() as { id: string; manifestHash: string; videoSeed?: number | null }
   expect(prepared.videoSeed ?? null).toBeNull()
@@ -219,9 +219,11 @@ test('Muse Video 2 uploads only what the artist approved, polls the stand-in to 
   // Approve: uploading and creating happen together, and the attempt is followed on the shot.
   await upload.click()
   await expect(dialog).toHaveCount(0)
-  const takes = page.getByTestId('muse-takes')
-  const row = takes.getByTestId('muse-take').first()
+  const takes = page.getByTestId('hosted-takes')
+  const row = takes.getByTestId('hosted-take').first()
   await expect(row).toContainText('Meta: in_progress (video-e2e-1)', { timeout: 30_000 })
+  await expect(row).toHaveAttribute('data-profile-id', MUSE)
+  await expect(row).toContainText('Meta Muse Video 2 · ')
   await expect(row).toHaveAttribute('data-state', 'Running')
   const jobId = await row.getAttribute('data-job-id')
   expect(meta.calls.filter(call => call.method === 'POST' && call.path === '/v1/videos')).toHaveLength(1)
@@ -246,7 +248,7 @@ test('Muse Video 2 uploads only what the artist approved, polls the stand-in to 
   await expect(row).toHaveAttribute('data-state', 'Completed', { timeout: 60_000 })
   await expect(row).toContainText('Ready to review · not current · not approved · Meta: completed (video-e2e-1)')
   await expect(row).toContainText('Meta reported {"video_seconds":5}')
-  const video = row.getByTestId('muse-take-video')
+  const video = row.getByTestId('hosted-take-video')
   await expect(video).toHaveJSProperty('muted', true)
   const editingSrc = await video.getAttribute('src')
   await expect(row.getByRole('link', { name: /original with Meta/ })).toBeVisible()
@@ -276,7 +278,9 @@ test('Muse Video 2 uploads only what the artist approved, polls the stand-in to 
   expect({ current: shotAfter.currentAssetId, approval: shotAfter.approval, version: shotAfter.version, stage: shotAfter.stage })
     .toEqual({ current: shotBefore.currentAssetId, approval: shotBefore.approval, version: shotBefore.version, stage: shotBefore.stage })
   expect(studioAfter.jobs.filter(job => job.adapterId === MUSE).map(job => [job.id, job.state])).toEqual([[jobId, 'Completed']])
-  const saved = await read(await page.request.get(`/api/shots/${hall.shot.id}/muse-takes`)).json() as { takes: TakeRow[] }
+  const saved = await read(await page.request.get(`/api/shots/${hall.shot.id}/hosted-takes`)).json() as { takes: TakeRow[] }
+  // V01b's own route still answers, as an alias for Meta's takes.
+  expect(await read(await page.request.get(`/api/shots/${hall.shot.id}/muse-takes`)).json()).toEqual(saved)
   expect(saved.takes).toHaveLength(1)
   expect(saved.takes[0]).toMatchObject({ jobId, state: 'Completed', remoteVideoId: 'video-e2e-1', remoteStatus: 'completed', stale: false, editingUrl: editingSrc })
   expect(saved.takes[0].originalAssetId).toBeTruthy()
@@ -287,7 +291,7 @@ test('Muse Video 2 uploads only what the artist approved, polls the stand-in to 
   await reopenShot()
   await expect(row).toHaveAttribute('data-job-id', jobId!)
   await expect(row).toHaveAttribute('data-state', 'Completed')
-  await expect(row.getByTestId('muse-take-video')).toHaveAttribute('src', editingSrc!)
+  await expect(row.getByTestId('hosted-take-video')).toHaveAttribute('src', editingSrc!)
   expect(meta.calls.filter(call => call.path === '/v1/videos' || call.path === '/v1/files')).toHaveLength(4)
 
   // The key is in no answer the page or this test read.

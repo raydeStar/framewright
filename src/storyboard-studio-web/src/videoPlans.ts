@@ -111,6 +111,6 @@ export function describeConsent(consent: HostedVideoConsentSummary): string {
 /** V01b · a hosted take's status in one line, in Framewright's words and then the provider's. */
 export function describeHostedTake(take: HostedVideoTakeSummary): string {
   const own = take.state === 'Completed' ? 'Ready to review · not current · not approved' : take.state === 'Failed' ? 'Failed' : take.state === 'Queued' ? 'Waiting to upload' : `${take.progress}%`
-  const remote = take.remoteVideoId ? ` · Meta: ${take.remoteStatus ?? 'sent'} (${take.remoteVideoId})` : ''
+  const remote = take.remoteVideoId ? ` · ${take.provider}: ${take.remoteStatus ?? 'sent'} (${take.remoteVideoId})` : ''
   return `${own}${remote}${take.stale ? ' · the shot changed after it was sent' : ''}`
 }

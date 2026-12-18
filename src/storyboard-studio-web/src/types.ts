@@ -149,7 +149,8 @@ export interface AssetPlacementSummary { id: string; assetId: string; shotId: st
 export interface AssetGenerationReference { id: string; assetId: string; label: string; detail: string; imageUrl: string; source: 'Shot' | 'Asset' | 'Authority' }
 export interface RevisionGenerationSource { label: string; version: number; description: string; lockedConstraint: string; imageAssetId?: string; imageUrl?: string; visualVariant: number }
 export interface AssetGenerationDraft { id: string; padProjectId?: string; paperAspect?: number; name: string; initialPrompt: string; route: 'fast' | 'precision'; underlayAssetId?: string; references: AssetGenerationReference[]; destination?: 'asset' | 'authority'; revisionSource?: RevisionGenerationSource; revisionFamilyId?: string; parentAssetId?: string }
-export interface GenerationAdapterSummary { id: string; name: string; kind: string; state: string; detail: string; canDispatch: boolean; routes: GenerationRoute[]; purposes: GenerationPurpose[] }
+/** `hosted` marks a hosted video destination (V01b): prepared from a reviewed plan, sent only on an upload approval. */
+export interface GenerationAdapterSummary { id: string; name: string; kind: string; state: string; detail: string; canDispatch: boolean; routes: GenerationRoute[]; purposes: GenerationPurpose[]; hosted?: boolean }
 export interface DraftWorkflowSummary { id: string; name: string; mode: string; summary: string; usesComposition: boolean; capabilities: string[]; maxReferenceImages: number }
 export interface GenerationPreflightReference { id: string; name: string; category: string; version: number; hasApprovedImage: boolean; willBindVisually: boolean; detail: string }
 export interface GenerationPreflightCheck { state: 'Pass' | 'Review' | 'Block'; title: string; detail: string }
@@ -382,6 +383,8 @@ export interface HostedVideoTakeSummary {
   remoteVideoId?: string | null; remoteStatus?: string | null; editingAssetId?: string | null; editingUrl?: string | null
   originalAssetId?: string | null; originalUrl?: string | null; estimatedUsdCents: number; actualUsage?: string | null
   stale: boolean; origin: string; createdAt: string; completedAt?: string | null
+  /** Which destination made it: its profile id, its name, and who received the files. */
+  profileId: string; destination: string; provider: string
 }
 export interface ShotHostedVideoTakesSummary { shotId: string; takes: HostedVideoTakeSummary[] }
 /** A resumable exact-frame take being assembled from an accepted scene still. */

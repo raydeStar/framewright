@@ -5,7 +5,7 @@ import { canvasToPngBlob } from '../canvasExport'
 import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
 import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
-import { BLOCKOUT_MOTION_ADAPTER, MUSE_VIDEO_ADAPTER, offersFollow, shotVideoTakes, videoEngines } from '../blockoutMotion'
+import { BLOCKOUT_MOTION_ADAPTER, hostedEngineIds, offersFollow, shotVideoTakes, videoEngines } from '../blockoutMotion'
 import { choiceIsSaved, describeConsent, describeDiagnostics, describeEstimate, describeHostedTake, describeUpload, describeExport, describeGuideTake, describeLostFrames, describePlanGuide, describeReturnedTake, describeSend, initialDestination, planStatusLabel, shortReturnId } from '../videoPlans'
 import BlockoutContract from './BlockoutContract'
 import CameraMoveEndpoints from './CameraMoveEndpoints'
@@ -526,9 +526,11 @@ export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comm
   const [videoPromoting, setVideoPromoting] = useState(false)
   const [endpointBusy, setEndpointBusy] = useState(false)
   const [endpointError, setEndpointError] = useState<string>()
-  // A Meta Muse take is reviewed beside the shot, never as its current video or a take to promote.
-  const videoTakes = useMemo(() => shotVideoTakes(studio.jobs.filter(job => job.shotId === shot.id && job.kind === 'Video' && job.state === 'Completed' && job.outputAssetUrl)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [shot.id, studio.jobs])
-  const hostedSignature = studio.jobs.filter(job => job.shotId === shot.id && job.adapterId === MUSE_VIDEO_ADAPTER).map(job => `${job.id}:${job.state}:${job.progress}:${job.phase}`).join('|')
+  // A hosted take is reviewed beside the shot, never as its current video or a take to promote. The
+  // engines say which are hosted; until they are read, no take is shown as the shot's video.
+  const hostedIds = useMemo(() => engines ? hostedEngineIds(engines) : undefined, [engines])
+  const videoTakes = useMemo(() => hostedIds ? shotVideoTakes(studio.jobs.filter(job => job.shotId === shot.id && job.kind === 'Video' && job.state === 'Completed' && job.outputAssetUrl), hostedIds).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : [], [hostedIds, shot.id, studio.jobs])
+  const hostedSignature = studio.jobs.filter(job => job.shotId === shot.id && job.adapterId && hostedIds?.includes(job.adapterId)).map(job => `${job.id}:${job.state}:${job.progress}:${job.phase}`).join('|')
   const latestVideoTake = videoTakes[0]
   const latestVideoManifest = manifests.find(item => item.id === latestVideoTake?.manifestId)
   const currentVideoUrl = latestVideoTake?.outputAssetUrl
@@ -1447,10 +1449,10 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
       setPlanRefresh(value => value + 1)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the video choice.') } finally { setSavingChoice(false) }
   }
-  // Offered only once the artist turns H3 on, or turns Muse on and saves its key, in Production setup.
+  // Offered only once the artist turns H3 on, or turns a hosted destination on and saves its key, in Production setup.
   const offerFollow = offersFollow(adapters)
-  // V01b · the hosted route: its packet is reviewed as a list of uploads, and approving that list is what sends it.
-  const hosted = follow && activeEngine === MUSE_VIDEO_ADAPTER
+  // V01b · a hosted destination: its packet is reviewed as a list of uploads, and approving that list is what sends it.
+  const hosted = follow && adapters.some(item => item.id === activeEngine && item.hosted === true)
   const listedEngines = videoEngines(adapters, follow)
   const chooseFollow = (next: boolean) => {
     const engines = videoEngines(adapters, next)
@@ -1495,10 +1497,11 @@ function VideoGenerationDialog({ shot, project, motionHint, onSaveEndpoints, onC
   const prepareHosted = async () => {
     setBusy(true); setError(undefined)
     try {
-      const prepared = await studioApi.prepareMuseVideo(shot.id, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, guideRenderJobId: videoPlans?.guide?.renderJobId, planDigest: selectedPlan?.planDigest, takeId })
+      if (!activeEngine) throw new Error('Choose where the video is made.')
+      const prepared = await studioApi.prepareHostedVideo(shot.id, activeEngine, { expectedShotVersion: shot.version, motionBrief: brief, firstFrameCandidateId, guideRenderJobId: videoPlans?.guide?.renderJobId, planDigest: selectedPlan?.planDigest, takeId })
       setManifest(prepared)
       setConsent(await studioApi.hostedConsent(prepared.id))
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the Muse packet.') } finally { setBusy(false) }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the hosted packet.') } finally { setBusy(false) }
   }
   // The approval names this packet's hash and the exact list shown; the server refuses anything else.
   const generateHosted = async () => {
@@ -1594,22 +1597,22 @@ function HostedTakesPanel({ shotId, signature }: { shotId: string; signature: st
   const [error, setError] = useState<string>()
   useEffect(() => {
     let live = true
-    studioApi.museTakes(shotId).then(
+    studioApi.hostedTakes(shotId).then(
       result => { if (live) { setTakes(result.takes); setError(undefined) } },
-      reason => { if (live) setError(reason instanceof Error ? reason.message : 'Could not read the Muse takes.') })
+      reason => { if (live) setError(reason instanceof Error ? reason.message : 'Could not read the hosted takes.') })
     return () => { live = false }
   }, [shotId, signature])
   if (!takes && !error) return null
-  return <section className="hosted-takes" data-testid="muse-takes" aria-labelledby="hosted-takes-title">
-    <header><Film size={16} /><span><strong id="hosted-takes-title">Meta Muse takes</strong><small>Reviewed beside the shot · never its current video</small></span></header>
+  return <section className="hosted-takes" data-testid="hosted-takes" aria-labelledby="hosted-takes-title">
+    <header><Film size={16} /><span><strong id="hosted-takes-title">Hosted takes</strong><small>Reviewed beside the shot · never its current video</small></span></header>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <ul>{takes?.map(take => <li key={take.jobId} data-testid="muse-take" data-state={take.state} data-job-id={take.jobId} data-remote-id={take.remoteVideoId ?? ''} data-stale={take.stale}>
-      <strong>{describeHostedTake(take)}</strong>
+    <ul>{takes?.map(take => <li key={take.jobId} data-testid="hosted-take" data-state={take.state} data-job-id={take.jobId} data-profile-id={take.profileId} data-remote-id={take.remoteVideoId ?? ''} data-stale={take.stale}>
+      <strong>{take.destination} · {describeHostedTake(take)}</strong>
       <small>{take.phase}</small>
-      {(take.state === 'Queued' || take.state === 'Running') && <div className="frame-job-progress" role="progressbar" aria-label="Muse take progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={take.progress}><i style={{ width: `${take.progress}%` }} /></div>}
+      {(take.state === 'Queued' || take.state === 'Running') && <div className="frame-job-progress" role="progressbar" aria-label={`${take.destination} take progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={take.progress}><i style={{ width: `${take.progress}%` }} /></div>}
       {take.error && <p className="form-error">{take.error}</p>}
-      {take.editingUrl && <video src={take.editingUrl} controls muted playsInline preload="metadata" aria-label={`Meta Muse take ${take.remoteVideoId ?? ''}, muted editing copy`} data-testid="muse-take-video" />}
-      <small>Estimated ${(take.estimatedUsdCents / 100).toFixed(2)}{take.actualUsage ? ` · Meta reported ${take.actualUsage}` : ' · no usage reported'}{take.originalUrl && <> · <a href={take.originalUrl} download>original with Meta&apos;s sound</a></>}</small>
+      {take.editingUrl && <video src={take.editingUrl} controls muted playsInline preload="metadata" aria-label={`${take.destination} take ${take.remoteVideoId ?? ''}, muted editing copy`} data-testid="hosted-take-video" />}
+      <small>Estimated ${(take.estimatedUsdCents / 100).toFixed(2)}{take.actualUsage ? ` · ${take.provider} reported ${take.actualUsage}` : ' · no usage reported'}{take.originalUrl && <> · <a href={take.originalUrl} download>original with {take.provider}&apos;s sound</a></>}</small>
     </li>)}</ul>
   </section>
 }

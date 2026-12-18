@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MUSE_VIDEO_ADAPTER, BLOCKOUT_MOTION_ADAPTER, offersFollow, shotVideoTakes, videoEngines } from '../src/blockoutMotion.ts'
+import { BLOCKOUT_MOTION_ADAPTER, hostedEngineIds, offersFollow, shotVideoTakes, videoEngines } from '../src/blockoutMotion.ts'
 import { describeConsent, describeHostedTake, describeUpload, formatBytes } from '../src/videoPlans.ts'
 import type { HostedVideoConsentSummary, HostedVideoTakeSummary } from '../src/types.ts'
+
+// Hosted destinations are known by the flag the server sets, never by id: Muse, and a second one only tests register.
+const MUSE = 'meta-muse-video-2'
+const OTHER = 'test-hosted-video'
 
 const consent = (overrides: Partial<HostedVideoConsentSummary> = {}): HostedVideoConsentSummary => ({
   manifestId: 'm', manifestHash: 'h'.repeat(64), shotCode: 'HALL-010', provider: 'Meta', model: 'muse-video-2.0', endpointHost: 'api.meta.ai',
@@ -18,25 +22,30 @@ const take = (overrides: Partial<HostedVideoTakeSummary> = {}): HostedVideoTakeS
   jobId: 'j', manifestId: 'm', manifestHash: 'h', state: 'Running', progress: 40, phase: 'Meta is making the take', error: null,
   remoteVideoId: 'video-7f3a', remoteStatus: 'in_progress', editingAssetId: null, editingUrl: null, originalAssetId: null, originalUrl: null,
   estimatedUsdCents: 80, actualUsage: null, stale: false, origin: '', createdAt: '2026-12-17T00:00:00Z', completedAt: null,
+  profileId: MUSE, destination: 'Meta Muse Video 2', provider: 'Meta',
   ...overrides,
 })
 
-test('the hosted follow engine is never an ordinary video engine, and only follows', () => {
-  const adapters = [{ id: 'comfyui-h3-video' }, { id: BLOCKOUT_MOTION_ADAPTER }, { id: MUSE_VIDEO_ADAPTER }]
+test('a hosted follow engine is never an ordinary video engine, and only follows, whichever destination it is', () => {
+  const adapters = [{ id: 'comfyui-h3-video' }, { id: BLOCKOUT_MOTION_ADAPTER }, { id: MUSE, hosted: true }, { id: OTHER, hosted: true }]
   assert.deepEqual(videoEngines(adapters, false).map(item => item.id), ['comfyui-h3-video'])
-  assert.deepEqual(videoEngines(adapters, true).map(item => item.id), [BLOCKOUT_MOTION_ADAPTER, MUSE_VIDEO_ADAPTER])
+  assert.deepEqual(videoEngines(adapters, true).map(item => item.id), [BLOCKOUT_MOTION_ADAPTER, MUSE, OTHER])
+  assert.deepEqual(hostedEngineIds(adapters), [MUSE, OTHER])
+  // An id alone does not make an engine hosted.
+  assert.deepEqual(videoEngines([{ id: MUSE }], true), [])
 })
 
-test('follow is offered for H3 switched on, or for Muse only when it can actually send', () => {
+test('follow is offered for H3 switched on, or for a hosted destination only when it can actually send', () => {
   assert.equal(offersFollow([{ id: BLOCKOUT_MOTION_ADAPTER, state: 'Protected', canDispatch: false }]), false)
-  assert.equal(offersFollow([{ id: MUSE_VIDEO_ADAPTER, state: 'PlanningOnly', canDispatch: false }]), false)
-  assert.equal(offersFollow([{ id: MUSE_VIDEO_ADAPTER, state: 'Ready', canDispatch: true }]), true)
+  assert.equal(offersFollow([{ id: MUSE, hosted: true, state: 'PlanningOnly', canDispatch: false }]), false)
+  assert.equal(offersFollow([{ id: MUSE, hosted: true, state: 'Ready', canDispatch: true }]), true)
+  assert.equal(offersFollow([{ id: OTHER, hosted: true, state: 'Ready', canDispatch: true }]), true)
   assert.equal(offersFollow([{ id: BLOCKOUT_MOTION_ADAPTER, state: 'Ready', canDispatch: true }]), true)
 })
 
-test('a Muse take never becomes the shot video the take list promotes', () => {
-  const jobs = [{ id: 'h3', adapterId: BLOCKOUT_MOTION_ADAPTER }, { id: 'muse', adapterId: MUSE_VIDEO_ADAPTER }, { id: 'plain' }]
-  assert.deepEqual(shotVideoTakes(jobs).map(item => item.id), ['h3', 'plain'])
+test('a hosted take never becomes the shot video the take list promotes', () => {
+  const jobs = [{ id: 'h3', adapterId: BLOCKOUT_MOTION_ADAPTER }, { id: 'muse', adapterId: MUSE }, { id: 'other', adapterId: OTHER }, { id: 'plain' }]
+  assert.deepEqual(shotVideoTakes(jobs, [MUSE, OTHER]).map(item => item.id), ['h3', 'plain'])
 })
 
 test('the consent names every file by tag, role, sent name, size and hash, and the estimate with its date', () => {
@@ -51,4 +60,6 @@ test('a hosted take says its own state first and the provider status as given', 
   assert.equal(describeHostedTake(take({ state: 'Queued', remoteVideoId: null })), 'Waiting to upload')
   assert.equal(describeHostedTake(take({ state: 'Completed', remoteStatus: 'completed', stale: true })), 'Ready to review · not current · not approved · Meta: completed (video-7f3a) · the shot changed after it was sent')
   assert.equal(describeHostedTake(take({ state: 'Failed', remoteStatus: 'failed' })), 'Failed · Meta: failed (video-7f3a)')
+  // The provider is the take's own, not Meta's by default.
+  assert.equal(describeHostedTake(take({ profileId: OTHER, destination: 'Test hosted video', provider: 'Test provider' })), '40% · Test provider: in_progress (video-7f3a)')
 })
