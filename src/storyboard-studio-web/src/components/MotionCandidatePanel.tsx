@@ -235,7 +235,9 @@ export default function MotionCandidatePanel({ sceneId, sceneVersion, sceneDirty
             <button type="button" className="icon-button" aria-label={`Remove action ${index + 1}`} disabled={spans.length === 1}
               onClick={() => setSpans(current => current.filter((_, at) => at !== index))}>×</button>
           </div>)}
-          <button type="button" data-testid="motion-add-span" disabled={spans.length >= overview.maxSpans} onClick={addSpan}>Add an action</button>
+          <div className="scene-placement-actions">
+            <button type="button" data-testid="motion-add-span" disabled={spans.length >= overview.maxSpans} onClick={addSpan}>Add an action</button>
+          </div>
           <p className="model-note">Actions that follow each other overlap by a few frames (at most {overview.maxOverlapFrames}) on the same foot. A held hand is never blended across a hand-over.</p>
         </fieldset>
 
