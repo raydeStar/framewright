@@ -51,6 +51,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<VideoTakeImportRecord> VideoTakeImports => Set<VideoTakeImportRecord>();
     public DbSet<ScenePerformanceRecord> ScenePerformances => Set<ScenePerformanceRecord>();
     public DbSet<ScenePerformanceRevisionRecord> ScenePerformanceRevisions => Set<ScenePerformanceRevisionRecord>();
+    public DbSet<MotionCandidateRecord> MotionCandidates => Set<MotionCandidateRecord>();
     public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -160,6 +161,13 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.PerformanceId, x.Revision }).IsUnique();
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<MotionCandidateRecord>().HasKey(x => x.Id);
+        // A delivery, a restart and a decision each move an attempt on from the
+        // version they read, and only one of them can.
+        modelBuilder.Entity<MotionCandidateRecord>().Property(x => x.Version).IsConcurrencyToken();
+        modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => new { x.SceneId, x.InstanceId, x.Number }).IsUnique();
+        modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => x.State);
 
         ApplyProjectScope(modelBuilder);
     }
@@ -218,6 +226,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<VideoTakeImportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ScenePerformanceRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<MotionCandidateRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
     }
 
     /// <summary>
@@ -972,6 +981,71 @@ public sealed class ScenePerformanceRevisionRecord
     public Guid? ActorAssetId { get; set; }
     public required string IdempotencyKey { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// P04 · one owned compiler attempt at a motion candidate for one actor's
+/// held contact. Its identity (the two request ids) and its state are written
+/// before the compiler is started, so a restart reconciles this attempt and
+/// never starts another. The frozen requests, receipts and result stay here,
+/// on the server; the browser is told identifiers and numbers only.
+/// </summary>
+public sealed class MotionCandidateRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    /// <summary>1, 2, 3 for this actor, in the order the artist asked.</summary>
+    public int Number { get; set; }
+    /// <summary>The rejected or refused attempt this one corrects.</summary>
+    public Guid? CorrectionOfId { get; set; }
+    public required string ContactId { get; set; }
+    /// <summary>Queued, Running, Completed, Refused, Failed or Interrupted.</summary>
+    public required string State { get; set; }
+    /// <summary>What it is doing now, in words.</summary>
+    public required string Progress { get; set; }
+    /// <summary>Bumped on every change; the concurrency token.</summary>
+    public int Version { get; set; }
+    public required string RecipeRequestId { get; set; }
+    public required string InteractionRequestId { get; set; }
+    public required string IdempotencyKey { get; set; }
+    /// <summary>The hash of what was asked, so a repeated key with another body is refused.</summary>
+    public required string RequestHash { get; set; }
+    public int SceneVersion { get; set; }
+    public int PerformanceRevision { get; set; }
+    /// <summary>The hash of the scene-derived inputs, recomputed to flag a stale result.</summary>
+    public required string InputsHash { get; set; }
+    public required string LibraryId { get; set; }
+    public required string LibraryName { get; set; }
+    public required string LibrarySha256 { get; set; }
+    /// <summary>The checked plan and its transitions.</summary>
+    public required string PlanJson { get; set; }
+    /// <summary>The frozen inputs and events as the artist sees them.</summary>
+    public required string InputsJson { get; set; }
+    /// <summary>Both compiler requests as frozen, with their local paths. Never sent to a browser.</summary>
+    public required string FrozenJson { get; set; }
+    public string? RecipeReceiptJson { get; set; }
+    public string? ReceiptJson { get; set; }
+    public string? ReceiptSha256 { get; set; }
+    /// <summary>The validated comparison: baseline and candidate contact, events, bones and model.</summary>
+    public string? ResultJson { get; set; }
+    public string? Refusal { get; set; }
+    public string? Failure { get; set; }
+    public Guid? ClipAssetId { get; set; }
+    public string? ClipName { get; set; }
+    public string? ClipContentHash { get; set; }
+    /// <summary>True when a restart found this attempt's finished output and adopted it.</summary>
+    public bool Adopted { get; set; }
+    /// <summary>Pending, Approved or Rejected. Approved and Rejected are final.</summary>
+    public required string Decision { get; set; }
+    public string? DecisionNote { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+    public int? UsedInRevision { get; set; }
+    public string? UseIdempotencyKey { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
 }
 
 /// <summary>
