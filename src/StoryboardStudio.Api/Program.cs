@@ -77,6 +77,7 @@ builder.Services.AddScoped<SceneService>();
 builder.Services.AddScoped<SceneDirectionService>();
 builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
+builder.Services.AddScoped<ScenePerformanceService>();
 builder.Services.AddScoped<SceneShotService>();
 builder.Services.AddScoped<SceneBlockingService>();
 builder.Services.AddScoped<SceneBlockoutRenderService>();
@@ -1000,6 +1001,20 @@ app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-sample
 app.MapGet("/api/scenes/{sceneId:guid}/motion-evaluation", async Task<IResult> (
     Guid sceneId, double? time, SceneMotionService motion, CancellationToken cancellationToken)
     => ToHttpResult(await motion.EvaluateAsync(sceneId, time ?? 0, cancellationToken)));
+// P02: an actor's performance. Reading writes nothing; only an explicit save
+// or undo writes a revision, against the scene version and revision it read.
+app.MapGet("/api/scenes/{sceneId:guid}/performances", async Task<IResult> (
+    Guid sceneId, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.ListAsync(sceneId, cancellationToken)));
+app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance", async Task<IResult> (
+    Guid sceneId, Guid instanceId, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.GetAsync(sceneId, instanceId, cancellationToken)));
+app.MapPut("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance", async Task<IResult> (
+    Guid sceneId, Guid instanceId, SaveScenePerformanceRequest request, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.SaveAsync(sceneId, instanceId, request, ScenePerformanceService.ManualOrigin, cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance/undo", async Task<IResult> (
+    Guid sceneId, Guid instanceId, UndoScenePerformanceRequest request, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.UndoAsync(sceneId, instanceId, request, ScenePerformanceService.ManualOrigin, cancellationToken)));
 app.MapGet("/api/scenes/{sceneId:guid}/blockout", async Task<IResult> (Guid sceneId, SceneBlockoutService blockouts, CancellationToken cancellationToken)
     => ToHttpResult(await blockouts.ForSceneAsync(sceneId, cancellationToken)));
 app.MapGet("/api/webmcp/director/context", async (Guid shotId, int? displayedVersion, bool? archivedPreview, bool? directorMode, string? tool, WebMcpStoryboardService service, CancellationToken cancellationToken)

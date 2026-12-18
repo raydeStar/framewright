@@ -150,6 +150,8 @@ public sealed class PortableProjectImportService(
         var bindingIds = NewIds(package.SceneShotBindings.Select(x => x.Id));
         var compositionIds = NewIds(package.MusicCompositions.Select(x => x.Id));
         var compositionRevisionIds = NewIds(package.MusicCompositionRevisions.Select(x => x.Id));
+        var performanceIds = NewIds(package.ScenePerformances.Select(x => x.Id));
+        var performanceRevisionIds = NewIds(package.ScenePerformanceRevisions.Select(x => x.Id));
 
         var projectName = await AvailableProjectNameAsync(package.Project.Name, cancellationToken);
         var project = package.Project;
@@ -301,6 +303,46 @@ public sealed class PortableProjectImportService(
             row.ProjectId = projectId; row.SceneId = Required(sceneIds, row.SceneId, "scene");
             row.ShotId = Required(shotIds, row.ShotId, "shot"); row.StillAssetId = Required(assetIds, row.StillAssetId, "still asset");
         }
+        // P02: a performance follows its actor, and each revision's payload is
+        // rewritten to this project's ids. The hash it had where it was made is
+        // kept as provenance; the stored hash is recomputed for the new ids.
+        // An actor or prop removed from its scene after a revision named it is no
+        // longer in the package. The reference stays dangling, as it was where it
+        // was made (the performance reports the missing object), on an id of its
+        // own rather than the source project's.
+        var removedInstances = new Dictionary<Guid, Guid>();
+        Guid InstanceOrRemoved(Guid source) => instanceIds.TryGetValue(source, out var mapped) ? mapped
+            : removedInstances.TryGetValue(source, out var fresh) ? fresh : removedInstances[source] = Guid.NewGuid();
+        foreach (var row in package.ScenePerformances)
+        {
+            var sourceId = row.Id; row.Id = Required(performanceIds, sourceId, "scene performance"); row.ProjectId = projectId;
+            row.SceneId = Required(sceneIds, row.SceneId, "scene"); row.InstanceId = InstanceOrRemoved(row.InstanceId);
+            row.HeadRevisionId = Required(performanceRevisionIds, row.HeadRevisionId, "performance head revision");
+        }
+        foreach (var row in package.ScenePerformanceRevisions)
+        {
+            var sourceId = row.Id; row.Id = Required(performanceRevisionIds, sourceId, "performance revision"); row.ProjectId = projectId;
+            row.PerformanceId = Required(performanceIds, row.PerformanceId, "scene performance");
+            row.ActorAssetId = Optional(assetIds, row.ActorAssetId, "performance actor model");
+            // The same shape rules as an ordinary save; a stored payload is already in its normal form.
+            var payload = ScenePerformanceService.Normalize(ScenePerformanceService.Read(row.PayloadJson), out var payloadError)
+                ?? throw new InvalidDataException($"A packaged performance revision cannot be read: {payloadError}");
+            var remapped = payload with
+            {
+                Spans = [.. payload.Spans.Select(span => span with { ClipAssetId = Required(assetIds, span.ClipAssetId, "performance clip") })],
+                Contacts = [.. payload.Contacts.Select(contact => contact with
+                {
+                    PropInstanceId = InstanceOrRemoved(contact.PropInstanceId),
+                    PropAssetId = Optional(assetIds, contact.PropAssetId, "performance prop model"),
+                })],
+            };
+            row.SourcePayloadHash ??= row.PayloadHash;
+            row.PayloadJson = ScenePerformanceService.Serialize(remapped);
+            row.PayloadHash = ScenePerformanceService.Hash(remapped);
+        }
+        if (package.ScenePerformances.Any(performance => !package.ScenePerformanceRevisions.Any(revision =>
+                revision.Id == performance.HeadRevisionId && revision.PerformanceId == performance.Id && revision.Revision == performance.Revision)))
+            throw new InvalidDataException("A packaged performance does not point at its own head revision.");
         foreach (var row in package.MusicCompositions)
         {
             var sourceId = row.Id; row.Id = Required(compositionIds, sourceId, "music composition"); row.ProjectId = projectId;
@@ -339,6 +381,8 @@ public sealed class PortableProjectImportService(
             db.SceneAnnotations.AddRange(package.SceneAnnotations); db.SceneProposals.AddRange(package.SceneProposals);
             db.SceneBlockoutPlans.AddRange(package.SceneBlockoutPlans); db.SceneBlockoutItems.AddRange(package.SceneBlockoutItems);
             db.SceneShotBindings.AddRange(package.SceneShotBindings);
+            db.ScenePerformances.AddRange(package.ScenePerformances);
+            db.ScenePerformanceRevisions.AddRange(package.ScenePerformanceRevisions);
             db.MusicCompositions.AddRange(package.MusicCompositions);
             db.MusicCompositionRevisions.AddRange(package.MusicCompositionRevisions); db.MusicRenders.AddRange(package.MusicRenders);
             db.AuditEvents.Add(new AuditEventRecord
@@ -592,7 +636,8 @@ public sealed class PortableProjectImportService(
             .Concat(package.SceneProposals.Select(x => x.ProjectId)).Concat(package.SceneBlockoutPlans.Select(x => x.ProjectId))
             .Concat(package.SceneBlockoutItems.Select(x => x.ProjectId)).Concat(package.SceneShotBindings.Select(x => x.ProjectId))
             .Concat(package.MusicCompositions.Select(x => x.ProjectId)).Concat(package.MusicCompositionRevisions.Select(x => x.ProjectId))
-            .Concat(package.MusicRenders.Select(x => x.ProjectId));
+            .Concat(package.MusicRenders.Select(x => x.ProjectId))
+            .Concat(package.ScenePerformances.Select(x => x.ProjectId)).Concat(package.ScenePerformanceRevisions.Select(x => x.ProjectId));
         return ids.All(id => id == projectId);
     }
 
@@ -639,7 +684,8 @@ public sealed class PortableProjectImportService(
            && Present(package.AssetPlacements) && Present(package.Scenes) && Present(package.SceneInstances)
            && Present(package.SceneAnnotations) && Present(package.SceneProposals) && Present(package.SceneBlockoutPlans)
            && Present(package.SceneBlockoutItems) && Present(package.SceneShotBindings) && Present(package.MusicCompositions)
-           && Present(package.MusicCompositionRevisions) && Present(package.MusicRenders);
+           && Present(package.MusicCompositionRevisions) && Present(package.MusicRenders)
+           && Present(package.ScenePerformances) && Present(package.ScenePerformanceRevisions);
 
     private static bool Present<T>(T[]? rows) where T : class
         => rows is not null && rows.All(row => row is not null);
@@ -705,6 +751,9 @@ public sealed class PortableProjectImportService(
         public SceneBlockoutPlanRecord[] SceneBlockoutPlans { get; set; } = [];
         public SceneBlockoutItemRecord[] SceneBlockoutItems { get; set; } = [];
         public SceneShotBindingRecord[] SceneShotBindings { get; set; } = [];
+        // A package from before P02 has neither, and imports with none.
+        public ScenePerformanceRecord[] ScenePerformances { get; set; } = [];
+        public ScenePerformanceRevisionRecord[] ScenePerformanceRevisions { get; set; } = [];
         public PortableAssetRecord[] Assets { get; set; } = [];
     }
 

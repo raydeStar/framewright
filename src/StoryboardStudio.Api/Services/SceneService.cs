@@ -183,6 +183,12 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             motionVersions[instance] = version;
         }
 
+        // A performance's locks reach into the scene: a locked camera, a
+        // timing-locked actor's clip and an anchor-locked prop's model stay as
+        // they are until the artist unlocks them in the performance.
+        if (await ScenePerformanceService.SceneSaveViolationAsync(db, scene, request, existing, cancellationToken) is { } locked)
+            return RepositoryResult<SceneSummary>.Invalid(locked);
+
         var now = timeProvider.GetUtcNow();
         var kept = new HashSet<Guid>();
         var order = 0;

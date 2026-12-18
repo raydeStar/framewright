@@ -47,6 +47,8 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<SceneBlockoutPlanRecord> SceneBlockoutPlans => Set<SceneBlockoutPlanRecord>();
     public DbSet<SceneBlockoutItemRecord> SceneBlockoutItems => Set<SceneBlockoutItemRecord>();
     public DbSet<SceneShotBindingRecord> SceneShotBindings => Set<SceneShotBindingRecord>();
+    public DbSet<ScenePerformanceRecord> ScenePerformances => Set<ScenePerformanceRecord>();
+    public DbSet<ScenePerformanceRevisionRecord> ScenePerformanceRevisions => Set<ScenePerformanceRevisionRecord>();
     public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -144,6 +146,13 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<SceneShotBindingRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<SceneShotBindingRecord>().HasIndex(x => new { x.SceneId, x.CreatedAt });
         modelBuilder.Entity<SceneShotBindingRecord>().HasIndex(x => new { x.ShotId, x.ShotVersion }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<ScenePerformanceRecord>().Property(x => x.Revision).IsConcurrencyToken();
+        // One motion source per actor: an instance has at most one performance.
+        modelBuilder.Entity<ScenePerformanceRecord>().HasIndex(x => new { x.SceneId, x.InstanceId }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.PerformanceId, x.Revision }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
 
         ApplyProjectScope(modelBuilder);
     }
@@ -198,6 +207,8 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<SceneBlockoutPlanRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<SceneBlockoutItemRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<SceneShotBindingRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<ScenePerformanceRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
     }
 
     /// <summary>
@@ -904,6 +915,54 @@ public sealed class SceneInstanceRecord
     public double ScaleZ { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// P02 · the performance one actor (scene instance) has. It points at its head
+/// revision; <see cref="Revision"/> is that revision's number and the
+/// concurrency token, so a save built on an older revision is refused.
+/// </summary>
+public sealed class ScenePerformanceRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    public int Revision { get; set; }
+    public Guid HeadRevisionId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// One immutable revision of a performance. Nothing updates a row once it is
+/// written: an undo is a new revision that restores older content.
+/// </summary>
+public sealed class ScenePerformanceRevisionRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid PerformanceId { get; set; }
+    public int Revision { get; set; }
+    /// <summary>The revision an undo of this one restores; null for the first.</summary>
+    public int? ParentRevision { get; set; }
+    /// <summary>For an undo, the revision whose content it restored.</summary>
+    public int? RestoresRevision { get; set; }
+    /// <summary>Save or Undo.</summary>
+    public required string Kind { get; set; }
+    /// <summary>Who asked for it: Manual for the ordinary controls.</summary>
+    public required string Origin { get; set; }
+    /// <summary>The validated <c>framewright.performance/1</c> payload, with this project's ids.</summary>
+    public required string PayloadJson { get; set; }
+    public required string PayloadHash { get; set; }
+    /// <summary>The hash the payload had in the project it was imported from, kept as provenance.</summary>
+    public string? SourcePayloadHash { get; set; }
+    public required string ChangesJson { get; set; }
+    public int SceneVersion { get; set; }
+    /// <summary>The model revision the actor was pinned to when this was saved.</summary>
+    public Guid? ActorAssetId { get; set; }
+    public required string IdempotencyKey { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 /// <summary>

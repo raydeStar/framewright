@@ -203,6 +203,11 @@ public sealed class ProductionExportService(
             .OrderBy(x => x.PlanId).ThenBy(x => x.SortOrder).ToListAsync(cancellationToken);
         var sceneShotBindings = (await db.SceneShotBindings.AsNoTracking().ToListAsync(cancellationToken))
             .OrderBy(x => x.CreatedAt).ToArray();
+        // P02: performances and every immutable revision travel with their scene.
+        var scenePerformances = (await db.ScenePerformances.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToArray();
+        var scenePerformanceRevisions = (await db.ScenePerformanceRevisions.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.PerformanceId).ThenBy(x => x.Revision).ToArray();
         var musicCompositions = (await db.MusicCompositions.AsNoTracking().ToListAsync(cancellationToken))
             .OrderBy(x => x.CreatedAt).ToArray();
         var musicRevisions = (await db.MusicCompositionRevisions.AsNoTracking().ToListAsync(cancellationToken))
@@ -284,6 +289,8 @@ public sealed class ProductionExportService(
             sceneBlockoutPlans,
             sceneBlockoutItems,
             sceneShotBindings,
+            scenePerformances,
+            scenePerformanceRevisions,
             assets = verifiedAssets.Select(x => new PortableAssetRecord(x.Record, x.ArchivePath))
         };
 
