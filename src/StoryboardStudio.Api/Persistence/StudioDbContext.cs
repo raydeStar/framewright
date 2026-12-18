@@ -51,6 +51,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<VideoTakeImportRecord> VideoTakeImports => Set<VideoTakeImportRecord>();
     public DbSet<ScenePerformanceRecord> ScenePerformances => Set<ScenePerformanceRecord>();
     public DbSet<ScenePerformanceRevisionRecord> ScenePerformanceRevisions => Set<ScenePerformanceRevisionRecord>();
+    public DbSet<ScenePerformanceProposalRecord> ScenePerformanceProposals => Set<ScenePerformanceProposalRecord>();
     public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -160,6 +161,11 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.PerformanceId, x.Revision }).IsUnique();
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasKey(x => x.Id);
+        // Applying and rejecting race on the state: whichever lands second is refused.
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().Property(x => x.State).IsConcurrencyToken();
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasIndex(x => new { x.SceneId, x.InstanceId, x.CreatedAtUnixMs });
 
         ApplyProjectScope(modelBuilder);
     }
@@ -218,6 +224,7 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<VideoTakeImportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ScenePerformanceRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
     }
 
     /// <summary>
@@ -972,6 +979,50 @@ public sealed class ScenePerformanceRevisionRecord
     public Guid? ActorAssetId { get; set; }
     public required string IdempotencyKey { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// P05 · a staged change to one actor's performance over one frame range. It
+/// keeps the base it was made on (scene version, revision, payload and its
+/// hash, the state token) beside the proposed payload, so its diff can be read
+/// again and a base that has moved on makes it stale rather than applied over
+/// newer work. Only <see cref="State"/>, the decision and the applied revision
+/// ever change; the payloads never do.
+/// </summary>
+public sealed class ScenePerformanceProposalRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    public int BaseSceneVersion { get; set; }
+    /// <summary>The performance revision it was made on; 0 when the actor had only its clip binding.</summary>
+    public int BaseRevision { get; set; }
+    public required string BasePayloadHash { get; set; }
+    public required string BasePayloadJson { get; set; }
+    public int RangeStart { get; set; }
+    public int RangeEnd { get; set; }
+    /// <summary>The scene time the proposer was looking at, when it said.</summary>
+    public double? ObservedTime { get; set; }
+    /// <summary>The scene camera when it was staged, read by the service rather than told.</summary>
+    public string? CameraJson { get; set; }
+    /// <summary>manual, mcp or webmcp.</summary>
+    public required string Origin { get; set; }
+    /// <summary>Why, in the proposer's words. Untrusted text, shown and never followed.</summary>
+    public required string Rationale { get; set; }
+    public required string PayloadJson { get; set; }
+    public required string PayloadHash { get; set; }
+    /// <summary>The hash the proposed payload had in the project it was imported from, kept as provenance.</summary>
+    public string? SourcePayloadHash { get; set; }
+    /// <summary>Pending, Applied, Rejected or Stale.</summary>
+    public required string State { get; set; }
+    public string? StaleReason { get; set; }
+    public int? AppliedRevision { get; set; }
+    public required string IdempotencyKey { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public long CreatedAtUnixMs { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
 }
 
 /// <summary>

@@ -43,6 +43,8 @@ public static class StudioDatabaseInitializer
     private const string ShotVideoChoiceMigration = "20261217-shot-video-choice-v32";
     private const string ScenePerformanceMigration = "20261217-scene-performance-v33";
     private const string VideoGuideExportMigration = "20261217-video-guide-exports-v34";
+    // v35 and v36 are taken by other directed-performance branches; P05 uses v37.
+    private const string PerformanceProposalMigration = "20261217-performance-proposals-v37";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -514,6 +516,20 @@ public static class StudioDatabaseInitializer
             await RunMigrationAsync(db, VideoGuideExportMigration, () => EnsureVideoGuideExportTablesAsync(db, cancellationToken), cancellationToken);
         }
 
+        // V37 adds performance proposals: staged, actor- and range-bound changes
+        // that write a revision only when the artist applies one. Existing
+        // performances have none and are untouched.
+        if (!await HasMigrationAsync(db, PerformanceProposalMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, PerformanceProposalMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, PerformanceProposalMigration,
+                () => EnsurePerformanceProposalTableAsync(db, cancellationToken), cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -676,6 +692,7 @@ public static class StudioDatabaseInitializer
             ShotVideoChoiceMigration => "shot-pins-the-blockout-take-its-video-follows-and-a-destination-profile-existing-shots-have-no-choice",
             ScenePerformanceMigration => "project-scoped-actor-performances-with-immutable-versioned-revisions-one-per-instance-existing-clips-are-projections",
             VideoGuideExportMigration => "guide-exports-with-return-ids-and-manually-imported-takes-existing-shots-have-none",
+            PerformanceProposalMigration => "project-scoped-actor-and-range-bound-performance-proposals-with-base-state-token-applied-only-through-the-performance-save",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")
@@ -1760,6 +1777,43 @@ public static class StudioDatabaseInitializer
                 ON "ScenePerformanceRevisions" ("PerformanceId", "Revision");
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformanceRevisions_ProjectId_IdempotencyKey"
                 ON "ScenePerformanceRevisions" ("ProjectId", "IdempotencyKey");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsurePerformanceProposalTableAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "ScenePerformanceProposals" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_ScenePerformanceProposals" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "BaseSceneVersion" INTEGER NOT NULL,
+                "BaseRevision" INTEGER NOT NULL,
+                "BasePayloadHash" TEXT NOT NULL,
+                "BasePayloadJson" TEXT NOT NULL,
+                "RangeStart" INTEGER NOT NULL,
+                "RangeEnd" INTEGER NOT NULL,
+                "ObservedTime" REAL NULL,
+                "CameraJson" TEXT NULL,
+                "Origin" TEXT NOT NULL,
+                "Rationale" TEXT NOT NULL,
+                "PayloadJson" TEXT NOT NULL,
+                "PayloadHash" TEXT NOT NULL,
+                "SourcePayloadHash" TEXT NULL,
+                "State" TEXT NOT NULL,
+                "StaleReason" TEXT NULL,
+                "AppliedRevision" INTEGER NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "CreatedAtUnixMs" INTEGER NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                "DecidedAt" TEXT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformanceProposals_ProjectId_IdempotencyKey"
+                ON "ScenePerformanceProposals" ("ProjectId", "IdempotencyKey");
+            CREATE INDEX IF NOT EXISTS "IX_ScenePerformanceProposals_SceneId_InstanceId_CreatedAtUnixMs"
+                ON "ScenePerformanceProposals" ("SceneId", "InstanceId", "CreatedAtUnixMs");
             """, cancellationToken);
     }
 

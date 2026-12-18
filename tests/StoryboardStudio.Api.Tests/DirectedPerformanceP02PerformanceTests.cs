@@ -299,12 +299,14 @@ public sealed class DirectedPerformanceP02PerformanceTests(ITestOutputHelper out
             }
 
             // The database as it was before performances: no tables, and the migration not yet run.
+            // (Nor P05's proposals, which came later and depend on performances.)
             await using (var legacy = new SqliteConnection($"Data Source={Path.Combine(dataRoot, "test.db")};Pooling=False"))
             {
                 await legacy.OpenAsync();
                 await using var downgrade = legacy.CreateCommand();
                 downgrade.CommandText = """
-                    DELETE FROM "SchemaMigrations" WHERE "Id" = '20261217-scene-performance-v33';
+                    DELETE FROM "SchemaMigrations" WHERE "Id" IN ('20261217-scene-performance-v33', '20261217-performance-proposals-v37');
+                    DROP TABLE "ScenePerformanceProposals";
                     DROP TABLE "ScenePerformanceRevisions";
                     DROP TABLE "ScenePerformances";
                     """;

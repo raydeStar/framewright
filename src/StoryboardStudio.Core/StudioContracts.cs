@@ -999,6 +999,76 @@ public sealed record SaveScenePerformanceRequest(
 /// <summary>Restores the content the head revision was built on, as a new revision.</summary>
 public sealed record UndoScenePerformanceRequest(int ExpectedSceneVersion, int ExpectedRevision, string IdempotencyKey);
 
+// P05 · a bounded performance proposal for one actor and one frame range
+// (docs/goals/directed-performance.md, sections 5 and 7).
+
+/// <summary>
+/// The artist stages their own edit as a proposal instead of saving it. It is
+/// bound to the scene version, the revision and the payload hash (the state
+/// token) it was made on, and to a frame range it may change nothing outside.
+/// </summary>
+public sealed record StagePerformanceProposalRequest(
+    int ExpectedSceneVersion, int ExpectedRevision, string ObservedStateToken,
+    int RangeStart, int RangeEnd, string? Rationale, string IdempotencyKey,
+    ScenePerformancePayloadV1 Payload, double? ObservedTime = null);
+
+/// <summary>
+/// One beat an agent proposes to add, move, rename or remove, named by its
+/// stable id. A new id adds a beat and needs a name and a frame.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PerformanceBeatChangeV1(string Id, string? Name = null, int? Frame = null, bool Remove = false);
+
+/// <summary>
+/// One contact an agent proposes to add, retime, re-anchor or remove, named by
+/// its stable id. The prop's model revision is never proposed: it is the one
+/// the scene holds for the prop.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PerformanceContactChangeV1(
+    string Id, string? Effector = null, Guid? PropInstanceId = null, double[]? LocalTarget = null,
+    int? StartFrame = null, int? EndFrame = null, double? ToleranceMm = null, bool Remove = false);
+
+/// <summary>
+/// An agent's bounded change to one actor's performance: beats and contacts
+/// only, by id, inside the range. It cannot carry locks, the cast, the clip or
+/// the timeline length, and it writes no revision.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProposePerformanceChangeRequest(
+    Guid SceneId, Guid InstanceId, int ExpectedSceneVersion, int ExpectedRevision, string ObservedStateToken,
+    int RangeStart, int RangeEnd, string? Rationale, string IdempotencyKey,
+    PerformanceBeatChangeV1[]? Beats = null, PerformanceContactChangeV1[]? Contacts = null, double? ObservedTime = null);
+
+/// <summary>One beat, contact or span a proposal adds, changes or removes, before and after, in the artist's words.</summary>
+public sealed record PerformanceDiffItemV1(string Id, string Label, string Change, string? Before, string? After);
+
+/// <summary>
+/// What a proposal changes against the revision it was made on.
+/// <paramref name="PreservedLocks"/> names each lock the base revision holds
+/// that the proposal leaves held and untouched. <paramref name="UnchangedOutsideRange"/>
+/// says nothing outside the proposal's frame range differs.
+/// </summary>
+public sealed record PerformanceProposalDiffV1(
+    string[] Changes, PerformanceDiffItemV1[] Events, PerformanceDiffItemV1[] Contacts, PerformanceDiffItemV1[] Spans,
+    string[] PreservedLocks, bool UnchangedOutsideRange);
+
+/// <summary>
+/// A staged change to one actor's performance. <paramref name="State"/> is
+/// Pending, Applied, Rejected or Stale; a pending proposal whose scene or
+/// performance has moved on reads as Stale, with <paramref name="StaleReason"/>
+/// saying why, and can no longer be applied. <paramref name="Origin"/> is
+/// manual, mcp or webmcp. <paramref name="AppliedRevision"/> is the revision
+/// applying it wrote.
+/// </summary>
+public sealed record ScenePerformanceProposalSummary(
+    Guid Id, Guid SceneId, Guid InstanceId, string InstanceName,
+    int BaseSceneVersion, int BaseRevision, string BasePayloadHash,
+    int RangeStart, int RangeEnd, double? ObservedTime, SceneCameraSummary? Camera,
+    string Origin, string Rationale, string State, string? StaleReason,
+    ScenePerformancePayloadV1 Payload, string PayloadHash, PerformanceProposalDiffV1 Diff,
+    int? AppliedRevision, DateTimeOffset CreatedAt, DateTimeOffset? DecidedAt);
+
 public sealed record ModelProfileSummary(
     Guid AssetId, string DisplayName, string ContentHash, long Bytes, string ContentUrl,
     string Container, string SpecificationVersion, string Generator,
