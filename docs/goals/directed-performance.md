@@ -3313,6 +3313,51 @@ the 24 hours before the gate, so a long browser run on Wi-Fi can still meet one.
 A wired connection, or keeping the adapter on one band, removes it. The journeys
 do not hide that error, because it can stand for a request the journey needed.
 
+### Merged to main · 19 December 2026
+
+`feat/directed-performance` (`bc29d77`) merged into `main` (`802883f`) as
+`ef46db3`, with no conflicts. Four commits follow it on the merge branch:
+
+- `2f9ff77`: `npm audit fix`, lockfile only. vite 8.4.4 for GHSA-p4f5-76q4-ffq7,
+  a critical advisory published after `main` last passed. It failed `main`'s own
+  audit.
+- `da26a46`: a long scene name no longer pushes the iPad stage off screen
+  (cherry-picked from `dba1bde`).
+- `85b5c6d`: the library's toolbar stays put when the media pool finishes opening.
+- `adc5e0b`: the scene-still journey releases its held picture by removing the
+  route, not by answering it.
+
+The first gate on the merge (`2f9ff77`) failed two iPad journeys. Neither was
+retried; each was traced to its cause:
+
+| Failure | Cause | Fix | Proof |
+| --- | --- | --- | --- |
+| Zip bundle: "selection-ship" not found | Select, search and sort are live while the library loads. The prompts that depend on what it holds ("N models have no thumbnail yet") sat above the toolbar and arrived with the list, so the toolbar dropped 56 px under the finger. The tap on Select landed on the search field | The prompts sit below the toolbar (app) | A new journey holds the list, notes where Select is, lets the list through and checks Select has not moved: fails on both devices before (y 191.6 to 247.6 desktop, 366.6 to 422.6 iPad), passes after; the whole spec 6 of 6 |
+| Image card still: "The rendered still is empty" | The journey held the picture with `page.route` and answered it later. While a route is set, Playwright's WebKit passes every request through its interception, and there the still's multipart picture sometimes arrived empty: the page encoded 14,506 bytes, the server received only the 1,005 bytes of form fields | The journey removes the route before letting the picture through. Removing the last route continues the held request, then turns interception off (Playwright 1.65.2), and the still needs that picture loaded first | Instrumented: `toBlob` 14,506 bytes and no lost context in every run, and 1 of 4 failed with the file part missing. After the fix: 24 of 24 seeded runs on both devices, and the full gate below |
+
+The scene-name change was first suspected for the second failure. It was ruled
+out by testing: with a long-name seed, the old CSS passed and the new CSS failed
+while the canvas never resized.
+
+Final gate on `adc5e0b` (clone `scratchpad\fw-merge`, Windows 11, .NET SDK
+10.0.203, Node 22.15.0, Playwright 1.65.2, port 5180). Log:
+`scratchpad\fw-merge-verify2.log`. The ledger commit after it changes only this
+file.
+
+| Check | Result |
+| --- | --- |
+| `npm audit` (root and web) | 0 vulnerabilities |
+| `npm run check` | pass, 227 of 227 |
+| Release build | 0 warnings, 0 errors |
+| Public release audit | passed |
+| Full backend suite | 771 passed, 2 skipped (the opt-in real-compiler facts), 0 failed |
+| Script checks | restore snapshot, launcher fallback, Docker environment, voice PID ownership: passed |
+| Full browser journeys, both devices | 308 passed, 10 skipped, 0 failed (19.3 min) |
+
+Not covered: nobody has watched an assembled clip, and the artist's human review
+of the motion is still open. The opt-in real-compiler facts are rerun against
+RAC `main` when the compiler pin is updated.
+
 ### P03-P04 · motion candidates
 
 - Add **idle, approach, stop, look, reach, grip, release, step back and pivot** as parameterized action definitions backed by approved source clips or deliberately authored keys. Store source coverage, entry/exit pose, support foot, speed, target and allowed variations. A missing motion shows as unavailable.
