@@ -1,21 +1,399 @@
 # Framewright implementation handoff
 
+## A long scene name no longer pushes the iPad stage off screen (2026-12-19)
+
+- **Defect.** The list of scenes in the scene header is as wide as its longest
+  name. On an iPad in portrait one long name made the header wider than the
+  screen, and the whole scene widened with it: the stage and Save ran past the
+  edge (the stage ended at 977 px on an 834 px screen), and the stage changed
+  size each time Save changed its label between saved, unsaved and saving.
+- **Fix.** The scene workspace is one screen-wide column. The scene name and
+  the scene list shorten to fit; the buttons keep their labels on one line.
+  Desktop is unchanged where the header already fitted.
+- **Why the journeys cared.** Playwright's WebKit 27.2 (Playwright 1.64.1, on
+  Windows) never shows a WebGL canvas again once its size changes after it was
+  first shown, although its drawing buffer still holds the right picture; a
+  bare page with one canvas does the same. An iPad journey that read the stage
+  after such a resize saw an empty stage, depending only on which scene names
+  earlier journeys had left in the shared database.
+- **Proof.** `scenes.spec.ts`, "a long scene name keeps the stage and Save on
+  screen": it failed on iPad before the fix and passes on both projects after.
+
+## One hosted route for any destination (V01b follow-up, 2026-12-18)
+
+- **Contract.** A hosted video destination implements `IHostedVideoDestination`
+  (profile, wording, readiness, tags and prompt, owned video ids, and a session
+  that uploads, submits, polls and fetches) and is registered with
+  `AddHostedVideoDestination<T>()`. `HostedVideoAdapter<T>` is the one runner:
+  approval bound to the reviewed digest, owned jobs saved at each stage,
+  reconnect after a restart without resending, "may have received it" instead
+  of a blind resend, a download size limit, and muted, unpromoted, stale-aware
+  imports.
+- **Routes.** `POST /api/shots/{id}/hosted-video/{profileId}` and
+  `GET /api/shots/{id}/hosted-takes`. `/muse-video` and `/muse-takes` remain for
+  Meta. Packets save under `hostedVideo`; older `museVideo` packets still read.
+- **Meta** is the first destination, off by default, key slot unchanged.
+- **Adding a destination** means a new `IHostedVideoDestination` and a profile,
+  not a new route or panel. `DirectedPerformanceHostedSeamTests` shows a
+  test-only destination through the whole flow with Meta unregistered.
+- **Not proven:** any live hosted call; each real destination needs its terms
+  and the artist's go-ahead.
+
+## Motion packages for game engines (G02, 2026-12-18)
+
+An approved P04 motion candidate can be exported as a
+`framewright.motion-package/1` folder for a game engine. This is separate from
+"Ship to game": `ShippingService` and its `framewright.bundle.v1` shipments are
+unchanged, and a motion package carries no bundle manifest.
+
+**Manual path.** Scene → select the actor → "Game-engine package" (under the
+Motion inspector; it opens on demand). Choose an approved attempt, name the clip
+for the engine, give each free event a kind (gameplay, audio or fx; the
+contact's edges are fixed), and press "Export for a game engine". When the row
+says "Packaged and verified", "Download package" gives `<package_id>.zip`.
+
+**Ownership.** The compiler builds the package: RAC's `motion-package` stage
+(`reference-asset-compiler.motion-package-request.v1` →
+`...motion-package-receipt.v1`) makes the Unreal-target rig and clip FBX, the
+clip GLB, exact events and the contact weight curve from the candidate's own
+receipt. Framewright asks for it through `ICompilerGateway.RunStageAsync`,
+then checks and records it: package-relative paths, sizes and hashes,
+path-free provenance, and the licence evidence. Framewright does not build FBX
+or curves itself.
+
+**Server.** `MotionPackageExportService` with its own runner and signal
+(`MotionPackageExportRunner`, `MotionPackageExportSignal`); table
+`MotionPackageExports` (migration `20261218-motion-package-exports-v38`, with a
+pre-migration backup); routes:
+
+- `GET /api/motion-candidates/{attemptId}/motion-packages`: what can be packaged
+  (or why not), the exact events, and the attempt's packages.
+- `POST /api/motion-candidates/{attemptId}/motion-packages`: `{ clipName, eventKinds, idempotencyKey }`.
+- `GET /api/motion-packages/{exportId}`: one export.
+- `GET /api/motion-packages/{exportId}/download`: the zip (Completed only; every
+  file is re-hashed first).
+
+**Rules.**
+
+- Only an Approved, Completed attempt whose clip asset, stored bytes, candidate
+  file, candidate receipt and licence evidence still hash to the approved values
+  can be exported. The gate is checked on read, on request and again when the job
+  starts.
+- An export is immutable. The same inputs (attempt, clip content, receipt,
+  library, licence evidence, profile, curve, clip name and every event's kind and
+  time) return the same export and the same hashes, and nothing runs. A changed
+  input makes the next revision of that clip id in the project; package ids are
+  `fw-<12 hex of the attempt>-r<revision>`.
+- Framewright records a package only if the receipt answers its own request id,
+  claims no human approval, names the manifest by its hash, and the manifest
+  holds exactly the clip, revision, events, kinds, times, contact and curve asked
+  for, with every file bound, inside the folder, and free of workstation paths or
+  the user name. Anything else is Failed and not recorded.
+- After a restart a Queued export is Interrupted. A Running one is adopted only
+  if its own receipt answers its own request id. Nothing is resubmitted.
+- Exports are project-scoped and are deleted with their project. The browser is
+  told package-relative paths and hashes only.
+
+**Stand-in.** `scripts/e2e-compiler-stub.ps1` answers `motion-package` for the
+browser journey with labelled stand-in FBX text, the candidate GLB and a curve.
+It does not enforce the licence policy.
+
+**Tests.** `DirectedPerformanceG02MotionPackageTests` (7),
+`directed-performance-g02.spec.ts` (desktop and tablet), and the opt-in
+`DirectedPerformanceG02RealCompilerTests`. The opt-in fact needs the P04
+variables plus `FRAMEWRIGHT_G02_PYTHON` (the Python that runs RAC's
+`scripts/anim/motion_package.py verify`); `FRAMEWRIGHT_G02_EVIDENCE` keeps its
+zips and receipts:
+
+```powershell
+$env:FRAMEWRIGHT_P04_RAC_EXECUTABLE = '<scratchpad>\g02-evidence\framewright\tools\rac-g02.cmd'
+$env:FRAMEWRIGHT_P04_RAC_CHECKOUT   = '<scratchpad>\rac-g02'
+$env:FRAMEWRIGHT_P04_BLENDER        = '<Steam>\steamapps\common\Blender\blender.exe'
+$env:FRAMEWRIGHT_P04_LIBRARY        = '<UAL1 Standard>\Godot\AnimationLibrary_Godot_Standard.glb'
+$env:FRAMEWRIGHT_P04_LICENSE        = '<UAL1 Standard>\License.txt'
+$env:FRAMEWRIGHT_G02_PYTHON         = '<Python 3.12>\python.exe'
+dotnet test tests/StoryboardStudio.Api.Tests --filter "FullyQualifiedName~DirectedPerformanceG02RealCompilerTests"
+```
+
+**Requires.** RAC with the `motion-package` stage: `b39f63a` on `feat/directed-performance-g02`, or `c556544` on RAC's `feat/directed-performance`, which also offers `animation-sequence`. Neither is landed or pinned yet. Without the stage the panel says the compiler "has no motion-package stage" and nothing is queued. With `animation-sequence` as well, the packaged clip is the assembled performance, and its events sit on the performance's own times; the opt-in fact asserts both modes exactly.
+
+**Known limits.** No assistant (MCP/WebMCP) tool for the export; one clip per
+package; download only, no "open folder"; the compiler's `package-work` folder
+(Blender export reports) stays beside the package in the data root; no human
+verdict or cooked playtest of the exported motion yet.
+
+## Continuous performance: one assembled clip from the whole plan (P04, 2026-12-18)
+
+- **What changed.** A motion candidate used to compile only the span that
+  held the contact. Used, that clip played from frame 0, so on HALL-010 every
+  beat landed 27 frames early and nothing outside the reach moved. When the
+  compiler offers RAC's `animation-sequence` stage (reading
+  `animation-sequence-request.v1`), an attempt now compiles the whole checked
+  plan into one clip, "Directed performance", which plays from performance
+  frame 0 with every beat on its own frame.
+- **Chain.** The attempt runs three stages:
+  - `animation-recipe` binds every distinct clip of the plan at the
+    performance's rate (not the library's sample rate), with no events;
+  - `animation-sequence` places each span from frame 0, blends each overlap
+    and measures every hand-over;
+  - `interaction-candidate` holds the contact on the assembled clip at
+    `clip_start_frame` 0.
+
+  The sequence request sends each beat in the source seconds of the span that
+  plays it (when spans overlap, the incoming one), `root_driven` when any span
+  declares travel (otherwise `in_place`), and the rig's feet for measuring.
+  All three requests are frozen under the attempt's directory before dispatch.
+- **Plans.** Assembling adds two rules: the plan starts at frame 0 (an Idle
+  can fill the wait), and every span starts on a whole source frame. In both
+  modes no frame may blend three actions. Beats outside the plan are noted,
+  and after the last span the actor holds the plan's last pose.
+- **Validation.** The sequence receipt is checked before the contact is
+  asked for, again at delivery and on adoption after a restart:
+  - schema, operation, version and request id;
+  - the request, input recipe and output recipe hashes;
+  - the rate, with no retiming, and start frame 0;
+  - the total frames, and every span placed;
+  - every beat on its own frame;
+  - the skeleton kept exactly, with no animated non-joints;
+  - the GLB and FBX round trips;
+  - one passed hand-over per pair, and the overall pass;
+  - `human_approved` false.
+
+  A failed check stops the attempt with nothing imported. A compiler refusal
+  is stored in its own words.
+- **Review.** The Motion candidate panel shows each hand-over under the
+  contact numbers, labelled as measured and not reviewed: the pose gap at the
+  blend's start and end, the worst velocity jump beside what the source clips
+  reach on their own and the limit, the feet planted in both and their slide,
+  the root gap and heading, and the verdict. Use binds the assembled clip from
+  frame 0. Approve, reject, one correction and idempotent Use are unchanged. A
+  correction keeps its attempt's mode, and a correction of an assembled
+  attempt is refused (503) when the compiler can no longer assemble.
+- **Without the stage.** The compiler is feature-detected. A compiler without
+  `animation-sequence`, or with one that is unavailable or reads another
+  version, gets the old single-span attempt. The panel says why ("This
+  compiler has no animation-sequence stage, so it cannot assemble the whole
+  plan."), followed by the old note.
+- **Storage.** There is no migration. The new frozen and result fields are
+  optional members of the JSON text columns, and attempts recorded before
+  this change read as the single-span attempts they were.
+- **E2E stand-in.** `scripts/e2e-compiler-stub.ps1` answers
+  `animation-sequence` with fixed plausible numbers from the UAL1 chain
+  proof. `FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE=1` leaves the stage out;
+  `FRAMEWRIGHT_E2E_RAC_REFUSE_SEQUENCE=1` refuses it. The fallback journey
+  `e2e/directed-performance-p04-fallback.spec.ts` is opt-in.
+- **Real compiler.** The opt-in fact
+  `DirectedPerformanceP04RealCompilerTests` (`FRAMEWRIGHT_P04_*`) needs a RAC
+  build with `animation-sequence` (branch
+  `feat/directed-performance-sequence`, from `e778a48`). It now requires a
+  successful Use: the candidate keeps the actor's skeleton fingerprint, and
+  grip, knock and release play on frames 42, 48 and 60. This was the
+  previous entry's "not proven" item; it passed with CC0 UAL1 on Blender 5.3
+  CPU.
+- **Not proven:**
+  - human review of any assembled motion;
+  - `root_driven` travel, and spans that start into their clips, against the
+    real compiler (unit-tested only);
+  - the stand-in's hand-over numbers, which are fixed, not measured.
+
+## Motion candidates from a cleared library (P04, 2026-12-18)
+
+- **Action library.** Nine actions (idle, approach, stop, look, reach, grip,
+  release, step back, pivot), covered by server-side cleared libraries in
+  `Integrations:ReferenceAssetCompiler:MotionLibraries` (clip, in and out
+  points, entry and exit feet, speed, loop, events, library and licence
+  hashes). An action is unavailable, with its reason, when nothing cleared
+  covers it, a hash fails, the rig or rate is unknown or the compiler lacks a
+  stage. The browser never sees a path. Feet, speeds and events are labelled
+  declared, not measured.
+- **Plans.** One to four spans in start order; each pair must overlap by 1 to
+  round(0.5 s × fps) frames. A gap, an exact touch, a long overlap, a nested
+  span or a foot mismatch is refused by pair. The held contact must lie in one
+  anchor span, outside its blends. RAC has no multi-clip assembly, so only the
+  contact span is compiled, and the panel says so.
+- **Owned attempts.** Table `MotionCandidates` (migration
+  `20261217-motion-candidates-v36`, pre-migration backup, project filter).
+  The server freezes both RAC requests under
+  `{dataRoot}/motion-candidates/{id}/`, persists the attempt as Queued, then
+  signals `MotionCandidateRunner`, which runs `animation-recipe` and then
+  `interaction-candidate` through `ICompilerGateway`. Stale versions are 409;
+  a repeated key returns the same attempt, another body under it is 409; a
+  missing compiler or stage is 503 and queues nothing. On startup a Queued
+  attempt becomes Interrupted and a Running one is adopted once, only from
+  its own receipt and output. Nothing is resubmitted automatically.
+- **Validation.** Both receipts are checked (schema, ids, hashes, library and
+  licence, rate, bones, units and axes, contact interval, events on the
+  performance's frames, only the chain changed, model preserved,
+  human_approved false) before the GLB is imported through the
+  content-addressed model import. A compiler refusal is stored with RAC's own
+  reason.
+- **Review.** Approve, or reject with a note; both are final, and the
+  approved clip and receipt never change. One correction per rejected or
+  refused attempt nudges the anchor or the drift tolerance. "Use in
+  performance" writes a new scene version and a new performance revision in
+  one transaction against the versions read, idempotently.
+- **Routes.** `GET /api/motion-library`; `POST .../motion-plan/check`;
+  `GET`/`POST /api/scenes/{sceneId}/instances/{instanceId}/motion-candidates`;
+  `GET /api/motion-candidates/{id}`; `POST .../decision`; `POST .../use`.
+  No MCP or WebMCP tool makes, decides or uses a candidate.
+- **UI.** A Motion candidate panel under the Performance panel in the Motion
+  inspector, opened on demand (it describes the compiler once per opening;
+  doing it on every selection made a P02 tablet race visible).
+- **E2E stand-in.** `scripts/e2e-compiler-stub.ps1` now answers both stages
+  with P03's fixed numbers; `scripts/run-e2e-server.ps1` configures it.
+- Not proven: using a real RAC candidate (the scene refuses its clip: it keys
+  the armature node `Rig` and its rest pose drifts by 2.3e-6; RAC's fix comes
+  first); a used clip's compiled offset (it plays from frame 0); human review.
+
+## Performance proposals for one actor and range (P05, 2026-12-17)
+
+- A **performance proposal** is a staged change to one actor's performance
+  over one frame range, bound to the scene version, the performance revision
+  and that revision's payload hash (the state token) it was read at. Table
+  `ScenePerformanceProposals` (migration `20261217-performance-proposals-v37`,
+  pre-migration backup; v35 and v36 left to other branches), filtered to the
+  active project, unique idempotency key per project. States: Pending,
+  Applied, Rejected, Stale. Origins: `manual`, `mcp`, `webmcp`.
+- `ScenePerformanceProposalService` is the one path for every origin. Staging
+  runs the checks a save makes (`ScenePerformanceService.CheckChangeAsync`,
+  now shared with `SaveAsync`: clip, scene, locks), then refuses a no-op, any
+  lock or unlock, and anything that touches a frame outside the range, named
+  ("Rear foot plant (frame 82 → 90)"). A beat touches its old and new frame;
+  a contact its whole window when what or where it holds changes, only the
+  moved edges when just its window moves; rate, length, span, cast and note
+  touch every frame. Staging writes no revision. The server computes the diff
+  (change lines, beats/contacts/spans before and after, locks held before and
+  after, unchanged outside range) on every read.
+- Apply (`POST /api/performance-proposals/{id}/apply`, artist only) writes
+  one revision through `ScenePerformanceService.SaveAsync` with the proposal's
+  base as the expected revision and key `performance-proposal:{id:N}`; the
+  decision commits in the same transaction. Applying again, or after a lost
+  answer, returns the revision the key owns. A base that moved on is 409 and
+  marks the proposal Stale. Reject writes only the decision; an applied
+  proposal is undone in the panel, not rejected. Neither approves, renders,
+  dispatches nor ships. Revision origin reads `Proposal (manual|mcp|webmcp)`.
+- Routes: `GET /api/webmcp/director/performance-context`,
+  `POST /api/webmcp/performance-proposals` (closed schema, origin webmcp),
+  `GET`/`POST /api/scenes/{sceneId}/instances/{instanceId}/performance/proposals`
+  (list; manual stage of a full payload), apply and reject above. Server MCP:
+  `get_performance_context` (read-only) and `propose_performance_change`
+  (ReadOnly=false, Destructive=false, Idempotent=false; stages only). No tool
+  applies or rejects. A change set names beats and contacts by id (≤16/≤8);
+  a contact's model revision is the one the scene holds for the object.
+- Browser WebMCP: the same two tools (now 14 registered), bound to the open
+  scene, the selected actor and the range in its Performance panel. Refused
+  with `no_scene_open`, `wrong_surface`, `unsaved_scene`, `no_actor_selected`,
+  `unsaved_performance`, `wrong_target` (another actor) and `stale_context`
+  (a revision or token no longer on screen; the server checks again).
+- Performance panel: **Propose instead of saving** (From/To frames, **Fit
+  range to my changes**, an optional why) and **Proposals** for the selected
+  actor (origin, range, why, change lines, before/after, preserved locks,
+  unchanged-outside line, Apply as revision N / Reject; Stale shows its reason
+  and cannot be applied; Apply waits while the panel has unsaved edits).
+  Decided proposals fold under **Decided**. Proposals are server state, so a
+  reload, a restart or a page without WebMCP shows the same list.
+- Working packages carry proposals (both payloads rewritten to the copy's ids,
+  hashes recomputed, `SourcePayloadHash` kept); a package from before P05
+  imports with none. Project deletion deletes them. Asset usage does not count
+  a proposal as a use.
+- Not proven: an actual MCP or WebMCP host (only a JSON-RPC test client and a
+  `document.modelContext` shim), human review of the panel, a physical stylus.
+
+## Meta Muse Video 2 on a mocked protocol (V01b, 2026-12-17)
+
+- Muse is a hosted, paid route behind two switches: `Integrations:Meta:MuseVideoEnabled` (saved with generation settings, off by default) and a Meta key in its own Windows DPAPI slot, `<DataRoot>/credentials/meta.dpapi`, managed by `GET`/`PUT`/`DELETE /api/integrations/meta/credential` (trusted-local, writes need `X-Storyboard-Studio: 1`, only a status is returned). Without both, Muse stays planning only and Prepare is refused.
+- The endpoint is `https://api.meta.ai/` unless configuration says otherwise; plain `http` is allowed only for loopback, and a non-Meta host needs `AllowCustomEndpoint`. Browser journeys point it at a loopback stand-in on `127.0.0.1:5185`.
+- `POST /api/shots/{shotId}/muse-video` freezes a `museVideo` packet (no seed, no H3 tags, no paths; guide, look and cast picture by asset id and SHA-256; a conformed 1280x720 24 fps copy when needed). `GET /api/manifests/{id}/hosted-consent` lists every file, the estimate and the notices; `POST /api/manifests/{id}/hosted-generate` with the manifest hash and consent digest is the only dispatch. The ordinary dispatch route, MCP and WebMCP cannot send a Muse packet.
+- Owned jobs record remote file ids, a submission-started mark and the video id before polling; a restart reconnects, and a submission that started without an id fails instead of being sent again. Takes are probed, archived unchanged, imported as a muted editing copy, listed by `GET /api/shots/{shotId}/muse-takes` as not current and not approved, and never promoted.
+- Migration `20261217-hosted-video-jobs-v35` adds `HostedVideoApprovals`, `HostedProviderFiles` and `HostedVideoRuns`. Working packages carry Muse jobs as history only.
+- Meta's protocol, price and limits are planning assumptions dated 2026-12-17. No live call has been made.
+
+## An actor's performance, saved as revisions (P02, 2026-12-17)
+
+An actor with a clip binding can be given a performance from the scene's Motion inspector: the clip as one span over a frame timeline, named beats, held hand or foot contacts pinned to a prop instance and the model the scene held for it, a cast stored on the performance, and five locks (timing, contact windows, prop anchors, camera, casting). `ScenePerformanceService` owns it: project-scoped `ScenePerformances` (one per scene and actor, pointing at its head) and immutable `ScenePerformanceRevisions` (payload `framewright.performance/1`, SHA-256, parent, restored revision, kind, origin, change lines, scene version, actor model and an idempotency key unique per project), added by migration `20261217-scene-performance-v33` with a backup. Routes: `GET /api/scenes/{id}/performances`, `GET`/`PUT /api/scenes/{id}/instances/{instanceId}/performance` and `POST …/performance/undo`; every write carries the scene version, the performance revision and a key, and a stale one is refused with 409. Undo writes the parent's content as a new revision. A locked value changes only after a revision that unlocks it, and the camera, timing and anchor locks also guard scene saves; an actor whose performance holds a lock cannot be removed. The clip binding is still the only thing that moves the actor: the span must equal it, so playback, capture and blocking are unchanged, and a clip with no performance reads as a read-only projection. Working packages carry both tables (schema 5 unchanged) with remapped IDs, recomputed hashes and the original hash as provenance; a removed actor or prop stays a dangling reference. Not built: playing anything from the performance, more than one span, approvals, a performance revision in shot snapshots, rig fingerprints, viewport picking of the contact point, and WebMCP/Director Mode tools (P05 calls the same service). See the P02 results in `docs/goals/directed-performance.md`.
+
+## Guide export, returned takes and H3 diagnostics (V01a, 2026-12-17)
+
+- **Make this take in another tool** in Generate video exports a shot's guide
+  as a folder for a tool Framewright has no connection to. The folder holds:
+  the guide take byte for byte, the start frame and cast pictures, plain
+  direction with no H3 tags, `timing.csv`, a README and `manifest.json` with
+  every file's SHA-256 under a return ID. Routes:
+  `POST`/`GET /api/shots/{shotId}/video-guide-exports` and
+  `GET /api/video-guide-exports/{returnId}/download`. The zip is rebuilt from
+  the frozen record and is byte-identical on every download. A file whose
+  library copy changed is refused with 409.
+- The take that tool returns is imported against its row:
+  `POST /api/shots/{shotId}/video-guide-exports/{returnId}/takes`, multipart,
+  with the `X-Storyboard-Studio: 1` header. Size, rate, frames and length come
+  from probing the file. The tool and settings are kept as typed and labelled
+  unverified. The same bytes are the same attempt. A take is never current or
+  approved.
+- An export refuses returns (409, the reason shown on its row) once the shot's
+  version changed, the take is gone or failed, its video hash changed, or the
+  shot pins another take. Export again.
+- Migration `20261217-video-guide-exports-v34` adds `VideoGuideExports` and
+  `VideoTakeImports`. Working packages carry both. A copy keeps each export's
+  return ID.
+- Preparing a follow-motion packet accepts `planDigest`, the digest of the H3
+  plan the artist reviewed, and the panel always sends it. A different current
+  plan is refused with 409. Version 4 packets are unchanged:
+  `fixtures/video/hall-010-follow-packet-v4.json` holds HALL-010's packet, and
+  a test compares a freshly prepared one against it.
+- `GET /api/shots/{shotId}/video-manifests/{manifestId}/h3-diagnostics` reads
+  a frozen follow packet offline and returns its checks and the coverage
+  sentence: frames read on H3's grid, inputs at their hashes, tags, and the
+  local workflow file. It includes the hold that would let H3 read the whole
+  guide (four frames for HALL-010), but makes no derivative. The dialog shows
+  it after Review. No provider is asked.
+
+## A pinned guide and read-only video destinations (V01, 2026-12-17)
+
+- A shot can pin the blockout take its video follows: **Save choice** in the
+  follow panel stores the take's job, video asset, content hash, binding, the
+  whole frame range and a destination on the shot (migration
+  `20261217-shot-video-choice-v32`, own revision, never the shot's version).
+  `GET`/`PUT /api/shots/{shotId}/video-choice`; a stale revision is 409, an
+  image-only or unregistered destination, a part of a take or another mode is
+  400, a different video than the one reviewed is 409. Working packages carry
+  the choice and import remaps its IDs.
+- `GET /api/shots/{shotId}/video-plans?expectedShotVersion=&renderJobId=&startCandidateId=&quality=`
+  plans every registered destination from one take, from local data only: it
+  asks no provider anything and saves nothing. Each plan is Ready, Needs
+  decision or Unavailable with a remedy, and says what it sends, what goes as
+  words, native size, delivery conversion, lost frames, exposure, cost and
+  seed. Destinations are `VideoProfileV1`s from adapters implementing
+  `IVideoProfileSource` or registered on their own (`VideoProfiles.cs`): H3
+  follow-motion (local, ready), Meta Muse Video 2 (planning only, no adapter,
+  figures from the goal dated 2026-12-17) and H3 from stills (image-only,
+  refused for follow motion).
+- Which take a plan or a prepared packet follows: the one named, else the
+  pinned one, else (no pin) the newest. A pinned take that is gone or whose
+  video changed is refused, never swapped. Prepare is sent the take on screen
+  (`guideRenderJobId`).
+- In Generate video, following replaces the engine list with a guide picker
+  and destination radios built from the plans. An image-only destination shows
+  its remedy and **Explore from a still**, which turns following off. Preflight
+  still asks the local ComfyUI read-only questions only on Review, Check again
+  and Generate.
+
 ## Follow blockout motion (2026-12-10), and its Max pass (2026-12-11)
 
 - **Follow the animated blockout take (experimental)** in Generate video
   appears only once Production setup's **Follow blockout motion with ComfyUI
   H3 (experimental)** switch is on (off by default, kept when a caller leaves
   it out, locked by an environment setting). Ticked, the dialog reads
-  `GET /api/shots/{shotId}/blockout-motion?startCandidateId=` and says what H3
+  `GET /api/shots/{shotId}/blockout-motion?startCandidateId=` (since V01, the
+  video plans) and says what H3
   would receive: the take (frames, rate, seconds, any 24 fps copy, and how many
   frames H3 actually follows), `<Picture 1>` the start frame, the cast after
   it, and what goes as words only. The end frame, the blockout pair, and the
   fixed-ending confirmation are hidden (the take decides where the shot
-  lands), only the follow-motion engine is listed, and a take H3 cannot follow
+  lands), only the follow-motion engine is listed (since V01, the destinations), and a take H3 cannot follow
   says why and leaves Prepare disabled. Unticking restores everything.
 - `POST /api/shots/{shotId}/blockout-motion` (`BlockoutMotionService`)
   prepares one frozen video packet and sends nothing. It uses the shot's newest
-  finished animated take (M17), refused outside 2-15 s, and a finished start
+  finished animated take (M17; since V01 the named or pinned take comes first), refused outside 2-15 s, and a finished start
   draft as `<Picture 1>`; the grey still is refused. The cast is each framed
   figure's character, then what it wears, then the shot's own references; at
   most three people or wardrobe pictures go as pictures, and every other
@@ -889,7 +1267,7 @@ The UI uses five persistent rail workspaces plus a focused authority workspace:
 - **Shot:** image/sketch canvas, poseable blocking layer, shot inspector, exact authority packet, comments, markup, generation actions.
 - **Scene:** small editable scenes of distinct instances, each pinned to an exact model revision or drawn as explicit stand-in geometry (including a posable person that can be cast as a character, and image cards), with an orbit camera and basic key/ambient lighting. Two instances of one model move independently; placement is numeric or by handles on the selected object, and dragging empty space orbits the camera rather than moving anything. A scene saves as one unit against the version it was read at, so a stale save is refused instead of overwriting newer work. An instance whose model is unavailable draws as a placeholder and keeps its identity, and removing an instance never touches the library asset.
 - **Model generation:** a reference image can be frozen into a model-generation request and queued as durable owned work that survives leaving the screen. The Reference Asset Compiler does the work behind one typed gateway; a missing capability blocks before submission, an uncommissioned route refuses while still reporting what it could do, an interrupted run is reconciled or rerun out loud, a stale source is labelled rather than rejected, and a duplicate delivery produces no second model. Generated models enter the library through the same validated gate imported ones do.
-- **Motion:** a clip is read from a model's own file and bound to a scene object, with that object's own trim, speed, loop, playback position, and root-motion policy, so two characters can share one clip and play it differently. A mismatched skeleton or an impossible trim is refused before anything plays, and root motion reaches the scene exactly once. A rigid part turns about a pivot declared in its own space, with no skeleton. Playback draws; only a save writes.
+- **Motion:** a clip is read from a model's own file and bound to a scene object, with that object's own trim, speed, loop, playback position, and root-motion policy, so two characters can share one clip and play it differently. A mismatched skeleton or an impossible trim is refused before anything plays; a new binding to another model's clip also needs that model's exact skeleton fingerprint, not just matching bone names. Root motion reaches the scene exactly once, under the rules the binding was saved with: a binding made before scene motion plays exactly as it was always drawn, and a new one keeps the pelvis height in the pose while Offset moves the object by the clip's ground travel from its trim-in, turned and scaled once by the object. A moving loop keeps the distance it has covered. Only the artist moves an older binding onto scene motion. The viewport and the server share one formula, checked against golden vectors in `fixtures/motion/`; the scene evaluation endpoint holds a clip's end through a longer shot, while a single-object sample still refuses a time past it. A blocking still places a walking character where its clip has taken it. A rigid part turns about a pivot declared in its own space, with no skeleton. Playback draws; only a save writes.
 - **Rigs:** a model's skeleton, bind data, and skin weights are read from the stored bytes. A rig is called animation-ready only when it matches the one documented humanoid profile and passes every check; a skeleton named anything else is an unknown skeleton, and a static prop simply has no skeleton. A rig can be posed for inspection, which is calculated from the file and stored nowhere.
 - **Blockout from a reference:** an agent can read the reference image the artist has selected into a bounded construction plan: roles, library matches, simple stand-in geometry (including a posed person and an image card citing a project picture), approximate scale, motion intent, a camera, and what it could not see. The plan is bound to the exact reference bytes and builds nothing until the artist approves it, which creates a new scene of placeholders and existing models and starts no generation. Each object keeps the role and plan it came from.
 - **Scene direction:** notes can be pinned to a point on one object, anchored in that object's own space against the exact model revision they were measured on; re-pinning the object to another revision marks the note stale rather than moving it. A browser agent can read which object is selected and stage a change to that one instance, which the artist applies into working state and then saves. Two identical props are two different objects throughout.

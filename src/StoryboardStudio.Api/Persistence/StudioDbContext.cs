@@ -47,6 +47,16 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
     public DbSet<SceneBlockoutPlanRecord> SceneBlockoutPlans => Set<SceneBlockoutPlanRecord>();
     public DbSet<SceneBlockoutItemRecord> SceneBlockoutItems => Set<SceneBlockoutItemRecord>();
     public DbSet<SceneShotBindingRecord> SceneShotBindings => Set<SceneShotBindingRecord>();
+    public DbSet<VideoGuideExportRecord> VideoGuideExports => Set<VideoGuideExportRecord>();
+    public DbSet<VideoTakeImportRecord> VideoTakeImports => Set<VideoTakeImportRecord>();
+    public DbSet<ScenePerformanceRecord> ScenePerformances => Set<ScenePerformanceRecord>();
+    public DbSet<ScenePerformanceRevisionRecord> ScenePerformanceRevisions => Set<ScenePerformanceRevisionRecord>();
+    public DbSet<HostedVideoApprovalRecord> HostedVideoApprovals => Set<HostedVideoApprovalRecord>();
+    public DbSet<HostedProviderFileRecord> HostedProviderFiles => Set<HostedProviderFileRecord>();
+    public DbSet<HostedVideoRunRecord> HostedVideoRuns => Set<HostedVideoRunRecord>();
+    public DbSet<ScenePerformanceProposalRecord> ScenePerformanceProposals => Set<ScenePerformanceProposalRecord>();
+    public DbSet<MotionCandidateRecord> MotionCandidates => Set<MotionCandidateRecord>();
+    public DbSet<MotionPackageExportRecord> MotionPackageExports => Set<MotionPackageExportRecord>();
     public DbSet<SfxReviewRecord> SfxReviews => Set<SfxReviewRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -144,6 +154,44 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<SceneShotBindingRecord>().HasKey(x => x.Id);
         modelBuilder.Entity<SceneShotBindingRecord>().HasIndex(x => new { x.SceneId, x.CreatedAt });
         modelBuilder.Entity<SceneShotBindingRecord>().HasIndex(x => new { x.ShotId, x.ShotVersion }).IsUnique();
+        modelBuilder.Entity<VideoGuideExportRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<VideoGuideExportRecord>().HasIndex(x => new { x.ShotId, x.CreatedAt });
+        modelBuilder.Entity<VideoGuideExportRecord>().HasIndex(x => new { x.ProjectId, x.ReturnId }).IsUnique();
+        modelBuilder.Entity<VideoTakeImportRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<VideoTakeImportRecord>().HasIndex(x => new { x.ExportId, x.ContentHash }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<ScenePerformanceRecord>().Property(x => x.Revision).IsConcurrencyToken();
+        // One motion source per actor: an instance has at most one performance.
+        modelBuilder.Entity<ScenePerformanceRecord>().HasIndex(x => new { x.SceneId, x.InstanceId }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.PerformanceId, x.Revision }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<HostedVideoApprovalRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<HostedVideoApprovalRecord>().HasIndex(x => x.ManifestId);
+        modelBuilder.Entity<HostedProviderFileRecord>().HasKey(x => x.Id);
+        modelBuilder.Entity<HostedProviderFileRecord>().HasIndex(x => new { x.ProjectId, x.Provider, x.CredentialSlotId, x.ContentHash });
+        modelBuilder.Entity<HostedVideoRunRecord>().HasKey(x => x.JobId);
+        modelBuilder.Entity<HostedVideoRunRecord>().HasIndex(x => x.ShotId);
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasKey(x => x.Id);
+        // Applying and rejecting race on the state: whichever lands second is refused.
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().Property(x => x.State).IsConcurrencyToken();
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasIndex(x => new { x.SceneId, x.InstanceId, x.CreatedAtUnixMs });
+        modelBuilder.Entity<MotionCandidateRecord>().HasKey(x => x.Id);
+        // A delivery, a restart and a decision each move an attempt on from the
+        // version they read, and only one of them can.
+        modelBuilder.Entity<MotionCandidateRecord>().Property(x => x.Version).IsConcurrencyToken();
+        modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => new { x.SceneId, x.InstanceId, x.Number }).IsUnique();
+        modelBuilder.Entity<MotionCandidateRecord>().HasIndex(x => x.State);
+        modelBuilder.Entity<MotionPackageExportRecord>().HasKey(x => x.Id);
+        // A delivery and a restart each move an export on from the version they read.
+        modelBuilder.Entity<MotionPackageExportRecord>().Property(x => x.Version).IsConcurrencyToken();
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => new { x.ProjectId, x.IdempotencyKey }).IsUnique();
+        // One clip revision is one export: two exports racing for a revision cannot both have it.
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => new { x.ProjectId, x.ClipId, x.Revision }).IsUnique();
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => x.AttemptId);
+        modelBuilder.Entity<MotionPackageExportRecord>().HasIndex(x => x.State);
 
         ApplyProjectScope(modelBuilder);
     }
@@ -198,6 +246,16 @@ public sealed class StudioDbContext(DbContextOptions<StudioDbContext> options, I
         modelBuilder.Entity<SceneBlockoutPlanRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<SceneBlockoutItemRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
         modelBuilder.Entity<SceneShotBindingRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<VideoGuideExportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<VideoTakeImportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<ScenePerformanceRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<ScenePerformanceRevisionRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<HostedVideoApprovalRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<HostedProviderFileRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<HostedVideoRunRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<ScenePerformanceProposalRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<MotionCandidateRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
+        modelBuilder.Entity<MotionPackageExportRecord>().HasQueryFilter(x => x.ProjectId == ActiveProjectId);
     }
 
     /// <summary>
@@ -317,6 +375,18 @@ public sealed class ShotRecord
     public Guid? VideoLastFrameCandidateId { get; set; }
     public Guid? ProductionVideoJobId { get; set; }
     public Guid? ProductionVideoAssetId { get; set; }
+    // V01: the performance the shot's video follows, pinned, and where it would
+    // be made. Null until the artist saves a choice; Revision guards stale saves.
+    public string? VideoChoiceMode { get; set; }
+    public Guid? VideoGuideJobId { get; set; }
+    public Guid? VideoGuideAssetId { get; set; }
+    public string? VideoGuideContentHash { get; set; }
+    public Guid? VideoGuideBindingId { get; set; }
+    public int? VideoGuideFromFrame { get; set; }
+    public int? VideoGuideToFrame { get; set; }
+    public string? VideoDestinationId { get; set; }
+    public int VideoChoiceRevision { get; set; }
+    public DateTimeOffset? VideoChoiceSavedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
@@ -864,6 +934,12 @@ public sealed class SceneInstanceRecord
     public bool ClipLoop { get; set; }
     /// <summary>How this object's clip moves its root: Hold or Offset, never both.</summary>
     public string? ClipRootMotion { get; set; }
+    /// <summary>
+    /// The scene-motion rules this clip binding plays under. A row written
+    /// before the column existed, and a project package exported before it, is
+    /// version 1 and keeps playing as it was drawn; see SceneMotion.
+    /// </summary>
+    public int ClipMotionVersion { get; set; } = 1;
     /// <summary>A rigid part's declared pivot and swing, for an object with no skeleton.</summary>
     public string? MotionAxis { get; set; }
     public double MotionPivotX { get; set; }
@@ -886,6 +962,220 @@ public sealed class SceneInstanceRecord
     public double ScaleZ { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// P02 · the performance one actor (scene instance) has. It points at its head
+/// revision; <see cref="Revision"/> is that revision's number and the
+/// concurrency token, so a save built on an older revision is refused.
+/// </summary>
+public sealed class ScenePerformanceRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    public int Revision { get; set; }
+    public Guid HeadRevisionId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// One immutable revision of a performance. Nothing updates a row once it is
+/// written: an undo is a new revision that restores older content.
+/// </summary>
+public sealed class ScenePerformanceRevisionRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid PerformanceId { get; set; }
+    public int Revision { get; set; }
+    /// <summary>The revision an undo of this one restores; null for the first.</summary>
+    public int? ParentRevision { get; set; }
+    /// <summary>For an undo, the revision whose content it restored.</summary>
+    public int? RestoresRevision { get; set; }
+    /// <summary>Save or Undo.</summary>
+    public required string Kind { get; set; }
+    /// <summary>Who asked for it: Manual for the ordinary controls.</summary>
+    public required string Origin { get; set; }
+    /// <summary>The validated <c>framewright.performance/1</c> payload, with this project's ids.</summary>
+    public required string PayloadJson { get; set; }
+    public required string PayloadHash { get; set; }
+    /// <summary>The hash the payload had in the project it was imported from, kept as provenance.</summary>
+    public string? SourcePayloadHash { get; set; }
+    public required string ChangesJson { get; set; }
+    public int SceneVersion { get; set; }
+    /// <summary>The model revision the actor was pinned to when this was saved.</summary>
+    public Guid? ActorAssetId { get; set; }
+    public required string IdempotencyKey { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// P05 · a staged change to one actor's performance over one frame range. It
+/// keeps the base it was made on (scene version, revision, payload and its
+/// hash, the state token) beside the proposed payload, so its diff can be read
+/// again and a base that has moved on makes it stale rather than applied over
+/// newer work. Only <see cref="State"/>, the decision and the applied revision
+/// ever change; the payloads never do.
+/// </summary>
+public sealed class ScenePerformanceProposalRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    public int BaseSceneVersion { get; set; }
+    /// <summary>The performance revision it was made on; 0 when the actor had only its clip binding.</summary>
+    public int BaseRevision { get; set; }
+    public required string BasePayloadHash { get; set; }
+    public required string BasePayloadJson { get; set; }
+    public int RangeStart { get; set; }
+    public int RangeEnd { get; set; }
+    /// <summary>The scene time the proposer was looking at, when it said.</summary>
+    public double? ObservedTime { get; set; }
+    /// <summary>The scene camera when it was staged, read by the service rather than told.</summary>
+    public string? CameraJson { get; set; }
+    /// <summary>manual, mcp or webmcp.</summary>
+    public required string Origin { get; set; }
+    /// <summary>Why, in the proposer's words. Untrusted text, shown and never followed.</summary>
+    public required string Rationale { get; set; }
+    public required string PayloadJson { get; set; }
+    public required string PayloadHash { get; set; }
+    /// <summary>The hash the proposed payload had in the project it was imported from, kept as provenance.</summary>
+    public string? SourcePayloadHash { get; set; }
+    /// <summary>Pending, Applied, Rejected or Stale.</summary>
+    public required string State { get; set; }
+    public string? StaleReason { get; set; }
+    public int? AppliedRevision { get; set; }
+    public required string IdempotencyKey { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public long CreatedAtUnixMs { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+}
+
+/// <summary>
+/// P04 · one owned compiler attempt at a motion candidate for one actor's
+/// held contact. Its identity (the two request ids) and its state are written
+/// before the compiler is started, so a restart reconciles this attempt and
+/// never starts another. The frozen requests, receipts and result stay here,
+/// on the server; the browser is told identifiers and numbers only.
+/// </summary>
+/// <summary>
+/// G02 · one export of an approved motion candidate as a game-engine motion
+/// package. Its identity, inputs and frozen request are written before the
+/// compiler starts, so a restart reconciles this export and never starts
+/// another. The package folder, request and receipt stay on this machine; the
+/// browser is told package-relative paths, hashes and words.
+/// </summary>
+public sealed class MotionPackageExportRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    /// <summary>The approved motion candidate this package carries.</summary>
+    public Guid AttemptId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    public int AttemptNumber { get; set; }
+    /// <summary>Queued, Running, Completed, Refused, Failed or Interrupted.</summary>
+    public required string State { get; set; }
+    public required string Progress { get; set; }
+    /// <summary>Bumped on every change; the concurrency token.</summary>
+    public int Version { get; set; }
+    public required string RequestId { get; set; }
+    public required string IdempotencyKey { get; set; }
+    /// <summary>The hash of what was asked, so a repeated key with another body is refused.</summary>
+    public required string RequestHash { get; set; }
+    /// <summary>The hash of every input the package is made from; the same inputs are the same package.</summary>
+    public required string InputsHash { get; set; }
+    public required string PackageId { get; set; }
+    public required string ClipId { get; set; }
+    public required string ClipName { get; set; }
+    /// <summary>The clip's revision: one more than any earlier export of the same clip id in this project.</summary>
+    public int Revision { get; set; }
+    public required string SkeletonProfile { get; set; }
+    public required string LicenseId { get; set; }
+    public required string WeightCurve { get; set; }
+    /// <summary>The events as the package carries them: name, kind and exact time.</summary>
+    public required string EventsJson { get; set; }
+    /// <summary>The approved clip's content hash and the attempt receipt's hash, as they were when this export was asked for.</summary>
+    public required string ClipContentHash { get; set; }
+    public required string AttemptReceiptSha256 { get; set; }
+    /// <summary>The compiler request as frozen, with its local paths. Never sent to a browser.</summary>
+    public required string RequestJson { get; set; }
+    public string? ReceiptJson { get; set; }
+    public string? ReceiptSha256 { get; set; }
+    public string? ManifestSha256 { get; set; }
+    /// <summary>Every file of the verified package, package-relative, with its hash and size.</summary>
+    public string? FilesJson { get; set; }
+    public long Bytes { get; set; }
+    public string? Refusal { get; set; }
+    public string? Failure { get; set; }
+    /// <summary>True when a restart found this export's finished package and adopted it.</summary>
+    public bool Adopted { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+}
+
+public sealed class MotionCandidateRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid SceneId { get; set; }
+    public Guid InstanceId { get; set; }
+    /// <summary>1, 2, 3 for this actor, in the order the artist asked.</summary>
+    public int Number { get; set; }
+    /// <summary>The rejected or refused attempt this one corrects.</summary>
+    public Guid? CorrectionOfId { get; set; }
+    public required string ContactId { get; set; }
+    /// <summary>Queued, Running, Completed, Refused, Failed or Interrupted.</summary>
+    public required string State { get; set; }
+    /// <summary>What it is doing now, in words.</summary>
+    public required string Progress { get; set; }
+    /// <summary>Bumped on every change; the concurrency token.</summary>
+    public int Version { get; set; }
+    public required string RecipeRequestId { get; set; }
+    public required string InteractionRequestId { get; set; }
+    public required string IdempotencyKey { get; set; }
+    /// <summary>The hash of what was asked, so a repeated key with another body is refused.</summary>
+    public required string RequestHash { get; set; }
+    public int SceneVersion { get; set; }
+    public int PerformanceRevision { get; set; }
+    /// <summary>The hash of the scene-derived inputs, recomputed to flag a stale result.</summary>
+    public required string InputsHash { get; set; }
+    public required string LibraryId { get; set; }
+    public required string LibraryName { get; set; }
+    public required string LibrarySha256 { get; set; }
+    /// <summary>The checked plan and its transitions.</summary>
+    public required string PlanJson { get; set; }
+    /// <summary>The frozen inputs and events as the artist sees them.</summary>
+    public required string InputsJson { get; set; }
+    /// <summary>Both compiler requests as frozen, with their local paths. Never sent to a browser.</summary>
+    public required string FrozenJson { get; set; }
+    public string? RecipeReceiptJson { get; set; }
+    public string? ReceiptJson { get; set; }
+    public string? ReceiptSha256 { get; set; }
+    /// <summary>The validated comparison: baseline and candidate contact, events, bones and model.</summary>
+    public string? ResultJson { get; set; }
+    public string? Refusal { get; set; }
+    public string? Failure { get; set; }
+    public Guid? ClipAssetId { get; set; }
+    public string? ClipName { get; set; }
+    public string? ClipContentHash { get; set; }
+    /// <summary>True when a restart found this attempt's finished output and adopted it.</summary>
+    public bool Adopted { get; set; }
+    /// <summary>Pending, Approved or Rejected. Approved and Rejected are final.</summary>
+    public required string Decision { get; set; }
+    public string? DecisionNote { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+    public int? UsedInRevision { get; set; }
+    public string? UseIdempotencyKey { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
 }
 
 /// <summary>
@@ -1095,4 +1385,118 @@ public sealed class MusicRenderRecord
     public required string SettingsJson { get; set; }
     public required string ArtifactManifestJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// V01a · a guide exported for a tool Framewright has no connection to. Its id
+/// is the return ID an imported take must name. The folder is rebuilt from
+/// these frozen facts and the content store, so it is the same bytes every time.
+/// </summary>
+public sealed class VideoGuideExportRecord
+{
+    public Guid Id { get; set; }
+    /// <summary>The ID printed in the folder. It survives a project copy, which gives the row a new <see cref="Id"/>.</summary>
+    public Guid ReturnId { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public required string ShotCode { get; set; }
+    public int ShotVersion { get; set; }
+    public Guid GuideJobId { get; set; }
+    public Guid GuideAssetId { get; set; }
+    public required string GuideContentHash { get; set; }
+    public Guid GuideBindingId { get; set; }
+    public int FramesPerSecond { get; set; }
+    public int FrameCount { get; set; }
+    public required string Destination { get; set; }
+    public required string Direction { get; set; }
+    /// <summary>The ordered files: path, role, asset, hash and size.</summary>
+    public required string FilesJson { get; set; }
+    public required string ManifestJson { get; set; }
+    public required string ManifestHash { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// V01a · a take made outside Framewright and returned against an export. Its
+/// tool and settings are what the artist typed, never verified; its picture
+/// facts are what the probe read. An import is never current or approved by itself.
+/// </summary>
+public sealed class VideoTakeImportRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public Guid ExportId { get; set; }
+    public Guid AssetId { get; set; }
+    public required string ContentHash { get; set; }
+    public int Attempt { get; set; }
+    public required string Tool { get; set; }
+    public required string Settings { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public double FramesPerSecond { get; set; }
+    public long FrameCount { get; set; }
+    public double DurationSeconds { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// V01b · the artist's approval to upload one frozen hosted packet and start
+/// its job: bound to the manifest hash and to the consent view they saw. It is
+/// consumed by exactly one job; a new attempt needs a new approval.
+/// </summary>
+public sealed class HostedVideoApprovalRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public Guid ManifestId { get; set; }
+    public string ManifestHash { get; set; } = "";
+    public string AdapterId { get; set; } = "";
+    public string ConsentDigest { get; set; } = "";
+    public string FilesJson { get; set; } = "[]";
+    public int EstimatedUsdCents { get; set; }
+    public Guid? JobId { get; set; }
+    public DateTimeOffset ApprovedAt { get; set; }
+}
+
+/// <summary>
+/// V01b · a file Framewright uploaded to a hosted provider: its remote id,
+/// bound to this project, this provider and the credential slot that uploaded
+/// it, so it is never reused for another project or account.
+/// </summary>
+public sealed class HostedProviderFileRecord
+{
+    public Guid Id { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ManifestId { get; set; }
+    public Guid JobId { get; set; }
+    public string Provider { get; set; } = "";
+    public string CredentialSlotId { get; set; } = "";
+    public string Role { get; set; } = "";
+    public Guid AssetId { get; set; }
+    public string ContentHash { get; set; } = "";
+    public string RemoteFileId { get; set; } = "";
+    public DateTimeOffset UploadedAt { get; set; }
+}
+
+/// <summary>
+/// V01b · what one hosted job has done at the provider: when submission began,
+/// the remote id and status as the provider gave them, actual usage kept apart
+/// from the estimate, and the archived original beside the editing copy.
+/// </summary>
+public sealed class HostedVideoRunRecord
+{
+    public Guid JobId { get; set; }
+    public Guid ProjectId { get; set; }
+    public Guid ShotId { get; set; }
+    public Guid ManifestId { get; set; }
+    public string Provider { get; set; } = "";
+    public DateTimeOffset? SubmissionStartedAt { get; set; }
+    public string? RemoteVideoId { get; set; }
+    public string? RemoteStatus { get; set; }
+    public string? ActualUsageJson { get; set; }
+    public Guid? OriginalAssetId { get; set; }
+    public Guid? EditingAssetId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }

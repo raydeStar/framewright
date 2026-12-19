@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
-import { BadgeCheck, Blocks, Bot, Check, CircleAlert, Download, LoaderCircle, LockKeyhole, PlugZap, RefreshCw, Sparkles, Unplug, WandSparkles, X } from 'lucide-react'
+import { BadgeCheck, Blocks, Bot, Check, CircleAlert, Clapperboard, Download, LoaderCircle, LockKeyhole, PlugZap, RefreshCw, Sparkles, Unplug, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { DELIVERY_PRESETS } from '../projectFormats'
 import type { BackupStatus, ComfyUiConnectionTest, ComfyUiWorkflowReadiness, CredentialStatus, GenerationSetup, IntegrationSummary, PairingStatusSummary, ProjectSummary, RuntimeReadinessSummary } from '../types'
@@ -104,6 +104,7 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
   const [newAngleEnabled, setNewAngleEnabled] = useState(false)
   const [blockoutMotionEnabled, setBlockoutMotionEnabled] = useState(false)
   const [codexOneClick, setCodexOneClick] = useState(false)
+  const [museEnabled, setMuseEnabled] = useState(false)
   const [loadError, setLoadError] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string>()
@@ -115,15 +116,16 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
     setSetup(next)
     setEndpoint(next.comfyUi.endpoint); setImagesEnabled(next.comfyUi.imagesEnabled); setVideoEnabled(next.comfyUi.videoEnabled); setCutoutEnabled(next.comfyUi.cutoutEnabled); setNewAngleEnabled(next.comfyUi.newAngleEnabled); setBlockoutMotionEnabled(next.comfyUi.blockoutMotionEnabled)
     setCodexOneClick(next.codex.oneClickImages)
+    setMuseEnabled(next.meta?.museVideoEnabled ?? false)
   }
   useEffect(() => { studioApi.generationSetup().then(adopt).catch(reason => setLoadError(reason instanceof Error ? reason.message : 'Could not read the generation settings.')) }, [])
 
-  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || newAngleEnabled !== setup!.comfyUi.newAngleEnabled || blockoutMotionEnabled !== setup!.comfyUi.blockoutMotionEnabled || codexOneClick !== setup!.codex.oneClickImages)
+  const dirty = Boolean(setup) && (endpoint.trim() !== setup!.comfyUi.endpoint || imagesEnabled !== setup!.comfyUi.imagesEnabled || videoEnabled !== setup!.comfyUi.videoEnabled || cutoutEnabled !== setup!.comfyUi.cutoutEnabled || newAngleEnabled !== setup!.comfyUi.newAngleEnabled || blockoutMotionEnabled !== setup!.comfyUi.blockoutMotionEnabled || codexOneClick !== setup!.codex.oneClickImages || museEnabled !== (setup!.meta?.museVideoEnabled ?? false))
   const editable = Boolean(setup?.canManageHere)
   const save = async () => {
     setSaving(true); setSaveError(undefined); setSaved(false)
     try {
-      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, comfyUiNewAngleEnabled: newAngleEnabled, comfyUiBlockoutMotionEnabled: blockoutMotionEnabled, codexOneClickImages: codexOneClick }))
+      adopt(await studioApi.saveGenerationSetup({ comfyUiEndpoint: endpoint.trim(), comfyUiImagesEnabled: imagesEnabled, comfyUiVideoEnabled: videoEnabled, comfyUiCutoutEnabled: cutoutEnabled, comfyUiNewAngleEnabled: newAngleEnabled, comfyUiBlockoutMotionEnabled: blockoutMotionEnabled, codexOneClickImages: codexOneClick, ...(setup?.meta ? { metaMuseVideoEnabled: museEnabled } : {}) }))
       setSaved(true); onChanged()
     } catch (reason) { setSaveError(reason instanceof Error ? reason.message : 'Could not save the generation settings.') }
     finally { setSaving(false) }
@@ -168,10 +170,55 @@ function GenerationSettings({ comfyUi, codex, onChanged }: { comfyUi?: Integrati
         {lockedNote(setup?.codex.locked, 'oneClickImages')}
       </div>
     </IntegrationCard>}
+    {setup?.meta && <MetaMuseCard enabled={museEnabled} editable={editable} locked={isLocked(setup.meta.locked, 'museVideoEnabled')} lockedNote={lockedNote(setup.meta.locked, 'museVideoEnabled')} onToggle={value => { setMuseEnabled(value); setSaved(false) }} onCredentialChanged={onChanged} />}
     {setup && !editable && <p className="setting-readonly"><LockKeyhole size={14} />These switches can only be changed on the workstation itself, not from a paired tablet.</p>}
     {setup && editable && <div className="settings-save-row"><span className={dirty ? 'dirty' : ''}>{dirty ? 'Unsaved generation changes' : saved ? 'Generation settings saved' : 'Nothing is sent until you press Generate'}</span><button className="primary compact" disabled={saving || !dirty} onClick={() => void save()}>{saving ? 'Saving…' : 'Save generation settings'}</button></div>}
     {saveError && <p className="form-error" role="alert"><CircleAlert size={15} />{saveError}</p>}
   </div>
+}
+
+/**
+ * V01b · the hosted Meta Muse Video 2 route. Two separate gates: the switch,
+ * saved with the other generation settings, and a key in its own encrypted
+ * slot. Only the key's status ever reaches this page. Even with both, nothing
+ * is uploaded until the artist approves the exact files for one attempt.
+ */
+function MetaMuseCard({ enabled, editable, locked, lockedNote, onToggle, onCredentialChanged }: { enabled: boolean; editable: boolean; locked: boolean; lockedNote: ReactNode; onToggle: (value: boolean) => void; onCredentialChanged: () => void }) {
+  const [credential, setCredential] = useState<CredentialStatus>()
+  const [apiKey, setApiKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  useEffect(() => { void studioApi.metaCredentialStatus().then(setCredential).catch(() => undefined) }, [])
+  const change = async (work: () => Promise<CredentialStatus>, fallback: string) => {
+    setBusy(true); setError(undefined)
+    try { setCredential(await work()); setApiKey(''); onCredentialChanged() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : fallback) }
+    finally { setBusy(false) }
+  }
+  const configured = Boolean(credential?.isConfigured)
+  const headline = !enabled ? 'Off · planning only' : !configured ? 'Switched on · needs a key' : 'Ready · nothing is uploaded without your approval'
+  return <article className={`integration-card meta-muse-card state-${enabled && configured ? 'ready' : 'off'}`} data-testid="meta-muse-setup">
+    <div className="integration-icon"><Clapperboard /></div>
+    <div className="integration-copy">
+      <div><h3>Meta Muse Video 2<em className="preview-tag">Hosted</em></h3><span>{enabled && configured ? <Check size={15} /> : <Unplug size={15} />}{headline}</span></div>
+      <p>Edits the shot&apos;s blockout take into a styled video on Meta&apos;s servers, from the start frame and up to one cast picture. Each attempt uploads those files to Meta, who store them; the take comes back muted for editing, beside the shot and never as its current video.</p>
+      <div className="generation-setting-controls">
+        <Toggle label="Edit blockout takes with Meta Muse Video 2 (hosted)" detail="Adds Meta Muse Video 2 as a destination for Follow the animated blockout take. About $0.80 an attempt (a planning assumption dated 2026-12-17). Save the generation settings to apply." checked={enabled} disabled={!editable || locked} onChange={onToggle} />
+        {lockedNote}
+        {credential?.canManageHere
+          ? <div className="credential-controls" data-testid="meta-credential">
+            <label>Meta key<input type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={configured ? 'Replace the saved key' : 'Paste a Meta API key'} disabled={!editable || busy} /></label>
+            <div className="pairing-actions">
+              <button type="button" className="secondary compact" disabled={!editable || busy || apiKey.trim().length < 20} onClick={() => void change(() => studioApi.saveMetaCredential(apiKey.trim()), 'Could not save the Meta key.')}>Encrypt and store Meta key</button>
+              {configured && <button type="button" className="secondary compact" disabled={!editable || busy} onClick={() => void change(() => studioApi.deleteMetaCredential(), 'Could not remove the Meta key.')}>Remove Meta key</button>}
+            </div>
+            <small className="credential-note" role="status">{credential.detail}</small>
+          </div>
+          : credential && <p className="setting-readonly"><LockKeyhole size={14} />{credential.detail}</p>}
+        {error && <p className="form-error" role="alert"><CircleAlert size={15} />{error}</p>}
+      </div>
+    </div>
+  </article>
 }
 
 /**

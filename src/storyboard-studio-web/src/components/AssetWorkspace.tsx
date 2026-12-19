@@ -316,19 +316,6 @@ export default function AssetWorkspace({ studio, initialAssetId, onTool, launch,
         {activeCollection && <div className="asset-collection-actions"><button onClick={() => setCollectionEditor(activeCollection)}>Rename</button><button className="danger-text" onClick={async () => { if (!window.confirm(`Delete the ${activeCollection.name} collection? Its assets will move to Unfiled.`)) return; await studioApi.deleteAssetCollection(activeCollection.id); setView('all'); await announce('Collection removed; its assets are still safe in Unfiled.') }}>Delete</button></div>}
       </aside>
       <section className="asset-browser">
-        {linkable.length > 0 && (view === 'all' || view === 'models') && <div className="asset-thumbnail-prompt" data-testid="reference-by-name">
-          <span>{linkable.length} model{linkable.length === 1 ? ' has' : 's have'} an image with the same name but no reference link.</span>
-          <button type="button" disabled={linking !== undefined} onClick={() => void linkByName()}>
-            {linking === undefined ? 'Link them' : `Linking… ${linking} left`}
-          </button>
-        </div>}
-        {missingPosters.length > 0 && <div className="asset-thumbnail-prompt">
-          <span>{missingPosters.length} model{missingPosters.length === 1 ? ' has' : 's have'} no thumbnail yet.</span>
-          <button type="button" disabled={rendering !== undefined} data-testid="render-thumbnails"
-            onClick={() => void renderMissingPosters()}>
-            {rendering === undefined ? 'Render them' : `Rendering… ${rendering} left`}
-          </button>
-        </div>}
         <div className="asset-toolbar">
           <label className="asset-search"><Search size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search names, tags, notes, or source" aria-label="Search assets" />{query && <button onClick={() => setQuery('')} aria-label="Clear asset search"><X size={14} /></button>}</label>
           <label className="asset-sort"><SlidersHorizontal size={15} /><select aria-label="Sort assets" value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="newest">Newest revision</option><option value="name">Name</option><option value="type">Media type</option></select></label>
@@ -347,6 +334,22 @@ export default function AssetWorkspace({ studio, initialAssetId, onTool, launch,
           <button type="button" className="primary compact" data-testid="selection-ship" disabled={picked.size === 0}
             onClick={() => setShipping({ kind: 'selection', assetIds: [...picked], name: `${picked.size} selected asset${picked.size === 1 ? '' : 's'}` })}><PackageCheck size={15} />Ship to game</button>
           <button type="button" className="secondary compact" disabled={picked.size === 0} onClick={() => setPicked(new Set())}>Clear</button>
+        </div>}
+        {/* Prompts that depend on what the library holds sit below the toolbar. Above it,
+            arriving with the list, they pushed the toolbar down while it was already live,
+            and a tap on Select during loading landed on the search field. */}
+        {linkable.length > 0 && (view === 'all' || view === 'models') && <div className="asset-thumbnail-prompt" data-testid="reference-by-name">
+          <span>{linkable.length} model{linkable.length === 1 ? ' has' : 's have'} an image with the same name but no reference link.</span>
+          <button type="button" disabled={linking !== undefined} onClick={() => void linkByName()}>
+            {linking === undefined ? 'Link them' : `Linking… ${linking} left`}
+          </button>
+        </div>}
+        {missingPosters.length > 0 && <div className="asset-thumbnail-prompt">
+          <span>{missingPosters.length} model{missingPosters.length === 1 ? ' has' : 's have'} no thumbnail yet.</span>
+          <button type="button" disabled={rendering !== undefined} data-testid="render-thumbnails"
+            onClick={() => void renderMissingPosters()}>
+            {rendering === undefined ? 'Render them' : `Rendering… ${rendering} left`}
+          </button>
         </div>}
         {loading ? <div className="asset-loading"><LoaderCircle className="spin" /><span>Opening the media pool…</span></div> : view === 'authorities' ? <AuthorityLibrary references={studio.references} query={normalized} onEdit={onEditAuthority} /> : visible.length === 0 ? <AssetEmpty view={view} query={query} onCreate={() => setCreateOpen(true)} onImport={() => fileRef.current?.click()} /> : <div className={`asset-items ${layout}`}>
           {visible.map(asset => <AssetCard key={asset.id} asset={asset} cover={asset.kind === 'Audio' && asset.referenceAssetId ? images.get(asset.referenceAssetId) : undefined} newest={newestRevisionOf(asset, newest)} usage={usage.get(asset.id)} hasPoster={postered.has(asset.id)} selected={selectedId === asset.id} onSelect={() => setSelectedId(asset.id)} onDirect={() => { setSelectedId(asset.id); director.onDirectorMode(true) }} pickable={selecting} picked={picked.has(asset.id)} onPick={() => togglePicked(asset.id)} />)}

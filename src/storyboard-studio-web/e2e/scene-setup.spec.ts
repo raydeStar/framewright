@@ -397,9 +397,16 @@ test('an image card shows a library picture as a cutout, survives a reload, and 
 
   // Reopen with the picture held back. A still asked for now waits for it
   // rather than freezing a blank card.
+  // The hold is released by removing the route, never by answering it. While
+  // any route is set, Playwright's WebKit passes every request through its
+  // interception, and there the still's picture sometimes arrived empty: the
+  // page encoded 14.5 KB and the server received only the form fields.
+  // Removing the last route lets the held request through and then turns
+  // interception off; the still needs that picture loaded, drawn and encoded
+  // first, so it is sent without interception.
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
-  await page.route(`**/api/assets/${picture.id}/content`, async route => { const response = await route.fetch(); await held; await route.fulfill({ response }) })
+  await page.route(`**/api/assets/${picture.id}/content`, () => held)
   const stills: string[] = []
   page.on('request', request => { if (request.method() === 'POST' && request.url().includes('/shot-stills')) stills.push(request.url()) })
   await page.reload()
@@ -411,10 +418,10 @@ test('an image card shows a library picture as a cutout, survives a reload, and 
   await shotSetup.getByRole('button', { name: 'Render still for review' }).click()
   await page.waitForTimeout(1000)
   expect(stills).toEqual([])
+  await page.unroute(`**/api/assets/${picture.id}/content`)
   release()
   await expect(page.getByTestId('review-workspace')).toBeVisible()
   expect(stills).toHaveLength(1)
-  await page.unroute(`**/api/assets/${picture.id}/content`)
   verifyConsole()
 })
 
@@ -422,7 +429,6 @@ test('a person stand-in is cast as a character in costume, a card is marked for 
   // The one save the service refuses is logged by the browser itself.
   const verifyConsole = failOnConsoleErrors(page, [/status of 400/])
   const label = `${testInfo.project.name}-${Date.now().toString(36)}`
-  await page.goto('/')
   const authority = async (name: string, category: string) => {
     const response = await page.request.post('/api/references', {
       headers: { 'X-Storyboard-Studio': '1' },
@@ -439,8 +445,11 @@ test('a person stand-in is cast as a character in costume, a card is marked for 
   })
   expect(uploaded.ok()).toBe(true)
   const picture = await uploaded.json() as { id: string; displayName: string }
-  // The new authorities reach the workspace the way any reopen would.
-  await page.reload()
+  // The new authorities reach the workspace the way any opening would. Made
+  // before the page is, so no reload lands while the page is still starting:
+  // WebKit reports every request the outgoing page begins after that as a
+  // browser error.
+  await page.goto('/')
 
   const scene = await newScene(page)
   const objects = page.getByTestId('scene-objects')

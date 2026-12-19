@@ -99,6 +99,49 @@ test('edits made while saving remain in the working scene', async ({ page }) => 
   await expect(page.getByLabel('Scene name', { exact: true })).toHaveValue('Newer working name')
 })
 
+test('a long scene name keeps the stage and Save on screen, and the stage holds its size as it saves', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  const createdResponse = page.waitForResponse(response =>
+    response.url().endsWith('/api/scenes') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: 'New scene' }).click()
+  const created = await (await createdResponse).json() as { name: string }
+  await expect(page.getByLabel('Scene name', { exact: true })).toHaveValue(created.name)
+  // The list of scenes to open is as wide as its longest name. On an iPad a
+  // long one pushed the header, and the whole scene with it, past the screen;
+  // the stage then changed size each time Save changed its label.
+  await page.getByLabel('Scene name', { exact: true }).fill(`The tavern corner where the long working name lives, ${testInfo.project.name}`)
+  const save = page.getByTestId('scene-save')
+  await save.click()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 2 · saved')
+
+  const stage = page.getByTestId('scene-stage')
+  const stageWidthOnScreen = async (when: string) => {
+    const screen = page.viewportSize()!.width
+    const [stageBox, saveBox] = [(await stage.boundingBox())!, (await save.boundingBox())!]
+    expect(stageBox.x + stageBox.width, `${when}: the stage ends on screen`).toBeLessThanOrEqual(screen)
+    expect(saveBox.x + saveBox.width, `${when}: Save is on screen`).toBeLessThanOrEqual(screen)
+    return stageBox.width
+  }
+  const saved = await stageWidthOnScreen('saved')
+  await page.getByRole('button', { name: 'Add box stand-in' }).click()
+  await expect(save).toContainText('Save scene')
+  expect(await stageWidthOnScreen('unsaved'), 'the stage with unsaved changes').toBe(saved)
+
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/scenes/*', async route => {
+    if (route.request().method() === 'PUT') await held
+    await route.continue()
+  })
+  await save.click()
+  await expect(save).toContainText('Saving')
+  expect(await stageWidthOnScreen('saving'), 'the stage while saving').toBe(saved)
+  release()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 3 · saved')
+  await page.unroute('**/api/scenes/*')
+})
+
 test('removing an object while its model loads does not bring it back', async ({ page }, testInfo) => {
   const name = `delayed-model-${testInfo.project.name}`
   await page.goto('/')

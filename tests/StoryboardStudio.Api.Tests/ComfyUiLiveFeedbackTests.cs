@@ -407,7 +407,10 @@ public sealed class ComfyUiLiveFeedbackTests : IDisposable
         await using (var watch = source.Watch(comfy.Endpoint, "framewright-test-job", new Dictionary<string, ComfyUiNodeInfo> { ["12"] = new("SamplerCustomAdvanced", "H3 sampler") }))
         {
             watch.Track("p-live");
-            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
+            // The stand-in sends its frame at once; this only stops a broken watch
+            // from hanging the run. Under a loaded full suite a ten-second bound was
+            // within reach of ordinary scheduling delay, so it is a minute.
+            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(1);
             do
             {
                 snapshot = watch.Snapshot();

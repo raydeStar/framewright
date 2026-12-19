@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AmbientLight, AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, GridHelper, LoopOnce, LoopRepeat, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, SkinnedMesh, SphereGeometry, SRGBColorSpace, TextureLoader, Vector2, Vector3, WebGLRenderer, type AnimationAction, type AnimationClip, type BufferGeometry, type Texture } from 'three'
+import { AmbientLight, AnimationMixer, Bone, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, GridHelper, InterpolateDiscrete, LoopOnce, LoopRepeat, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, SkinnedMesh, SphereGeometry, SRGBColorSpace, TextureLoader, Vector2, Vector3, WebGLRenderer, type AnimationAction, type AnimationClip, type BufferGeometry, type Texture } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { settleTransform, type HandleMode, type SceneInstanceTransform } from '../sceneTransforms'
@@ -8,6 +8,7 @@ import { turnJoint, type JointTurns, type PersonJoint } from '../scenePoses'
 import { frameGuide, framedFieldOfView, orbitCameraPosition } from '../sceneFraming'
 import { ACESFilmicToneMapping, NoToneMapping, PCFShadowMap, PointLight } from 'three'
 import { sharpenTextures } from './textureQuality'
+import { clockAt, currentMotionVersion, legacyMotionVersion, place as placeInScene, rootAt, type TranslationTrack, type Vec3 } from '../sceneMotion'
 // A skinned mesh cannot be cloned with Object3D.clone: the copies would share
 // one skeleton and pose identically, which is the opposite of two instances.
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
@@ -136,7 +137,7 @@ export default function SceneViewport({ instances, camera, environment, selected
     // the same clip keep their own time, speed, and loop.
     const clipFiles = new Map<string, AnimationClip[]>()
     const clipLoads = new Map<string, Promise<void>>()
-    const players = new Map<string, { mixer: AnimationMixer; action: AnimationAction; key: string }>()
+    const players = new Map<string, { mixer: AnimationMixer; action: AnimationAction; key: string; object: Object3D }>()
 
     renderer.outputColorSpace = SRGBColorSpace
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
@@ -533,6 +534,9 @@ export default function SceneViewport({ instances, camera, environment, selected
           loaded.set(instance.assetId ?? '', gltf.scene)
           // A late delivery must not summon an object the artist already removed.
           sync(currentInstances, currentSelection)
+          // Nor may it stand in its rest pose until something else moves: it is
+          // posed for the current time the moment it is placed.
+          animate(currentInstances, latestPlayhead.current)
           // The scene graph arrives before its textures finish decoding, and
           // this viewport draws on demand, so without waiting for the upload a
           // textured model would stay untextured until something else moved.
@@ -596,14 +600,49 @@ export default function SceneViewport({ instances, camera, environment, selected
       draw()
     }
 
-    // The same arithmetic the service uses, so what the artist sees at a given
-    // playhead is what the service says is true at that time.
-    const clipTime = (instance: SceneInstanceSummary, playhead: number) => {
-      const binding = instance.clip!
-      const span = binding.end > binding.start ? binding.end - binding.start : 0
-      if (span <= 0) return binding.start
-      const elapsed = playhead * (binding.speed > 0 ? binding.speed : 1)
-      return binding.start + (binding.loop ? elapsed % span : Math.min(elapsed, span))
+    /**
+     * The skeleton's root: the first joint whose parent is not a joint, as the
+     * service picks it. Kept beside the object rather than in its userData,
+     * which three.js copies through JSON whenever an object is cloned.
+     */
+    const motionRoots = new WeakMap<Object3D, Bone | null>()
+    const motionRoot = (object: Object3D): Bone | undefined => {
+      const known = motionRoots.get(object)
+      if (known !== undefined) return known ?? undefined
+      let root: Bone | undefined
+      object.traverse(node => {
+        if (root || !(node instanceof SkinnedMesh)) return
+        root = node.skeleton.bones.find(bone => !(bone.parent instanceof Bone))
+      })
+      motionRoots.set(object, root ?? null)
+      return root
+    }
+
+    /** Where that root rests, read from the loaded file, which no mixer ever moves. */
+    const restOf = (instance: SceneInstanceSummary, root: Bone): Vec3 => {
+      const rest = loaded.get(instance.assetId ?? '')?.getObjectByName(root.name)?.position ?? root.position
+      return [rest.x, rest.y, rest.z]
+    }
+
+    const translationTrack = (clip: AnimationClip, bone: string): TranslationTrack | undefined => {
+      const track = clip.tracks.find(candidate => candidate.name === `${bone}.position`)
+      if (!track) return undefined
+      return { interpolation: track.getInterpolation() === InterpolateDiscrete ? 'STEP' : 'LINEAR', times: track.times, values: track.values }
+    }
+
+    /** What a journey can hold against the service: where each moving object and its watched joints are. */
+    const motionRecord = (object: Object3D, extra: Record<string, unknown>) => {
+      const bones: Record<string, number[]> = {}
+      const names = new Set((container.dataset.watchBones ?? '').split(',').map(name => name.trim()).filter(Boolean))
+      const root = motionRoot(object)
+      if (root) names.add(root.name)
+      for (const name of names) {
+        const bone = object.getObjectByName(name)
+        if (!bone) continue
+        const at = bone.getWorldPosition(new Vector3())
+        bones[name] = [at.x, at.y, at.z].map(value => Number(value.toFixed(4)))
+      }
+      return { ...extra, position: [object.position.x, object.position.y, object.position.z].map(value => Number(value.toFixed(4))), bones }
     }
 
     const rigidTransform = (instance: SceneInstanceSummary, playhead: number) => {
@@ -638,6 +677,7 @@ export default function SceneViewport({ instances, camera, environment, selected
 
     const animate = (next: SceneInstanceSummary[], playhead: number) => {
       const watchable: Record<string, number[]> = {}
+      const motion: Record<string, unknown> = {}
       for (const instance of next) {
         const object = placed.get(instance.id)
         if (!object) continue
@@ -653,6 +693,7 @@ export default function SceneViewport({ instances, camera, environment, selected
             instance.rotation[1] + (instance.motion.axis === 'Y' ? angle : 0),
             instance.rotation[2] + (instance.motion.axis === 'Z' ? angle : 0))
           watchable[instance.id] = [object.position.x, object.position.y, object.position.z].map(value => Number(value.toFixed(4)))
+          motion[instance.id] = motionRecord(object, { kind: 'RigidPart' })
           continue
         }
 
@@ -662,23 +703,49 @@ export default function SceneViewport({ instances, camera, environment, selected
         const clip = clips.find(candidate => candidate.name === instance.clip!.clipName)
         if (!clip) continue
 
-        const key = `${instance.clip.clipAssetId}:${instance.clip.clipName}`
+        const binding = instance.clip
+        const timing = { start: binding.start, end: binding.end, speed: binding.speed, loop: binding.loop }
+        // The service's clock (sceneMotion.ts), so what the artist sees at a
+        // playhead is what the service says is true then; an ended clip holds.
+        const clocked = clockAt(timing, Math.max(0, playhead), 'scene')
+        if (!clocked.ok) continue
+        const { clock } = clocked
+
+        const key = `${binding.clipAssetId}:${binding.clipName}`
         let player = players.get(instance.id)
-        if (!player || player.key !== key) {
+        // A rebuilt object needs its own mixer: one bound to the old object
+        // would go on posing something no longer in the scene.
+        if (!player || player.key !== key || player.object !== object) {
           player?.mixer.stopAllAction()
           const mixer = new AnimationMixer(object)
           const action = mixer.clipAction(clip)
           action.play()
           action.paused = true
-          player = { mixer, action, key }
+          player = { mixer, action, key, object }
           players.set(instance.id, player)
         }
-        player.action.setLoop(instance.clip.loop ? LoopRepeat : LoopOnce, Infinity)
+        player.action.setLoop(binding.loop ? LoopRepeat : LoopOnce, Infinity)
         player.action.clampWhenFinished = true
         // Time is set outright rather than advanced, so scrubbing to a time is
         // the same as playing to it.
-        player.action.time = clipTime(instance, playhead)
+        player.action.time = clock.clipTime
         player.mixer.update(0)
+
+        // The root's movement reaches the scene once, under the rules the
+        // binding was saved with. A legacy binding keeps it inside the pose, as
+        // it was always drawn; scene motion takes the ground travel out of the
+        // pose and, when advancing, moves the object by it.
+        const version = binding.motionVersion ?? legacyMotionVersion
+        const root = motionRoot(object)
+        let offset: Vec3 = [0, 0, 0]
+        if (root && version >= currentMotionVersion) {
+          const placed = rootAt(translationTrack(clip, root.name), restOf(instance, root), timing, clock, version, binding.rootMotion === 'Offset')
+          root.position.set(placed.pose[0], placed.pose[1], placed.pose[2])
+          offset = placed.offset
+        }
+        const at = placeInScene(instance.position, instance.rotation, instance.scale, offset)
+        object.position.set(at[0], at[1], at[2])
+        motion[instance.id] = motionRecord(object, { kind: 'Character', version, clip: key, clipTime: Number(clock.clipTime.toFixed(6)), cycle: clock.cycle, phase: clock.phase })
 
         const bone = watched(object, instance.clip.clipName && clip.tracks.length > 0
           ? clip.tracks[0].name.split('.')[0]
@@ -691,6 +758,7 @@ export default function SceneViewport({ instances, camera, environment, selected
       // What the view actually has on screen, so a journey can hold it against
       // what the service says is true at the same time.
       container.dataset.posed = JSON.stringify(watchable)
+      container.dataset.motion = JSON.stringify(motion)
       draw()
     }
 
@@ -723,6 +791,8 @@ export default function SceneViewport({ instances, camera, environment, selected
         sync(currentInstances, undefined)
         place()
         animate(currentInstances, request.time)
+        // What this exact frame was rendered with, kept after the view moves on.
+        container.dataset.captured = JSON.stringify({ time: request.time, motion: JSON.parse(container.dataset.motion ?? '{}') as unknown })
         draw()
         return await new Promise<Blob>((resolve, reject) => renderer.domElement.toBlob(
           blob => blob ? resolve(blob) : reject(new Error('The graphics device could not encode the scene still.')),

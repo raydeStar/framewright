@@ -6,11 +6,14 @@ namespace StoryboardStudio.Api.Services;
 
 public sealed record ComfyUiGenerationSetup(string Endpoint, bool ImagesEnabled, bool VideoEnabled, IReadOnlyList<string> Locked, bool CutoutEnabled = false, bool NewAngleEnabled = false, bool BlockoutMotionEnabled = false);
 public sealed record CodexGenerationSetup(bool OneClickImages, IReadOnlyList<string> Locked);
-public sealed record GenerationSetupSummary(bool CanManageHere, ComfyUiGenerationSetup ComfyUi, CodexGenerationSetup Codex);
+/// <summary>V01b · Meta Muse Video 2, a paid hosted route: off by default and usable only with a saved Meta key.</summary>
+public sealed record MetaGenerationSetup(bool MuseVideoEnabled, IReadOnlyList<string> Locked);
+public sealed record GenerationSetupSummary(bool CanManageHere, ComfyUiGenerationSetup ComfyUi, CodexGenerationSetup Codex, MetaGenerationSetup? Meta = null);
 /// <param name="ComfyUiCutoutEnabled">Left out (null) keeps the saved choice, so a caller that predates the switch never turns it off.</param>
 /// <param name="ComfyUiNewAngleEnabled">Left out (null) keeps the saved choice, as for Cut out.</param>
 /// <param name="ComfyUiBlockoutMotionEnabled">Left out (null) keeps the saved choice, as for Cut out.</param>
-public sealed record GenerationSetupChange(string ComfyUiEndpoint, bool ComfyUiImagesEnabled, bool ComfyUiVideoEnabled, bool CodexOneClickImages, bool? ComfyUiCutoutEnabled = null, bool? ComfyUiNewAngleEnabled = null, bool? ComfyUiBlockoutMotionEnabled = null);
+/// <param name="MetaMuseVideoEnabled">Left out (null) keeps the saved choice, as for Cut out.</param>
+public sealed record GenerationSetupChange(string ComfyUiEndpoint, bool ComfyUiImagesEnabled, bool ComfyUiVideoEnabled, bool CodexOneClickImages, bool? ComfyUiCutoutEnabled = null, bool? ComfyUiNewAngleEnabled = null, bool? ComfyUiBlockoutMotionEnabled = null, bool? MetaMuseVideoEnabled = null);
 public sealed record ComfyUiConnectionTestRequest(string Endpoint);
 public sealed record ComfyUiConnectionTest(bool Reachable, string Detail, IReadOnlyList<ComfyUiWorkflowReadiness>? Workflows = null);
 
@@ -49,6 +52,7 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
     public bool ComfyUiNewAngleEnabled => ResolveBool(NewAngle.EnabledKey, Read().ComfyUiNewAngleEnabled);
     public bool ComfyUiBlockoutMotionEnabled => ResolveBool(BlockoutMotion.EnabledKey, Read().ComfyUiBlockoutMotionEnabled);
     public bool CodexOneClickImages => ResolveBool(CodexOneClickKey, Read().CodexOneClickImages);
+    public bool MetaMuseVideoEnabled => ResolveBool(MetaMuse.EnabledKey, Read().MetaMuseVideoEnabled);
 
     public GenerationSetupSummary Describe(bool canManageHere)
     {
@@ -60,9 +64,11 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
         if (IsExternallySet(NewAngle.EnabledKey)) comfyLocked.Add("newAngleEnabled");
         if (IsExternallySet(BlockoutMotion.EnabledKey)) comfyLocked.Add("blockoutMotionEnabled");
         var codexLocked = IsExternallySet(CodexOneClickKey) ? new[] { "oneClickImages" } : [];
+        var metaLocked = IsExternallySet(MetaMuse.EnabledKey) ? new[] { "museVideoEnabled" } : [];
         return new(canManageHere,
             new ComfyUiGenerationSetup(ComfyUiEndpoint, ComfyUiImagesEnabled, ComfyUiVideoEnabled, comfyLocked, ComfyUiCutoutEnabled, ComfyUiNewAngleEnabled, ComfyUiBlockoutMotionEnabled),
-            new CodexGenerationSetup(CodexOneClickImages, codexLocked));
+            new CodexGenerationSetup(CodexOneClickImages, codexLocked),
+            new MetaGenerationSetup(MetaMuseVideoEnabled, metaLocked));
     }
 
     /// <summary>Why an endpoint cannot be used, or null. Shared by save and test.</summary>
@@ -84,7 +90,8 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
         var next = new StoredSettings(change.ComfyUiEndpoint.Trim().TrimEnd('/'), change.ComfyUiImagesEnabled, change.ComfyUiVideoEnabled, change.CodexOneClickImages,
             change.ComfyUiCutoutEnabled ?? Read().ComfyUiCutoutEnabled,
             change.ComfyUiNewAngleEnabled ?? Read().ComfyUiNewAngleEnabled,
-            change.ComfyUiBlockoutMotionEnabled ?? Read().ComfyUiBlockoutMotionEnabled);
+            change.ComfyUiBlockoutMotionEnabled ?? Read().ComfyUiBlockoutMotionEnabled,
+            change.MetaMuseVideoEnabled ?? Read().MetaMuseVideoEnabled);
         lock (gate)
         {
             var path = SettingsPath;
@@ -130,7 +137,7 @@ public sealed class GenerationSettingsStore(IConfiguration configuration, IWebHo
 
     // A settings file saved before a switch existed reads that switch as unset,
     // so it falls back to its configured default: off.
-    private sealed record StoredSettings(string? ComfyUiEndpoint, bool? ComfyUiImagesEnabled, bool? ComfyUiVideoEnabled, bool? CodexOneClickImages, bool? ComfyUiCutoutEnabled = null, bool? ComfyUiNewAngleEnabled = null, bool? ComfyUiBlockoutMotionEnabled = null)
+    private sealed record StoredSettings(string? ComfyUiEndpoint, bool? ComfyUiImagesEnabled, bool? ComfyUiVideoEnabled, bool? CodexOneClickImages, bool? ComfyUiCutoutEnabled = null, bool? ComfyUiNewAngleEnabled = null, bool? ComfyUiBlockoutMotionEnabled = null, bool? MetaMuseVideoEnabled = null)
     {
         public static readonly StoredSettings Empty = new(null, null, null, null);
     }

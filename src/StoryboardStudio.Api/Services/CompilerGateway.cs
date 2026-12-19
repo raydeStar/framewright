@@ -44,10 +44,16 @@ public sealed record CompilerBudgetSuggestion(
 /// (<c>asset_name</c>, <c>role</c>). What a stage accepts is the compiler's to
 /// say, so a newer behaviour is detected from its answer rather than assumed.
 /// </param>
+/// <param name="Accepts">
+/// The request schemas the stage says it reads, such as
+/// <c>reference-asset-compiler.interaction-request.v1</c>. A caller that writes
+/// a request checks its schema is listed here, so a compiler that cannot read
+/// it is reported unavailable instead of being sent something it will refuse.
+/// </param>
 public sealed record CompilerStage(
     string Stage, string Runner, string Summary, string Produces, bool Available, string[] Missing,
     CompilerSize[]? Sizes = null, string OutputSuffix = ".glb",
-    CompilerColour[]? Colours = null, string[]? Options = null);
+    CompilerColour[]? Colours = null, string[]? Options = null, string[]? Accepts = null);
 
 /// <summary>One colour a stage will accept, as the compiler describes it.</summary>
 public sealed record CompilerColour(string Colour, string Description);
@@ -168,8 +174,32 @@ public sealed class CompilerGateway(
         }
     }
 
-    public async Task<CompilerCapabilities> DescribeAsync(CancellationToken cancellationToken)
+    private readonly Lock describeGate = new();
+    private Task<CompilerCapabilities>? describing;
+
+    /// <summary>
+    /// Opening a model asks the compiler what it can do from several places at
+    /// once, and each question started the compiler twice. Questions asked while
+    /// an answer is on its way now share that one answer. Nothing is kept after it
+    /// arrives: the next question starts the compiler afresh, so an update to the
+    /// compiler or its settings is seen as soon as it would have been before.
+    /// </summary>
+    public Task<CompilerCapabilities> DescribeAsync(CancellationToken cancellationToken)
     {
+        Task<CompilerCapabilities> answer;
+        lock (describeGate)
+        {
+            if (describing is null || describing.IsCompleted) describing = Task.Run(DescribeOnceAsync);
+            answer = describing;
+        }
+        // The shared run belongs to no one caller, so one caller giving up stops
+        // only its own wait. The run itself is bounded by its process timeouts.
+        return answer.WaitAsync(cancellationToken);
+    }
+
+    private async Task<CompilerCapabilities> DescribeOnceAsync()
+    {
+        var cancellationToken = CancellationToken.None;
         var blender = await blenderLocator.LocateAsync(cancellationToken);
         var arguments = new List<string> { "run-stage", "--list" };
         AddLocations(arguments, blender);
@@ -223,6 +253,11 @@ public sealed class CompilerGateway(
                         ? [.. options.EnumerateArray()
                             .Where(option => option.ValueKind == JsonValueKind.String)
                             .Select(option => option.GetString() ?? "")]
+                        : null,
+                    stage.TryGetProperty("accepts", out var accepts) && accepts.ValueKind == JsonValueKind.Array
+                        ? [.. accepts.EnumerateArray()
+                            .Where(schema => schema.ValueKind == JsonValueKind.String)
+                            .Select(schema => schema.GetString() ?? "")]
                         : null)).ToArray()
                 : [];
 

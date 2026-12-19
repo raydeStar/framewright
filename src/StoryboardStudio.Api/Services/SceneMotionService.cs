@@ -4,13 +4,19 @@ using StoryboardStudio.Core;
 namespace StoryboardStudio.Api.Services;
 
 /// <summary>
-/// Where one scene object sits at one exact time.
+/// Where scene objects sit at one exact time.
 ///
 /// This is the answer a browser's playback is checked against: it is calculated
 /// from the stored files every time, stores nothing, and draws nothing, so
 /// scrubbing to a known time has one correct result rather than whatever a
 /// renderer happened to accumulate. A clip's movement of the root reaches the
-/// scene exactly once, under the object's own stated policy.
+/// scene exactly once, under the rules its binding was saved with
+/// (<see cref="SceneMotion"/>).
+///
+/// One object's sample is strict: a time past a clip that does not loop is
+/// refused, as it always was. The scene's evaluation answers every object at
+/// once and holds an ended clip's last pose and place, which is what the
+/// viewport draws and what a still or a take captures.
 /// </summary>
 public sealed class SceneMotionService(Persistence.StudioDbContext db, AssetStore assets)
 {
@@ -22,21 +28,54 @@ public sealed class SceneMotionService(Persistence.StudioDbContext db, AssetStor
         var instance = await db.SceneInstances.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == instanceId && x.SceneId == sceneId, cancellationToken);
         if (instance is null) return RepositoryResult<SceneMotionSampleSummary>.NotFound();
+        return await SampleAsync(sceneId, instance, time, SceneMotion.Mode.Strict, cancellationToken);
+    }
 
+    /// <summary>Every object in a scene at one scene time, with an ended clip holding its end.</summary>
+    public async Task<RepositoryResult<SceneMotionEvaluationSummary>> EvaluateAsync(
+        Guid sceneId, double time, CancellationToken cancellationToken)
+    {
+        var scene = await db.Scenes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sceneId, cancellationToken);
+        if (scene is null) return RepositoryResult<SceneMotionEvaluationSummary>.NotFound();
+        if (!double.IsFinite(time) || time < 0)
+            return RepositoryResult<SceneMotionEvaluationSummary>.Invalid("A sample time must be zero or more.");
+        var instances = await db.SceneInstances.AsNoTracking()
+            .Where(x => x.SceneId == sceneId).OrderBy(x => x.SortOrder).ToListAsync(cancellationToken);
+
+        var samples = new List<SceneMotionSampleSummary>(instances.Count);
+        foreach (var instance in instances)
+        {
+            var sampled = await SampleAsync(sceneId, instance, time, SceneMotion.Mode.Scene, cancellationToken);
+            if (sampled.Value is not { } sample)
+                return sampled.Kind == RepositoryResultKind.Unavailable
+                    ? RepositoryResult<SceneMotionEvaluationSummary>.Unavailable($"{instance.Name}: {sampled.Error}")
+                    : RepositoryResult<SceneMotionEvaluationSummary>.Invalid($"{instance.Name}: {sampled.Error}");
+            samples.Add(sample);
+        }
+        return RepositoryResult<SceneMotionEvaluationSummary>.Ok(
+            new SceneMotionEvaluationSummary(sceneId, scene.Version, Math.Round(time, 4), [.. samples]));
+    }
+
+    private async Task<RepositoryResult<SceneMotionSampleSummary>> SampleAsync(
+        Guid sceneId, Persistence.SceneInstanceRecord instance, double time, SceneMotion.Mode mode, CancellationToken cancellationToken)
+    {
         double[] position = [instance.PositionX, instance.PositionY, instance.PositionZ];
         double[] rotation = [instance.RotationX, instance.RotationY, instance.RotationZ];
+        double[] scale = [instance.ScaleX, instance.ScaleY, instance.ScaleZ];
 
         if (instance.MotionAxis is { } axis)
         {
             var motion = new RigidMotionSampler.Motion(
                 [instance.MotionPivotX, instance.MotionPivotY, instance.MotionPivotZ],
                 axis, instance.MotionFrom, instance.MotionTo, instance.MotionSeconds, instance.MotionPingPong);
-            var swung = RigidMotionSampler.Sample(motion, position, rotation, time);
+            // The scene holds a finished turn at its end pose, as the viewport draws it.
+            var at = mode == SceneMotion.Mode.Scene && double.IsFinite(time) && time >= 0 ? Math.Min(time, instance.MotionSeconds) : time;
+            var swung = RigidMotionSampler.Sample(motion, position, rotation, at);
             if (!swung.Ok) return RepositoryResult<SceneMotionSampleSummary>.Invalid(swung.Error!);
             return RepositoryResult<SceneMotionSampleSummary>.Ok(new SceneMotionSampleSummary(
-                sceneId, instanceId, instance.Name, Math.Round(time, 4), "RigidPart",
+                sceneId, instance.Id, instance.Name, Math.Round(time, 4), "RigidPart",
                 [], [0, 0, 0], nameof(ClipRootMotion.Hold),
-                swung.Position, swung.Rotation, swung.Angle));
+                swung.Position, swung.Rotation, swung.Angle, Scale: scale));
         }
 
         if (instance.ClipAssetId is not { } clipAssetId || instance.ClipName is not { } clipName)
@@ -46,8 +85,8 @@ public sealed class SceneMotionService(Persistence.StudioDbContext db, AssetStor
             if (!double.IsFinite(time) || time < 0)
                 return RepositoryResult<SceneMotionSampleSummary>.Invalid("A sample time must be zero or more.");
             return RepositoryResult<SceneMotionSampleSummary>.Ok(new SceneMotionSampleSummary(
-                sceneId, instanceId, instance.Name, Math.Round(time, 4), "Static",
-                [], [0, 0, 0], nameof(ClipRootMotion.Hold), position, rotation, 0));
+                sceneId, instance.Id, instance.Name, Math.Round(time, 4), "Static",
+                [], [0, 0, 0], nameof(ClipRootMotion.Hold), position, rotation, 0, Scale: scale));
         }
 
         var clipSource = await assets.RigAndClipsAsync(clipAssetId, cancellationToken);
@@ -61,33 +100,25 @@ public sealed class SceneMotionService(Persistence.StudioDbContext db, AssetStor
 
         // Playback time runs inside the trim at this object's own speed, so two
         // objects sharing one clip are at different places in it.
-        var trimmed = instance.ClipEnd > instance.ClipStart ? instance.ClipEnd - instance.ClipStart : clip.Duration;
-        if (!double.IsFinite(time) || time < 0)
-            return RepositoryResult<SceneMotionSampleSummary>.Invalid("A sample time must be zero or more.");
-        var elapsed = time * (instance.ClipSpeed <= 0 ? 1 : instance.ClipSpeed);
-        if (elapsed > trimmed)
-        {
-            if (!instance.ClipLoop)
-                return RepositoryResult<SceneMotionSampleSummary>.Invalid($"This object's clip runs for {Math.Round(trimmed / (instance.ClipSpeed <= 0 ? 1 : instance.ClipSpeed), 4)} seconds at its own speed.");
-            elapsed %= trimmed;
-        }
-
-        var sampled = ClipSampler.Sample(
-            target.Value.Rig, clip, instance.ClipStart + elapsed,
-            instance.ClipRootMotion == nameof(ClipRootMotion.Offset) ? ClipRootMotion.Offset : ClipRootMotion.Hold);
-        if (!sampled.Ok) return RepositoryResult<SceneMotionSampleSummary>.Invalid(sampled.Error!);
-
-        // The root's movement is applied exactly once: it is already out of the
-        // pose, so it is added to the object's position here and nowhere else.
-        double[] placed = [
-            position[0] + sampled.RootOffset[0],
-            position[1] + sampled.RootOffset[1],
-            position[2] + sampled.RootOffset[2]];
+        var rootMotion = instance.ClipRootMotion == nameof(ClipRootMotion.Offset) ? ClipRootMotion.Offset : ClipRootMotion.Hold;
+        var start = instance.ClipStart;
+        var end = instance.ClipEnd > instance.ClipStart ? instance.ClipEnd : clip.Duration;
+        var evaluated = SceneMotion.Evaluate(
+            target.Value.Rig, clip,
+            new SceneMotion.Binding(start, end, instance.ClipSpeed, instance.ClipLoop, rootMotion == ClipRootMotion.Offset, instance.ClipMotionVersion),
+            position, rotation, scale, time, mode);
+        if (!evaluated.Ok) return RepositoryResult<SceneMotionSampleSummary>.Invalid(evaluated.Error!);
 
         return RepositoryResult<SceneMotionSampleSummary>.Ok(new SceneMotionSampleSummary(
-            sceneId, instanceId, instance.Name, Math.Round(time, 4), "Character",
-            [.. sampled.Joints.Select(joint => new RigJointPlacementSummary(joint.Bone, joint.Parent, joint.Position, joint.RestPosition))],
-            sampled.RootOffset, sampled.RootMotion.ToString(),
-            placed, rotation, 0));
+            sceneId, instance.Id, instance.Name, Math.Round(time, 4), "Character",
+            [.. evaluated.Joints.Select((joint, index) => new RigJointPlacementSummary(
+                joint.Bone, joint.Parent, joint.Position, joint.RestPosition, evaluated.WorldJoints[index]))],
+            evaluated.RootOffset, rootMotion.ToString(),
+            evaluated.ObjectPosition, rotation, 0,
+            Scale: scale,
+            ClipTime: Math.Round(evaluated.Clock.ClipTime, 6),
+            Cycle: evaluated.Clock.Cycle,
+            Phase: evaluated.Clock.Phase,
+            MotionVersion: instance.ClipMotionVersion));
     }
 }

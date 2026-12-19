@@ -203,6 +203,19 @@ public sealed class ProductionExportService(
             .OrderBy(x => x.PlanId).ThenBy(x => x.SortOrder).ToListAsync(cancellationToken);
         var sceneShotBindings = (await db.SceneShotBindings.AsNoTracking().ToListAsync(cancellationToken))
             .OrderBy(x => x.CreatedAt).ToArray();
+        // V01a: exported guides and the takes returned against them travel with the project.
+        var videoGuideExports = (await db.VideoGuideExports.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.CreatedAt).ToArray();
+        var videoTakeImports = (await db.VideoTakeImports.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.CreatedAt).ToArray();
+        // P02: performances and every immutable revision travel with their scene.
+        var scenePerformances = (await db.ScenePerformances.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToArray();
+        var scenePerformanceRevisions = (await db.ScenePerformanceRevisions.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.PerformanceId).ThenBy(x => x.Revision).ToArray();
+        // P05: staged proposals travel too, decided or not, with the base each was made on.
+        var scenePerformanceProposals = (await db.ScenePerformanceProposals.AsNoTracking().ToListAsync(cancellationToken))
+            .OrderBy(x => x.CreatedAtUnixMs).ThenBy(x => x.Id).ToArray();
         var musicCompositions = (await db.MusicCompositions.AsNoTracking().ToListAsync(cancellationToken))
             .OrderBy(x => x.CreatedAt).ToArray();
         var musicRevisions = (await db.MusicCompositionRevisions.AsNoTracking().ToListAsync(cancellationToken))
@@ -284,6 +297,11 @@ public sealed class ProductionExportService(
             sceneBlockoutPlans,
             sceneBlockoutItems,
             sceneShotBindings,
+            videoGuideExports,
+            videoTakeImports,
+            scenePerformances,
+            scenePerformanceRevisions,
+            scenePerformanceProposals,
             assets = verifiedAssets.Select(x => new PortableAssetRecord(x.Record, x.ArchivePath))
         };
 

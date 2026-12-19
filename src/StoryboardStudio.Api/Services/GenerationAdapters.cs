@@ -48,7 +48,10 @@ public sealed record GenerationExecutionContext(
     // The multiple-angles LoRA's sentence for a frozen new-angle packet.
     string? NewAnglePrompt = null,
     // The blockout take and tagged prompt of a frozen follow-motion packet.
-    BlockoutMotionInput? BlockoutMotion = null)
+    BlockoutMotionInput? BlockoutMotion = null,
+    // V01b · a frozen hosted packet, and the job's own record of what it did at the provider.
+    HostedVideoInput? HostedVideo = null,
+    IHostedJobLedger? Ledger = null)
 {
     public Task ReportAsync(int percent, string phase, CancellationToken cancellationToken)
         => Report?.Invoke(percent, phase, null, cancellationToken) ?? Task.CompletedTask;
@@ -1078,8 +1081,10 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
     private static string Bound(string value) => value.Length <= 800 ? value : value[..800] + "…";
 }
 
-public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter
+public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter, IVideoProfileSource
 {
+    public VideoProfileV1 DestinationProfile => VideoProfiles.H3FromStills;
+
     public const string AdapterId = "comfyui-h3-video";
     private bool Enabled => settings?.ComfyUiVideoEnabled ?? configuration.GetValue("Integrations:ComfyUi:VideoSubmissionEnabled", false);
     private string? WorkflowPath => ComfyUi.ResolveWorkflowPath(configuration["Integrations:ComfyUi:ExternalVideoWorkflowPath"]);

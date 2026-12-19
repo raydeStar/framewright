@@ -981,11 +981,22 @@ public sealed class GenerationAdapterContractTests : IDisposable
         var workflowPath = Path.Combine(root, "queued-workflow.json");
         await File.WriteAllTextAsync(workflowPath, """{"text":"{{PROMPT}}","seed":"{{SEED}}"}""");
         var promptId = Guid.NewGuid().ToString();
+        // Stop after the adapter has polled a set number of times, not after a set
+        // time: on a busy machine a timer could end the wait before the lost-prompt
+        // check had run twice, and the test would pass without testing anything.
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var historyReads = 0;
         var handler = new FakeHandler(request =>
         {
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/queue") return Task.FromResult(Json(JsonSerializer.Serialize(new { queue_running = new object[] { new object[] { 0, "someone-else" } }, queue_pending = new object[] { new object[] { 1, promptId } } })));
-            if (path == $"/history/{promptId}") return Task.FromResult(Json("{}"));
+            if (path == $"/history/{promptId}")
+            {
+                // Each poll reads history and then the queue, so the fourth history
+                // read means three full polls have checked for a lost prompt.
+                if (Interlocked.Increment(ref historyReads) == 4) cancellation.Cancel();
+                return Task.FromResult(Json("{}"));
+            }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         });
         var adapter = new ComfyUiGenerationAdapter(new FakeFactory(handler), Configuration(new Dictionary<string, string?>
@@ -998,13 +1009,13 @@ public sealed class GenerationAdapterContractTests : IDisposable
             ["Integrations:ComfyUi:LostPromptGraceSeconds"] = "0"
         }));
 
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(1_100));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.ExecuteAsync(Context(string.Empty) with
         {
             Composition = null,
             CompositionPath = null,
             ExistingProviderRequestId = promptId
         }, cancellation.Token));
+        Assert.True(historyReads >= 4, $"the adapter stopped polling after {historyReads} history reads");
     }
 
     [Fact]
@@ -1016,6 +1027,9 @@ public sealed class GenerationAdapterContractTests : IDisposable
         await File.WriteAllTextAsync(workflowPath, """{"image":"{{INPUT_IMAGE}}","text":"{{PROMPT}}"}""");
         var viewed = new List<string>();
         var historyReads = 0;
+        // Stop after a set number of polls rather than a set time, so a busy machine
+        // cannot end the wait before the adapter has looked at history repeatedly.
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(1));
         var handler = new FakeHandler(request =>
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -1025,7 +1039,7 @@ public sealed class GenerationAdapterContractTests : IDisposable
             // History carries somebody else's finished render. Ours never appears.
             if (path.StartsWith("/history/", StringComparison.Ordinal))
             {
-                Interlocked.Increment(ref historyReads);
+                if (Interlocked.Increment(ref historyReads) == 3) cancellation.Cancel();
                 return Task.FromResult(Json(
                     "{\"someone-elses-prompt\":{\"status\":{\"completed\":true},\"outputs\":{\"9\":{\"images\":[{\"filename\":\"skychasers-secret.png\",\"subfolder\":\"\",\"type\":\"output\"}]}}}}"));
             }
@@ -1041,12 +1055,10 @@ public sealed class GenerationAdapterContractTests : IDisposable
             ["Integrations:ComfyUi:PollIntervalMilliseconds"] = "1"
         }));
 
-        // Let it poll a while, then stop. The point is what it never does.
-        // The poll interval floors at 250ms, so allow room for several rounds.
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(1_100));
+        // Let it poll three times, then stop. The point is what it never does.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => adapter.ExecuteAsync(Context(imagePath), cancellation.Token));
 
-        Assert.True(historyReads > 1, "the adapter should have kept polling for its own prompt");
+        Assert.True(historyReads >= 3, $"the adapter stopped polling for its own prompt after {historyReads} history reads");
         Assert.Empty(viewed); // never downloaded the other prompt's output
     }
 

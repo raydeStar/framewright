@@ -251,7 +251,12 @@ public sealed class WebMcpApiTests
     [Fact]
     public async Task GenerationStatusReadsOnlyTheDurableLedger()
     {
-        using var factory = new StudioApiFactory();
+        // The job below is planted straight into the ledger, with no packet behind it.
+        // A running worker rescans for queued jobs on start and every 5 s, so it would
+        // claim this one and fail it whenever the read arrived late. This test is about
+        // what the status tool reads, not the worker, so the worker is not started.
+        using var factory = new StudioApiFactory(Path.Combine(Path.GetTempPath(), "storyboard-studio-tests", Guid.NewGuid().ToString("N")),
+            deleteDataRoot: true, startGenerationWorker: false);
         using var client = factory.CreateClient();
         var shot = await FirstShotAsync(client);
         var jobId = Guid.NewGuid();
