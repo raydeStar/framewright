@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { refusedByNavigation } from './navigationRefusals'
 
 /**
  * P02 · an actor's performance, by hand, in the real application
@@ -30,11 +31,14 @@ const evidence = process.env.P02_EVIDENCE_DIR
 
 function failOnConsoleErrors(page: Page) {
   const errors: string[] = []
+  // Each save makes the server announce a change and the library refreshes itself shortly after, so a reload can
+  // land as a refresh starts; WebKit then refuses those reads from the outgoing page. That refusal alone is no error.
+  const refused = refusedByNavigation(page)
   page.on('console', message => {
     // A refused save is an HTTP 409 or 400 the panel reports; the browser logs the response too.
     if (message.type() === 'error' && !/status of (409|400)/.test(message.text())) errors.push(message.text())
   })
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', error => { if (!refused(error)) errors.push(error.message) })
   return () => expect(errors, `Browser errors: ${errors.join('\n')}`).toEqual([])
 }
 

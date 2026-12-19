@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { refusedByNavigation } from './navigationRefusals'
 
 /**
  * P05 · context-bound performance proposals, in the real application
@@ -50,12 +51,17 @@ const headers = { 'X-Storyboard-Studio': '1' }
 const evidence = process.env.P05_EVIDENCE_DIR
 const loopback = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 
-/** Fails on any browser error except the 400/409 a refused request logs, which the panel reports itself. */
+/**
+ * Fails on any browser error except the 400/409 a refused request logs, which the panel reports itself, and WebKit
+ * refusing the outgoing page's reads during a reload (a staged or applied proposal makes the server announce a change
+ * and the library refreshes itself shortly after, so a reload can land as that refresh starts).
+ */
 function failOnConsoleErrors(page: Page, errors: string[]) {
+  const refused = refusedByNavigation(page)
   page.on('console', message => {
     if (message.type() === 'error' && !/status of (409|400)/.test(message.text())) errors.push(`${message.text()}`)
   })
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', error => { if (!refused(error)) errors.push(error.message) })
 }
 
 /** Records every request that would leave this machine. */
