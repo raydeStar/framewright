@@ -2275,17 +2275,22 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 /* ── Scene ───────────────────────────────────────────────────────────────────
    The viewport owns the space; placement stays numeric and explicit on the
    right so orbiting a camera is never mistaken for moving an object. */
-.scene-workspace{display:grid;grid-template-rows:64px minmax(0,1fr);background:var(--surface-app)}
+/* The scene is as wide as the screen, never as wide as its header: on an iPad a
+   long scene name in the list pushed the stage and Save past the screen, and
+   the stage changed size whenever Save changed its label. The name and the
+   list give way instead; the buttons keep their labels on one line. */
+.scene-workspace{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:64px minmax(0,1fr);background:var(--surface-app)}
 /* A refused save gets its own row; in the layout's row it sat under the 3D view and could not be read. */
 .scene-workspace:has(>.asset-error){grid-template-rows:64px auto minmax(0,1fr)}
 .scene-header{display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--surface-1)}
+.scene-header>div:first-child{min-width:0}
 .scene-header h1{margin:0;font-size:var(--text-xl)}
 .scene-header .eyebrow{margin:0}
-.scene-name{padding:4px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text);font-size:var(--text-xl);font-weight:650;font-family:inherit}
+.scene-name{max-width:100%;padding:4px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text);font-size:var(--text-xl);font-weight:650;font-family:inherit}
 .scene-name:hover,.scene-name:focus{border-color:var(--line);background:var(--surface-2)}
-.scene-header-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
-.scene-header-actions select{min-height:40px;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--text)}
-.scene-header-actions button{display:inline-flex;align-items:center;gap:7px}
+.scene-header-actions{min-width:0;margin-left:auto;display:flex;align-items:center;gap:8px}
+.scene-header-actions select{min-width:0;min-height:40px;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--text)}
+.scene-header-actions button{flex:none;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .scene-layout{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 330px}
 .scene-stage-shell{min-width:0;min-height:0;display:grid;padding:16px}
 .scene-viewport{min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:8px}

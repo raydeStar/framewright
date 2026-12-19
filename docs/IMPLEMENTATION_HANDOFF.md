@@ -1,5 +1,24 @@
 # Framewright implementation handoff
 
+## A long scene name no longer pushes the iPad stage off screen (2026-12-19)
+
+- **Defect.** The list of scenes in the scene header is as wide as its longest
+  name. On an iPad in portrait one long name made the header wider than the
+  screen, and the whole scene widened with it: the stage and Save ran past the
+  edge (the stage ended at 977 px on an 834 px screen), and the stage changed
+  size each time Save changed its label between saved, unsaved and saving.
+- **Fix.** The scene workspace is one screen-wide column. The scene name and
+  the scene list shorten to fit; the buttons keep their labels on one line.
+  Desktop is unchanged where the header already fitted.
+- **Why the journeys cared.** Playwright's WebKit 27.2 (Playwright 1.64.1, on
+  Windows) never shows a WebGL canvas again once its size changes after it was
+  first shown, although its drawing buffer still holds the right picture; a
+  bare page with one canvas does the same. An iPad journey that read the stage
+  after such a resize saw an empty stage, depending only on which scene names
+  earlier journeys had left in the shared database.
+- **Proof.** `scenes.spec.ts`, "a long scene name keeps the stage and Save on
+  screen": it failed on iPad before the fix and passes on both projects after.
+
 ## One hosted route for any destination (V01b follow-up, 2026-12-18)
 
 - **Contract.** A hosted video destination implements `IHostedVideoDestination`
