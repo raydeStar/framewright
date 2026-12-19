@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /**
  * Handing approved assets to a game, as the artist does it: from a collection
@@ -8,6 +9,7 @@ import { join } from 'node:path'
  * a zip. What is written is read back from disk, not taken from a toast.
  */
 
+const fixture = (name: string) => fileURLToPath(new URL(`../../../fixtures/glb/${name}`, import.meta.url))
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const png = (label: string) => Buffer.concat([Buffer.from(pixel, 'base64'), Buffer.from(label)])
 
@@ -128,5 +130,37 @@ test('picked assets download as a zip bundle', async ({ page }, testInfo) => {
   expect(bytes.includes(Buffer.from('framewright-bundle.json'))).toBe(true)
   expect(bytes.includes(Buffer.from(`files/images/zip-one-${run.toLowerCase()}`))).toBe(true)
   await expect(dialog.getByTestId('ship-receipt')).toContainText('Bundled 2 assets')
+  verifyConsole()
+})
+
+test('the toolbar stays where it was when the media pool finishes opening', async ({ page }, testInfo) => {
+  // Select is live while the library loads. Anything the opened library adds
+  // must not push it: a tap during loading then lands on whatever moved under
+  // the finger (on an iPad the search field took the zip journey's tap).
+  const verifyConsole = failOnConsoleErrors(page)
+  const model = await page.request.post('/api/assets/models', {
+    headers: { 'X-Storyboard-Studio': '1' },
+    multipart: { file: { name: `toolbar-${testInfo.project.name}-${Date.now()}.glb`, mimeType: 'model/gltf-binary', buffer: readFileSync(fixture('asymmetric-block.glb')) } },
+  })
+  expect(model.ok(), await model.text()).toBe(true)
+  // No model has a thumbnail, so the opened library has its prompt to show.
+  await page.route('**/api/assets/posters', route => route.fulfill({ json: [] }))
+  await page.route('**/api/assets/*/poster', route =>
+    route.request().method() === 'PUT' ? route.fulfill({ status: 204 }) : route.fallback())
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/assets?includeArchived=true', async route => { await held; await route.fallback() })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Assets', exact: true }).click()
+  await expect(page.getByText('Opening the media pool…')).toBeVisible()
+  const select = page.getByTestId('asset-select-mode')
+  const before = await select.boundingBox()
+  expect(before).not.toBeNull()
+  release()
+  await expect(page.getByTestId('render-thumbnails')).toBeVisible()
+  await expect(page.getByText('Opening the media pool…')).toHaveCount(0)
+  expect(await select.boundingBox()).toEqual(before)
+  await page.unrouteAll({ behavior: 'wait' })
   verifyConsole()
 })
