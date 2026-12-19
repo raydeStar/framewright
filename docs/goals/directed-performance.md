@@ -3354,6 +3354,13 @@ file.
 | Script checks | restore snapshot, launcher fallback, Docker environment, voice PID ownership: passed |
 | Full browser journeys, both devices | 308 passed, 10 skipped, 0 failed (19.3 min) |
 
+CI on the pull request (run 50542465164, Ubuntu) then failed two iPad journeys
+that had passed locally. Neither was retried:
+
+| Failure | Cause | Fix | Proof |
+| --- | --- | --- | --- |
+| P02 and P05: "Fetch API cannot load …/api/scenes (…/api/assets, …/api/webmcp/proposals) due to access control checks" | A save or staged proposal makes the server announce a change, and the library refreshes itself shortly after. A reload landing as that refresh starts makes WebKit refuse the outgoing page's reads and report each as a page error; Chromium says nothing. `16a5efa` found the same in the music player journey, and these two specs kept their own console checks without its helper | `093ac74`: both pass page errors through `refusedByNavigation()`, which accepts only that refusal of this server's `/api/` between a main-frame navigation's request and its document loading | With the page's document answered 1.5 s late (a local route on the document only), both failed 6 of 6 on the iPad project before and passed 6 of 6 after; without the delay, 12 of 12 on both devices. G02 and P04 also navigate twice but passed 6 of 6 under the same delay, so they are unchanged |
+
 Not covered: nobody has watched an assembled clip, and the artist's human review
 of the motion is still open. The opt-in real-compiler facts are rerun against
 RAC `main` when the compiler pin is updated.
