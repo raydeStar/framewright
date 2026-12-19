@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { AmbientLight, AnimationMixer, Box3, Color, DirectionalLight, GridHelper, LoopRepeat, Mesh, MeshStandardMaterial, PerspectiveCamera, PMREMGenerator, Scene, SRGBColorSpace, Vector3, WebGLRenderer, type AnimationAction, type AnimationClip, type Material, type Object3D } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { watchGraphicsReset, type GraphicsState } from '../graphicsReset'
+import GraphicsResetNotice from './GraphicsResetNotice'
 import { keepsCamera, pinchZoom, zoomed, zoomLimits, ZOOM_IN, ZOOM_OUT, type KeptCamera } from '../inspectionCamera'
 import { lightRigs, type SurfaceLight } from '../inspectionLight'
 import { channelMaterial, openingLook, surfaceChannels, type SurfaceChannel, type SurfaceLook } from '../surfaceChannels'
@@ -45,6 +47,12 @@ import { sharpenTextures } from './textureQuality'
  * Resources are released explicitly when the model changes or the surface
  * closes. A WebGL context left holding geometry is how a long session turns into
  * an unexplained slowdown.
+ *
+ * A graphics device that is reset takes the drawing context with it. The
+ * model, its materials, the camera and the look are all still in the page, so
+ * when the browser gives the context back the surface is drawn again from them,
+ * without asking the server for the model again. If the context never comes
+ * back, the same model and camera are given a new surface on request.
  */
 export interface ModelViewerProps {
   contentUrl: string
@@ -73,6 +81,7 @@ const openingPitch = 0.42
 export default function ModelViewer({ contentUrl, label, dimensions, supportedClipNames, onError, onOrbit, goTo, stack, kept, look }: ModelViewerProps) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<ViewerState>('loading')
+  const [graphics, setGraphics] = useState<GraphicsState>('live')
   const [detail, setDetail] = useState('Preparing the model surface')
   const [readout, setReadout] = useState({ yaw: openingYaw, pitch: openingPitch, distance: 1 })
   // The renderer reads these rather than React state, because it runs inside an
@@ -95,7 +104,7 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
   // keyboard paths both write to it, so they can never drift apart.
   const view = useRef({ yaw: openingYaw, pitch: openingPitch, distance: 1, target: new Vector3() })
   const surface = useRef<{ place: () => void; frame: () => void; show: () => void; relight: () => void; zoom: (factor: number) => void;
-    selectClip: (name: string | null) => void; play: (value: boolean) => void; seek: (seconds: number) => void } | undefined>(undefined)
+    selectClip: (name: string | null) => void; play: (value: boolean) => void; seek: (seconds: number) => void; reopen: () => void } | undefined>(undefined)
   const drag = useRef<{ pointerId: number; x: number; y: number; panning: boolean } | undefined>(undefined)
   // Every pointer on the stage, so a second finger can turn a drag into a pinch.
   const touches = useRef(new Map<number, { x: number; y: number }>())
@@ -122,9 +131,10 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
     const container = host.current
     if (!container) return
 
+    const makeRenderer = () => new WebGLRenderer({ antialias: true, alpha: true })
     let renderer: WebGLRenderer
     try {
-      renderer = new WebGLRenderer({ antialias: true, alpha: true })
+      renderer = makeRenderer()
     } catch {
       // An honest fallback beats a blank rectangle: the rest of Framewright,
       // including this model's measurements, stays usable without WebGL.
@@ -134,6 +144,7 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
     }
 
     let disposed = false
+    setGraphics('live')
     const scene = new Scene()
     const camera = new PerspectiveCamera(38, 1, 0.01, 1000)
     const span = Math.max(width, height, depth, 0.001)
@@ -156,21 +167,22 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
       ? { yaw: resumed.yaw, pitch: resumed.pitch, distance: resumed.distance, target: new Vector3(...resumed.target) }
       : { yaw: openingYaw, pitch: openingPitch, distance: span * 2.6, target: new Vector3() }
 
-    renderer.outputColorSpace = SRGBColorSpace
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.domElement.setAttribute('aria-hidden', 'true')
-    container.appendChild(renderer.domElement)
-
     // Metal is mostly what it reflects. With lights but no surroundings a fully
     // metallic surface renders nearly black, which reads as dull paint rather
     // than as brass -- the same reason a painted character's armour came out
     // black when its metalness was wrong. A neutral room gives it something to
     // be, without putting a backdrop behind the model: the background stays
     // dark and only the surfaces pick it up.
-    const environment = new PMREMGenerator(renderer)
-    const room = new RoomEnvironment()
-    scene.environment = environment.fromScene(room, 0.04).texture
-    room.dispose?.()
+    // The room is drawn into GPU memory, so a reset device takes it along and
+    // it is drawn again, by whichever renderer is drawing then.
+    const furnish = () => {
+      const generator = new PMREMGenerator(renderer)
+      const room = new RoomEnvironment()
+      scene.environment = generator.fromScene(room, 0.04).texture
+      room.dispose?.()
+      return generator
+    }
+    let environment = furnish()
 
     // The lights are made once and only their strengths change with the rig.
     // A light at zero adds nothing, and keeping all three in the scene means
@@ -331,8 +343,6 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
       view.current.distance = zoomed(view.current.distance, factor, limits)
       place()
     }
-    surface.current = { place, frame, show, relight, zoom, selectClip, play, seek }
-
     const resize = () => {
       const width = Math.max(1, container.clientWidth)
       const height = Math.max(1, container.clientHeight)
@@ -348,7 +358,63 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
       event.preventDefault()
       zoom(event.deltaY > 0 ? ZOOM_OUT : ZOOM_IN)
     }
-    renderer.domElement.addEventListener('wheel', wheel, { passive: false })
+
+    // What belongs to one drawing surface rather than to the model. A view that
+    // is reopened gives the same scene, camera and look a new surface.
+    let unwatch = () => {}
+    const mount = () => {
+      renderer.outputColorSpace = SRGBColorSpace
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+      renderer.domElement.setAttribute('aria-hidden', 'true')
+      container.appendChild(renderer.domElement)
+      renderer.domElement.addEventListener('wheel', wheel, { passive: false })
+      unwatch = watchGraphicsReset(renderer.domElement, {
+        lost: () => { if (!disposed) setGraphics('lost') },
+        stalled: () => { if (!disposed) setGraphics('stalled') },
+        restored: () => restore(),
+      })
+    }
+    const unmount = () => {
+      unwatch()
+      renderer.domElement.removeEventListener('wheel', wheel)
+      renderer.domElement.remove()
+    }
+
+    // The browser gave the context back, empty. Three.js has rebuilt its own
+    // state and uploads the model's geometry, textures and materials again on
+    // the next draw, from the objects this page still holds. The room is the
+    // one thing this view drew into GPU memory itself, so it is drawn again,
+    // and then the picture, from the camera and under the light left there.
+    const restore = () => {
+      if (disposed) return
+      // The old room's GPU memory went with the device; disposing it now would
+      // only hand the returned context names it never issued.
+      environment = furnish()
+      relight()
+      setGraphics('live')
+    }
+
+    // The context did not come back. A new surface is made for the same model,
+    // and the lost one let go: its context went with the device, so there is
+    // nothing of it to release.
+    const reopen = () => {
+      if (disposed) return
+      // A context that came back while the artist reached for the button has
+      // already been drawn into again, and is kept.
+      if (!renderer.getContext().isContextLost()) { setGraphics('live'); draw(); return }
+      let next: WebGLRenderer
+      try { next = makeRenderer() } catch { setGraphics('refused'); return }
+      unmount()
+      renderer.dispose()
+      renderer = next
+      mount()
+      environment = furnish()
+      relight()
+      resize()
+      setGraphics('live')
+    }
+    surface.current = { place, frame, show, relight, zoom, selectClip, play, seek, reopen }
+    mount()
 
     setState('loading')
     setDetail('Loading the model')
@@ -417,6 +483,9 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
 
     return () => {
       disposed = true
+      // Closing the view releases its context on purpose below. That is not a
+      // reset, and nothing should ask for the context back.
+      unwatch()
       cancelAnimationFrame(motionFrame)
       mixer?.stopAllAction()
       if (loaded) mixer?.uncacheRoot(loaded)
@@ -570,7 +639,7 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
   // A single channel is unlit, so there is no light to choose while one is shown.
   const lightApplies = !painted || channel === 'lit'
 
-  return <div className="model-viewer" data-testid="model-viewer" data-state={state} data-light={light}>
+  return <div className="model-viewer" data-testid="model-viewer" data-state={state} data-graphics={graphics} data-light={light}>
     <div
       ref={host}
       className="model-stage"
@@ -585,6 +654,7 @@ export default function ModelViewer({ contentUrl, label, dimensions, supportedCl
       onPointerCancel={pointerUp}
       onContextMenu={event => event.preventDefault()}
     />
+    <GraphicsResetNotice state={graphics} onReopen={() => surface.current?.reopen()} />
     <div className="model-viewer-bar">
       <span data-testid="model-viewer-state" role="status"
         title={state === 'ready' ? 'Right-drag and a two-finger drag slide the view too; the plus and minus keys zoom' : undefined}>{detail}</span>

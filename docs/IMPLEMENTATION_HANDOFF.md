@@ -1,5 +1,34 @@
 # Framewright implementation handoff
 
+## 3D views come back after a graphics reset (2026-12-19)
+
+- **Why.** A driver update, a driver reset or WebKit evicting an old context
+  takes a view's WebGL context away. Three.js already asks for it back and
+  rebuilds its own state, but the model and scene views draw only on demand, so
+  the stage stayed blank until the view was reopened, and the model view's
+  room (a render target) was gone for good.
+- **Restore.** `src/graphicsReset.ts` listens on each view's canvas, prevents
+  the loss, and reports `lost`, then `stalled` after 3 s. On restore
+  `ModelViewer` draws its room again and redraws; `SceneViewport` redraws.
+  Both draw from the model, materials, camera, look and selection still in the
+  page, and neither fetches the model again.
+- **Reopen.** While stalled, `GraphicsResetNotice` offers **Reopen view**: a new
+  renderer and canvas for the same scene graph and camera; the scene's handles
+  move to the new canvas. A refused new context says so and keeps the button.
+  The lost canvas is hidden, so the stage stays dark rather than white.
+- **Honesty.** A scene still is refused while its context is lost instead of
+  encoding a blank PNG. The views stop listening before the unmount's
+  `forceContextLoss()`, which still runs only on unmount.
+- **Proof.** `graphics-reset.spec.ts`, desktop Chromium and iPad WebKit, with
+  `WEBGL_lose_context`: picture, camera, light, selection, handle position and
+  drag, no model download, and a count of every `loseContext()` call. On the
+  original views it fails in both browsers, whose stages stayed blank after
+  the context came back. `unit/graphicsReset.test.ts` covers the watcher.
+- **Not covered.** The shared poster renderer (`modelPoster.ts`) has no such
+  handling, and a poster made while its context is lost may be stored blank.
+  A real driver reset was not reproduced; the loss is the browser's own
+  synthetic one, which sends the same events.
+
 ## A long scene name no longer pushes the iPad stage off screen (2026-12-19)
 
 - **Defect.** The list of scenes in the scene header is as wide as its longest

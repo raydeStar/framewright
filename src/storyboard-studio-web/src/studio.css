@@ -2304,6 +2304,17 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .scene-stage:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .scene-stage canvas{display:block;width:100%;height:100%}
 .scene-fallback{position:relative;z-index:1;margin:0;color:var(--quiet);font-size:var(--text-2xs);line-height:1.45}
+/* A 3D view whose graphics device was reset says so over its stage, which is
+   blank until the device comes back or the view is reopened. The notice shares
+   the stage's grid cell, so it sits over the picture without moving it. */
+.model-viewer>.model-stage,.scene-stage-frame>.scene-stage,.graphics-reset{grid-area:1/1}
+/* A canvas without its context shows nothing true (Chromium paints an opaque
+   one white with a broken-image mark), so the stage's own dark shows instead. */
+.model-viewer:not([data-graphics='live']) .model-stage canvas,.scene-viewport:not([data-graphics='live']) .scene-stage canvas{visibility:hidden}
+.graphics-reset{z-index:2;place-self:center;max-width:min(360px,calc(100% - 32px))}
+.graphics-reset-card{display:grid;justify-items:start;gap:10px;padding:14px 16px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface-2);color:var(--text);font-size:var(--text-xs);line-height:1.45}
+.graphics-reset-card p{margin:0}
+.graphics-reset-card button{min-height:40px;padding:0 13px;border:1px solid var(--accent);border-radius:6px;background:color-mix(in srgb,var(--accent) 18%,var(--surface-2));color:var(--text);font-weight:650}
 .scene-empty{display:grid;place-content:center;justify-items:center;gap:10px;color:var(--quiet);text-align:center}
 .scene-inspector{min-height:0;overflow-y:auto;padding:16px;border-left:1px solid var(--line);background:var(--surface-1);display:grid;gap:18px;align-content:start}
 .scene-inspector h2{display:flex;align-items:center;justify-content:space-between;gap:7px;margin:0 0 9px;font-size:var(--text-sm);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}

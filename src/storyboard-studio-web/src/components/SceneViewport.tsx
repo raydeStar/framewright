@@ -8,6 +8,8 @@ import { turnJoint, type JointTurns, type PersonJoint } from '../scenePoses'
 import { frameGuide, framedFieldOfView, orbitCameraPosition } from '../sceneFraming'
 import { ACESFilmicToneMapping, NoToneMapping, PCFShadowMap, PointLight } from 'three'
 import { sharpenTextures } from './textureQuality'
+import { watchGraphicsReset, type GraphicsState } from '../graphicsReset'
+import GraphicsResetNotice from './GraphicsResetNotice'
 import { clockAt, currentMotionVersion, legacyMotionVersion, sharedPosition, sharedTravelVersion, valueAt, place as placeInScene, rootAt, type TranslationTrack, type Vec3 } from '../sceneMotion'
 // A skinned mesh cannot be cloned with Object3D.clone: the copies would share
 // one skeleton and pose identically, which is the opposite of two instances.
@@ -30,6 +32,11 @@ import type { SceneCameraSummary, SceneEnvironmentSummary, SceneInstanceSummary,
  * itself, simple geometry at a stated size. It is drawn solid and tinted by
  * name so two stand-ins are never mistaken for one another, and never with the
  * wireframe that means "this model would not load".
+ *
+ * A graphics device that is reset takes the drawing context with it, but not
+ * the scene: every object, its loaded model, the camera and the selection are
+ * still here, so the view is drawn again from them when the browser gives the
+ * context back, and given a new surface on request when it does not.
  */
 export interface SceneViewportProps {
   instances: SceneInstanceSummary[]
@@ -84,6 +91,7 @@ const jointsKey = (shape: ScenePlaceholderSummary) => shape.joints ? JSON.string
 export default function SceneViewport({ instances, camera, environment, selectedId, noteMode, playhead, playing, onSelect, onCameraChange, onPlaceNote, onCaptureReady, onTransform, onPose, poseJoint, onPoseJoint, framing }: SceneViewportProps) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<ViewportState>('loading')
+  const [graphics, setGraphics] = useState<GraphicsState>('live')
   const [handleMode, setHandleMode] = useState<HandleMode | 'pose'>('move')
   const [snap, setSnap] = useState(false)
   const surface = useRef<{
@@ -96,6 +104,7 @@ export default function SceneViewport({ instances, camera, environment, selected
     handles: (mode: HandleMode | 'pose', snap: boolean, enabled: boolean, joint?: PersonJoint) => void
     handleDragging: () => boolean
     floorDrop: (instanceId: string) => SceneInstanceTransform | undefined
+    reopen: () => void
   } | undefined>(undefined)
   const transformed = useRef(onTransform)
   transformed.current = onTransform
@@ -121,8 +130,9 @@ export default function SceneViewport({ instances, camera, environment, selected
     const container = host.current
     if (!container) return
 
+    const makeRenderer = () => new WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true })
     let renderer: WebGLRenderer
-    try { renderer = new WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true }) }
+    try { renderer = makeRenderer() }
     catch { setState('unsupported'); return }
 
     let disposed = false
@@ -138,11 +148,6 @@ export default function SceneViewport({ instances, camera, environment, selected
     const clipFiles = new Map<string, AnimationClip[]>()
     const clipLoads = new Map<string, Promise<void>>()
     const players = new Map<string, { mixer: AnimationMixer; action: AnimationAction; key: string; object: Object3D }>()
-
-    renderer.outputColorSpace = SRGBColorSpace
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.domElement.setAttribute('aria-hidden', 'true')
-    container.appendChild(renderer.domElement)
 
     const ambient = new AmbientLight(0xffffff, environment.ambientIntensity)
     const key = new DirectionalLight(0xffffff, environment.keyIntensity)
@@ -280,7 +285,10 @@ export default function SceneViewport({ instances, camera, environment, selected
       draw()
     }
 
+    // The light last asked for, so a new surface is set up the same way.
+    let lit = environment
     const light = (next: SceneEnvironmentSummary) => {
+      lit = next
       ambient.intensity = next.ambientIntensity
       ambient.color.set(next.ambientColor ?? '#ffffff')
       key.intensity = next.keyIntensity
@@ -783,6 +791,10 @@ export default function SceneViewport({ instances, camera, environment, selected
       await clipsReady(currentInstances)
       await picturesReady(currentInstances)
       if (disposed) throw new Error('The scene closed before it could be rendered.')
+      // A lost context draws nothing, and its canvas would encode as a blank
+      // still that looked like a successful render.
+      if (renderer.getContext().isContextLost())
+        throw new Error('The graphics device was reset. Wait for the scene view to come back, then render again.')
 
       const originalView = { ...view.current, target: [...view.current.target] }
       const originalRatio = renderer.getPixelRatio()
@@ -904,7 +916,60 @@ export default function SceneViewport({ instances, camera, environment, selected
       place()
       report.current({ ...view.current })
     }
-    renderer.domElement.addEventListener('wheel', wheel, { passive: false })
+
+    // What belongs to one drawing surface rather than to the scene. A view that
+    // is reopened gives the same objects, camera and selection a new surface.
+    let unwatch = () => {}
+    const mount = () => {
+      renderer.outputColorSpace = SRGBColorSpace
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+      renderer.domElement.setAttribute('aria-hidden', 'true')
+      container.appendChild(renderer.domElement)
+      renderer.domElement.addEventListener('wheel', wheel, { passive: false })
+      unwatch = watchGraphicsReset(renderer.domElement, {
+        lost: () => { if (!disposed) setGraphics('lost') },
+        stalled: () => { if (!disposed) setGraphics('stalled') },
+        restored: () => restore(),
+      })
+    }
+    const unmount = () => {
+      unwatch()
+      renderer.domElement.removeEventListener('wheel', wheel)
+      renderer.domElement.remove()
+    }
+
+    // The browser gave the context back, empty. Three.js has rebuilt its own
+    // state and uploads every geometry, texture and material again on the next
+    // draw, from the objects this page still holds, and shadows are drawn anew
+    // with every frame. So the scene is simply drawn again, from the same
+    // camera, with the same selection and handles.
+    const restore = () => {
+      if (disposed) return
+      place()
+      setGraphics('live')
+    }
+
+    // The context did not come back. A new surface is made for the same scene
+    // and the lost one let go: its context went with the device, so there is
+    // nothing of it to release. The handles move to the new surface, which is
+    // the one the pointer now reaches.
+    const reopen = () => {
+      if (disposed) return
+      // A context that came back while the artist reached for the button has
+      // already been drawn into again, and is kept.
+      if (!renderer.getContext().isContextLost()) { restore(); return }
+      let next: WebGLRenderer
+      try { next = makeRenderer() } catch { setGraphics('refused'); return }
+      unmount()
+      renderer.dispose()
+      renderer = next
+      mount()
+      handles.connect(renderer.domElement)
+      light(lit)
+      resize()
+      setGraphics('live')
+    }
+    mount()
 
     // Clicking picks the object under the pointer. Dragging orbits instead, so
     // a camera move never changes the selection.
@@ -973,7 +1038,7 @@ export default function SceneViewport({ instances, camera, environment, selected
       draw()
     }
 
-    surface.current = { place, sync, light, pick, frame, animate, handles: setHandles, handleDragging: () => handles.dragging, floorDrop }
+    surface.current = { place, sync, light, pick, frame, animate, handles: setHandles, handleDragging: () => handles.dragging, floorDrop, reopen }
     onCaptureReady?.(capture)
     resize()
     place()
@@ -981,6 +1046,9 @@ export default function SceneViewport({ instances, camera, environment, selected
 
     return () => {
       disposed = true
+      // Closing the view releases its context on purpose below. That is not a
+      // reset, and nothing should ask for the context back.
+      unwatch()
       onCaptureReady?.(undefined)
       surface.current = undefined
       observer.disconnect()
@@ -1085,7 +1153,7 @@ export default function SceneViewport({ instances, camera, environment, selected
   }
 
   const guide = framing ? frameGuide(stageSize.width, stageSize.height, framing.aspect) : undefined
-  return <div className="scene-viewport" data-testid="scene-viewport" data-state={state}>
+  return <div className="scene-viewport" data-testid="scene-viewport" data-state={state} data-graphics={graphics}>
     <div className="scene-stage-frame">
       <div
         ref={host}
@@ -1112,6 +1180,7 @@ export default function SceneViewport({ instances, camera, environment, selected
         style={{ left: guide.left, top: guide.top, width: guide.width, height: guide.height }}>
         <span>{framing!.label}</span>
       </div>}
+      <GraphicsResetNotice state={graphics} onReopen={() => surface.current?.reopen()} />
     </div>
     <div className="scene-viewport-bar">
       <span data-testid="scene-object-count">{instances.length} {instances.length === 1 ? 'object' : 'objects'}</span>
