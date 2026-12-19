@@ -1,6 +1,7 @@
 using StoryboardStudio.Core;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 
 namespace StoryboardStudio.Api.Tests;
 
@@ -18,14 +19,12 @@ public sealed class ProjectInterviewTests(StudioApiFactory factory) : IClassFixt
         ["Character", "Role", "Wardrobe", "Pose", "Location", "Architecture", "Prop", "Style", "World"];
     private readonly HttpClient client = factory.CreateClient();
 
-    private async Task<HttpResponseMessage> PostInterviewAsync(ProjectInterviewRequest request)
-    {
-        // The shared test host deliberately points Codex at a nonexistent test
-        // executable. This upper bound catches any future regression that tries
-        // the developer's real login and waits through the production timeout.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        return await client.PostAsJsonAsync("/api/codex/project-interview", request, timeout.Token);
-    }
+    // The shared test host points Codex at an executable that does not exist, so an
+    // interview can neither use the developer's real login nor wait through the
+    // production timeout. TheInterviewCanOnlyReachTheTestHostsMissingCodex pins that
+    // without a clock; a wall-clock bound here failed whenever the machine was busy.
+    private Task<HttpResponseMessage> PostInterviewAsync(ProjectInterviewRequest request) =>
+        client.PostAsJsonAsync("/api/codex/project-interview", request);
 
     private async Task<ProjectInterviewProposal> InterviewAsync(ProjectInterviewRequest request)
     {
@@ -36,6 +35,18 @@ public sealed class ProjectInterviewTests(StudioApiFactory factory) : IClassFixt
         Assert.False(proposal.Live);
         Assert.Contains("Codex could not be reached", proposal.Detail, StringComparison.OrdinalIgnoreCase);
         return proposal;
+    }
+
+    [Fact]
+    public async Task TheInterviewCanOnlyReachTheTestHostsMissingCodex()
+    {
+        // The interview and the integration check resolve Codex the same way, and the
+        // check says whether that process started. A process that never starts can
+        // neither reach a real login nor run long, whatever the machine is doing.
+        Assert.False(File.Exists(factory.DisabledCodexExecutable));
+        using var integrations = await client.GetFromJsonAsync<JsonDocument>("/api/integrations");
+        var codex = integrations!.RootElement.EnumerateArray().Single(x => x.GetProperty("id").GetString() == "codex");
+        Assert.Equal("CLI not found", codex.GetProperty("headline").GetString());
     }
 
     [Fact]

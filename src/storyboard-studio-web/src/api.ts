@@ -2,7 +2,7 @@ import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, Ima
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
-import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary } from './types'
+import type { AssetReviewDecision, AssetReviewNoteSummary, ShipAssetsRequest, ShipmentPreview, ShipmentReceipt, ShippingTargetSummary, DirectorAssetView, DirectorShotView, ModelGenerationReadiness, ModelPreparationEvidence, ModelProfileSummary, ModelSectionPaintPlan, ModelTriangleBudget, RigPoseSummary, SceneBlockoutPlanSummary, SceneClipBindingSummary, SceneMotionEvaluationSummary, SceneMotionSampleSummary, ScenePlaceholderSummary, SceneRigidMotionSummary, SceneAnnotationSummary, SceneCameraSummary, SceneEnvironmentSummary, SceneListItem, SceneProposalSummary, SceneRenderFrameReceipt, SceneRenderSummary, SceneShotBindingSummary, SceneBlockingContractSummary, SceneBlockoutPairSummary, SceneBlockoutRenderPlanSummary, SceneSummary, ShotRevisionInstructions, BlockoutMotionPlanSummary, ShotVideoChoiceSummary, ShotVideoPlansSummary, ShotVideoGuideExportsSummary, VideoGuideExportSummary, VideoTakeImportSummary, H3PacketDiagnosticsSummary, ScenePerformancePayloadV1, ScenePerformanceSummary, HostedVideoConsentSummary, ShotHostedVideoTakesSummary, ScenePerformanceProposalSummary, MotionLibraryOverview, MotionPlanSpanRequest, MotionPlanVerdict, MotionCandidateSummary, UsedMotionCandidateSummary, MotionPackageExportsSummary, MotionPackageSummary } from './types'
 
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); this.name = 'ApiError' } }
 
@@ -80,6 +80,10 @@ export const studioApi = {
   testComfyUi: (endpoint: string) => request<ComfyUiConnectionTest>('/api/setup/comfyui/test', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ endpoint }) }),
   saveOpenAiCredential: (apiKey: string) => request<CredentialStatus>('/api/credentials/openai', { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ apiKey }) }),
   deleteOpenAiCredential: () => request<CredentialStatus>('/api/credentials/openai', { method: 'DELETE', headers: { 'X-Storyboard-Studio': '1' } }),
+  // V01b · the Meta key's own slot. Only its status ever comes back.
+  metaCredentialStatus: () => request<CredentialStatus>('/api/integrations/meta/credential'),
+  saveMetaCredential: (apiKey: string) => request<CredentialStatus>('/api/integrations/meta/credential', { method: 'PUT', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify({ apiKey }) }),
+  deleteMetaCredential: () => request<CredentialStatus>('/api/integrations/meta/credential', { method: 'DELETE', headers: { 'X-Storyboard-Studio': '1' } }),
   updateProject: (project: ProjectSummary) => request<ProjectSummary>('/api/project', { method: 'PUT', body: JSON.stringify({ expectedUpdatedAt: project.updatedAt, name: project.name, production: project.production, sequenceCode: project.sequenceCode, sequenceName: project.sequenceName, framesPerSecond: project.framesPerSecond, aspectRatio: project.aspectRatio, deliveryWidth: project.deliveryWidth, deliveryHeight: project.deliveryHeight, colorSpace: project.colorSpace, audioSampleRate: project.audioSampleRate, visualStyle: project.visualStyle, worldCanon: project.worldCanon, promptDirectives: project.promptDirectives, negativeDirectives: project.negativeDirectives }) }),
   projects: () => request<ProjectListItem[]>('/api/projects'),
   projectInterview: (body: { kind: string; look: string; cast: string; locked: string }) => request<ProjectInterviewProposal>('/api/codex/project-interview', { method: 'POST', body: JSON.stringify(body) }),
@@ -218,8 +222,77 @@ export const studioApi = {
   blockoutMotionPlan: (shotId: string, startCandidateId?: string) =>
     request<BlockoutMotionPlanSummary>(`/api/shots/${shotId}/blockout-motion${startCandidateId ? `?startCandidateId=${encodeURIComponent(startCandidateId)}` : ''}`),
   // Freezes a video packet that follows the blockout take; nothing is sent until dispatch.
-  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string }) =>
+  prepareBlockoutMotion: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; quality: 'Low' | 'Medium' | 'High'; firstFrameCandidateId?: string; takeId: string; guideRenderJobId?: string; planDigest?: string }) =>
     request<GenerationManifestSummary>(`/api/shots/${shotId}/blockout-motion`, { method: 'POST', body: JSON.stringify(body) }),
+  // V01: every registered destination's plan from one guide, from local data only. Reading it saves and sends nothing.
+  videoPlans: (shotId: string, query: { expectedShotVersion: number; quality: 'Low' | 'Medium' | 'High'; renderJobId?: string; startCandidateId?: string }) => {
+    const params = new URLSearchParams({ expectedShotVersion: String(query.expectedShotVersion), quality: query.quality })
+    if (query.renderJobId) params.set('renderJobId', query.renderJobId)
+    if (query.startCandidateId) params.set('startCandidateId', query.startCandidateId)
+    return request<ShotVideoPlansSummary>(`/api/shots/${shotId}/video-plans?${params.toString()}`)
+  },
+  // V01a: the manual route. Exporting freezes a folder to download; nothing is uploaded.
+  exportVideoGuide: (shotId: string, body: { expectedShotVersion: number; direction: string; guideRenderJobId?: string; destination?: string; firstFrameCandidateId?: string }) =>
+    request<VideoGuideExportSummary>(`/api/shots/${shotId}/video-guide-exports`, { method: 'POST', body: JSON.stringify(body) }),
+  videoGuideExports: (shotId: string) => request<ShotVideoGuideExportsSummary>(`/api/shots/${shotId}/video-guide-exports`),
+  importVideoTake: async (shotId: string, returnId: string, file: File, tool: string, settings: string) => {
+    const form = new FormData(); form.append('file', file); form.append('tool', tool); form.append('settings', settings)
+    const response = await fetch(`/api/shots/${shotId}/video-guide-exports/${returnId}/takes`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: form })
+    if (!response.ok) { const text = await response.text(); let problem: { error?: string; title?: string } | undefined; try { problem = JSON.parse(text) } catch { /* keep text */ } throw new ApiError(problem?.error || problem?.title || text || `${response.status} ${response.statusText}`, response.status) }
+    return response.json() as Promise<VideoTakeImportSummary>
+  },
+  // V01b · freezes a packet for one hosted destination from its reviewed plan; nothing is uploaded.
+  prepareHostedVideo: (shotId: string, profileId: string, body: { expectedShotVersion: number; motionBrief: string; firstFrameCandidateId?: string; guideRenderJobId?: string; planDigest?: string; takeId?: string }) =>
+    request<GenerationManifestSummary>(`/api/shots/${shotId}/hosted-video/${encodeURIComponent(profileId)}`, { method: 'POST', body: JSON.stringify(body) }),
+  // V01b · every file, the estimate and the notices for one frozen packet. Reading it sends nothing.
+  hostedConsent: (manifestId: string) => request<HostedVideoConsentSummary>(`/api/manifests/${manifestId}/hosted-consent`),
+  // V01b · the artist's approval of that exact list: uploading and creating the video happen together, or not at all.
+  hostedGenerate: (manifestId: string, body: { expectedManifestHash: string; consentDigest: string }) =>
+    request<JobSummary>(`/api/manifests/${manifestId}/hosted-generate`, { method: 'POST', headers: { 'X-Storyboard-Studio': '1' }, body: JSON.stringify(body) }),
+  hostedTakes: (shotId: string) => request<ShotHostedVideoTakesSummary>(`/api/shots/${shotId}/hosted-takes`),
+  h3Diagnostics: (shotId: string, manifestId: string) => request<H3PacketDiagnosticsSummary>(`/api/shots/${shotId}/video-manifests/${manifestId}/h3-diagnostics`),
+  // P02: an actor's performance. Reading writes nothing; save and undo each write one revision.
+  scenePerformance: (sceneId: string, instanceId: string) =>
+    request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance`),
+  saveScenePerformance: (sceneId: string, instanceId: string, body: { expectedSceneVersion: number; expectedRevision: number; idempotencyKey: string; payload: ScenePerformancePayloadV1 }) =>
+    request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance`, { method: 'PUT', body: JSON.stringify(body) }),
+  undoScenePerformance: (sceneId: string, instanceId: string, body: { expectedSceneVersion: number; expectedRevision: number; idempotencyKey: string }) =>
+    request<ScenePerformanceSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance/undo`, { method: 'POST', body: JSON.stringify(body) }),
+  // P05 · proposals. Staging writes no revision; apply and reject are the artist's, from the panel.
+  performanceProposals: (sceneId: string, instanceId: string) =>
+    request<ScenePerformanceProposalSummary[]>(`/api/scenes/${sceneId}/instances/${instanceId}/performance/proposals`),
+  stagePerformanceProposal: (sceneId: string, instanceId: string, body: {
+    expectedSceneVersion: number; expectedRevision: number; observedStateToken: string; rangeStart: number; rangeEnd: number
+    rationale: string; idempotencyKey: string; payload: ScenePerformancePayloadV1; observedTime?: number
+  }) => request<ScenePerformanceProposalSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/performance/proposals`, { method: 'POST', body: JSON.stringify(body) }),
+  applyPerformanceProposal: (proposalId: string) =>
+    request<ScenePerformanceProposalSummary>(`/api/performance-proposals/${proposalId}/apply`, { method: 'POST' }),
+  rejectPerformanceProposal: (proposalId: string) =>
+    request<ScenePerformanceProposalSummary>(`/api/performance-proposals/${proposalId}/reject`, { method: 'POST' }),
+  // P04: motion candidates. The browser sends IDs and numbers; the server builds the compiler requests.
+  motionLibrary: () => request<MotionLibraryOverview>('/api/motion-library'),
+  checkMotionPlan: (sceneId: string, instanceId: string, body: { libraryId: string; contactId: string; spans: MotionPlanSpanRequest[]; assemble: boolean }) =>
+    request<MotionPlanVerdict>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-plan/check`, { method: 'POST', body: JSON.stringify(body) }),
+  motionCandidates: (sceneId: string, instanceId: string) =>
+    request<MotionCandidateSummary[]>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-candidates`),
+  createMotionCandidate: (sceneId: string, instanceId: string, body: {
+    expectedSceneVersion: number; expectedPerformanceRevision: number; contactId: string; libraryId: string
+    spans: MotionPlanSpanRequest[]; idempotencyKey: string; correctionOf?: string | null; adjustCm?: number[] | null; driftToleranceMm?: number | null
+  }) => request<MotionCandidateSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-candidates`, { method: 'POST', body: JSON.stringify(body) }),
+  decideMotionCandidate: (attemptId: string, body: { decision: 'Approved' | 'Rejected'; note: string }) =>
+    request<MotionCandidateSummary>(`/api/motion-candidates/${attemptId}/decision`, { method: 'POST', body: JSON.stringify(body) }),
+  useMotionCandidate: (attemptId: string, body: { expectedSceneVersion: number; expectedPerformanceRevision: number; idempotencyKey: string }) =>
+    request<UsedMotionCandidateSummary>(`/api/motion-candidates/${attemptId}/use`, { method: 'POST', body: JSON.stringify(body) }),
+  // G02 · an approved candidate as a game-engine motion package. Reading describes the compiler once; exporting freezes one package.
+  motionPackages: (attemptId: string) => request<MotionPackageExportsSummary>(`/api/motion-candidates/${attemptId}/motion-packages`),
+  exportMotionPackage: (attemptId: string, body: { clipName: string; eventKinds: Record<string, string>; idempotencyKey: string }) =>
+    request<MotionPackageSummary>(`/api/motion-candidates/${attemptId}/motion-packages`, { method: 'POST', body: JSON.stringify(body) }),
+  motionPackage: (exportId: string) => request<MotionPackageSummary>(`/api/motion-packages/${exportId}`),
+  motionPackageDownloadUrl: (exportId: string) => `/api/motion-packages/${exportId}/download`,
+  videoChoice: (shotId: string) => request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`),
+  // Saves which take the video follows and where it would be made; nothing is prepared or sent.
+  saveVideoChoice: (shotId: string, body: { expectedRevision: number; renderJobId: string; contentHash: string; fromFrame: number; toFrame: number; destinationId: string }) =>
+    request<{ choice?: ShotVideoChoiceSummary | null }>(`/api/shots/${shotId}/video-choice`, { method: 'PUT', body: JSON.stringify({ ...body, mode: 'FollowPerformance' }) }),
   // Freezes a manifest only; dispatchManifest is what starts the engine.
   renderFromBlockout: (bindingId: string, body: { expectedShotVersion: number; adapterId: string; startCandidateId?: string }) =>
     request<GenerationManifestSummary>(`/api/scene-stills/${bindingId}/render-from-blockout`, { method: 'POST', body: JSON.stringify(body) }),
@@ -267,6 +340,8 @@ export const studioApi = {
     request<SceneRenderSummary>(`/api/scene-renders/${jobId}/complete`, { method: 'POST' }),
   sceneMotionSample: (sceneId: string, instanceId: string, time: number) =>
     request<SceneMotionSampleSummary>(`/api/scenes/${sceneId}/instances/${instanceId}/motion-sample?time=${time}`),
+  sceneMotionEvaluation: (sceneId: string, time: number) =>
+    request<SceneMotionEvaluationSummary>(`/api/scenes/${sceneId}/motion-evaluation?time=${time}`),
   sceneAnnotations: (sceneId: string) => request<SceneAnnotationSummary[]>(`/api/scenes/${sceneId}/annotations`),
   addSceneAnnotation: (sceneId: string, body: { instanceId: string; anchor: number[]; camera: SceneCameraSummary; body: string }) =>
     request<SceneAnnotationSummary>(`/api/scenes/${sceneId}/annotations`, { method: 'POST', body: JSON.stringify(body) }),
@@ -287,6 +362,10 @@ export const studioApi = {
     request<WebMcpEnvelope<SceneBlockoutPlanSummary>>('/api/webmcp/scene-blockouts', { method: 'POST', body: JSON.stringify(body), signal }),
   webMcpProposeSceneEdit: (body: Record<string, unknown>, signal?: AbortSignal) =>
     request<WebMcpEnvelope<SceneProposalSummary>>('/api/webmcp/scene-proposals', { method: 'POST', body: JSON.stringify(body), signal }),
+  webMcpPerformanceContext: (sceneId: string, instanceId: string, rangeStart: number, rangeEnd: number, time: number, signal?: AbortSignal) =>
+    request<WebMcpEnvelope<Record<string, unknown>>>(`/api/webmcp/director/performance-context?sceneId=${sceneId}&instanceId=${instanceId}&rangeStart=${rangeStart}&rangeEnd=${rangeEnd}&time=${encodeURIComponent(String(time))}`, { signal }),
+  webMcpProposePerformanceChange: (body: Record<string, unknown>, signal?: AbortSignal) =>
+    request<WebMcpEnvelope<ScenePerformanceProposalSummary>>('/api/webmcp/performance-proposals', { method: 'POST', body: JSON.stringify(body), signal }),
   prepareManifest: (shotId: string, body: { expectedShotVersion: number; expectedSketchRevision: number; route: GenerationRoute; purpose: GenerationPurpose; compositionAssetId?: string; creativeBriefOverride?: string; markupRevision?: number; allowSketchCompositionFallback?: boolean; videoEndpointRole?: 'LastFrame'; videoEndpointSourceCandidateId?: string }) => request<GenerationManifestSummary>(`/api/shots/${shotId}/manifests/prepare`, { method: 'POST', body: JSON.stringify(body) }),
   generateDraft: (shotId: string, expectedShotVersion: number, adapterId = 'comfyui-fast-draft', options?: { compositionAssetId?: string; creativeBriefOverride?: string; markupRevision?: number; allowSketchCompositionFallback?: boolean }) => request<JobSummary>(`/api/shots/${shotId}/generate-draft`, { method: 'POST', body: JSON.stringify({ expectedShotVersion, adapterId, ...options }) }),
   prepareVideoManifest: (shotId: string, body: { expectedShotVersion: number; motionBrief: string; firstFrameCandidateId?: string; lastFrameCandidateId?: string; confirmEndpointCompatibility: boolean; quality: 'Low' | 'Medium' | 'High'; takeId: string }) => request<GenerationManifestSummary>(`/api/shots/${shotId}/video-manifests/prepare`, { method: 'POST', body: JSON.stringify(body) }),

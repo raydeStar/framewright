@@ -214,8 +214,9 @@ public sealed record SceneBlockingObjectSummary(
     bool MovesDuringShot = false,
     // For a custom pose: the limbs that differ from Pose, the nearest preset.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? PoseChanges = null,
-    // For an object turning on a pivot: the still's time, in seconds, at which
-    // its placement was worked out. Null when the placement is the saved one.
+    // For an object turning on a pivot, or a character an advancing clip has
+    // walked (scene motion only): the still's time, in seconds, at which its
+    // placement was worked out. Null when the placement is the saved one.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PlacedAt = null);
 
 /// <summary>An object of the saved scene that the still does not show, and why.</summary>
@@ -260,11 +261,15 @@ public enum NewAngleZoom { Wide, Medium, Close }
 /// node. The take is &lt;Video 1&gt;, the start frame &lt;Picture 1&gt;, and
 /// the cast follows. Preparing sends nothing. Since B10 its takes promote to
 /// Max like any video take.
+/// TakeId is a take label that varies the seed; it never selects a take. V01:
+/// GuideRenderJobId names the blockout take to follow. Without it the shot's
+/// pinned take is used, and a shot with no pin falls back to its newest take.
 /// </summary>
-public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null);
+/// <param name="PlanDigest">V01a · the H3 plan the artist reviewed; when given, the packet is prepared only if planning now gives the same plan.</param>
+public sealed record PrepareBlockoutMotionRequest(int ExpectedShotVersion, string MotionBrief, VideoQuality Quality = VideoQuality.Low, Guid? FirstFrameCandidateId = null, string? TakeId = null, Guid? GuideRenderJobId = null, string? PlanDigest = null);
 
-/// <summary>The shot's newest animated blockout take: its rate and length as rendered.</summary>
-public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt);
+/// <summary>The animated blockout take a plan follows: its rate and length as rendered.</summary>
+public sealed record BlockoutMotionTakeSummary(Guid JobId, Guid AssetId, Guid BindingId, int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt, string? ContentHash = null, bool Pinned = false);
 
 /// <summary>One picture H3 would receive, by the tag the prompt calls it.</summary>
 public sealed record BlockoutMotionPictureSummary(string Tag, string Name, string Role, string? ReferenceId = null, Guid? AssetId = null);
@@ -278,6 +283,150 @@ public sealed record BlockoutMotionPictureSummary(string Tag, string Name, strin
 public sealed record BlockoutMotionPlanSummary(
     bool Enabled, BlockoutMotionTakeSummary? Take, bool Reencode, int ReferenceFrames, int FramesRead,
     BlockoutMotionPictureSummary[] Pictures, string[] TextOnly, string? Refusal);
+
+/// <summary>
+/// V01 · the performance a shot's video follows, pinned by the artist: the
+/// finished blockout take (its render job, asset, content hash and binding)
+/// and the frame range followed, [FromFrame, ToFrame). Where it would be made
+/// is a destination profile id. Revision guards a stale save.
+/// </summary>
+public sealed record ShotVideoChoiceSummary(
+    int Revision, string Mode, Guid RenderJobId, Guid AssetId, string ContentHash, Guid BindingId,
+    int FromFrame, int ToFrame, string DestinationId, DateTimeOffset? SavedAt);
+
+/// <summary>The saved choice, or none.</summary>
+public sealed record ShotVideoChoiceState(ShotVideoChoiceSummary? Choice);
+
+/// <summary>
+/// Saves which take a shot's video follows and where it would be made. Mode is
+/// FollowPerformance, the only mode V01 saves. The range must be the whole take.
+/// </summary>
+public sealed record SaveShotVideoChoiceRequest(
+    int ExpectedRevision, Guid RenderJobId, string ContentHash, int FromFrame, int ToFrame, string DestinationId,
+    string Mode = ShotVideoModes.FollowPerformance);
+
+public static class ShotVideoModes
+{
+    public const string FollowPerformance = "FollowPerformance";
+}
+
+/// <summary>One finished blockout take of the shot, as a guide could pin it.</summary>
+public sealed record VideoGuideTakeSummary(
+    Guid RenderJobId, Guid AssetId, string ContentHash, Guid BindingId, int SceneVersion, int BindingShotVersion,
+    int FramesPerSecond, int FrameCount, double Seconds, DateTimeOffset? CompletedAt, bool Pinned, bool Newest);
+
+/// <summary>One file a destination would receive, in the order it receives them.</summary>
+public sealed record VideoPlanMediaSummary(string Role, string Kind, string Name, string? Tag, string? ContentHash, bool Silent);
+
+/// <summary>
+/// V01 · VideoPlanV1: what one destination would make from the shot's pinned
+/// performance, worked out from local data only. Status is Ready, NeedsDecision
+/// or Unavailable, with a direct remedy. Nothing is uploaded, queued or spent;
+/// CanPrepare says whether this build can prepare a packet for it at all.
+/// </summary>
+public sealed record VideoPlanSummary(
+    string ProfileId, string Name, string ShortName, string Model, string Locality, string Status, string? Remedy,
+    bool FollowsPerformance, bool CanPrepare, string? PrepareNote,
+    string IntentDigest, string ProfileDigest, string PlanDigest,
+    string? GuideHash, int GuideFrames, int GuideFramesRead, int UnreadGuideFrames, string? Transformation,
+    int NativeWidth, int NativeHeight, int FramesPerSecond, int OutputFrames, double OutputSeconds, int DeliveryFrames,
+    int DeliveryWidth, int DeliveryHeight, string DeliveryConversion,
+    VideoPlanMediaSummary[] Sends, string[] WordsOnly, string[] Unsupported, string Exposure, string[] Approvals,
+    bool Seed, int? EstimatedUsdCents, string? PricingDate, string? Retention, string? AdapterId = null);
+
+/// <summary>
+/// The plans for every registered video destination from one guide: the take
+/// they follow (pinned, named in the request, or the newest), the shot's
+/// takes to choose from, and the saved choice. Refusal says why there is no
+/// guide to plan from.
+/// </summary>
+public sealed record ShotVideoPlansSummary(
+    Guid ShotId, int ShotVersion, string IntentDigest, VideoGuideTakeSummary? Guide, bool GuidePinned,
+    VideoGuideTakeSummary[] Takes, ShotVideoChoiceSummary? Choice, VideoPlanSummary[] Plans, string? Refusal);
+
+/// <summary>V01a · export a shot's guide for a tool Framewright has no connection to. Nothing is uploaded: the folder is downloaded.</summary>
+public sealed record ExportVideoGuideRequest(int ExpectedShotVersion, string Direction, Guid? GuideRenderJobId = null, string? Destination = null, Guid? FirstFrameCandidateId = null);
+
+/// <summary>One file in an exported guide folder, with its SHA-256.</summary>
+public sealed record VideoGuideExportFileSummary(string Path, string Role, string Sha256, long Bytes);
+
+/// <summary>
+/// A take returned from outside Framewright. Tool and settings are as typed and
+/// unverified; the picture facts are what the probe read. Never current or
+/// approved by itself.
+/// </summary>
+public sealed record VideoTakeImportSummary(
+    Guid Id, Guid ReturnId, Guid AssetId, string ContentUrl, string ContentHash, int Attempt, string Tool, string Settings,
+    int Width, int Height, double FramesPerSecond, long FrameCount, double DurationSeconds, string Origin, string[] Notes,
+    DateTimeOffset CreatedAt, bool Duplicate = false);
+
+/// <summary>An exported guide, its return ID, and the takes imported against it. <paramref name="Stale"/> says why it can no longer take a return.</summary>
+public sealed record VideoGuideExportSummary(
+    Guid ReturnId, Guid ShotId, string ShotCode, int ShotVersion, Guid GuideRenderJobId, string GuideContentHash,
+    int FramesPerSecond, int FrameCount, string Destination, string ManifestHash, VideoGuideExportFileSummary[] Files,
+    string DownloadUrl, string? Stale, VideoTakeImportSummary[] Takes, DateTimeOffset CreatedAt);
+
+public sealed record ShotVideoGuideExportsSummary(Guid ShotId, VideoGuideExportSummary[] Exports);
+
+/// <summary>V01a · one input a frozen H3 follow packet names, checked against the library now.</summary>
+public sealed record H3PacketMediaCheck(string Tag, string Role, Guid AssetId, string ContentHash, bool Present, bool HashMatches);
+
+public sealed record H3PacketCheck(string Name, bool Passed, string Detail);
+
+/// <summary>
+/// V01a · what a frozen H3 follow packet would give H3, read offline: the
+/// guide frames it reads and leaves, the ordered media and tags, the prompt and
+/// workflow hashes, and the guards it would meet. Nothing is sent or changed.
+/// </summary>
+public sealed record H3PacketDiagnosticsSummary(
+    Guid ManifestId, int SchemaVersion, string AdapterId, Guid TakeJobId, string TakeContentHash, int TakeFramesPerSecond, int TakeFrameCount,
+    Guid ReferenceAssetId, string ReferenceContentHash, int ReferenceFrames, bool Reencoded, int ShotFrames, int OutputFrames,
+    int FramesRead, int UnreadFrames, double ReadSeconds, double? UnreadFromSeconds, int? HoldFramesForFullRead, string Coverage,
+    string PromptSha256, string[] PromptTags, H3PacketMediaCheck[] Media, string? WorkflowSha256, int? WorkflowCastSlots,
+    H3PacketCheck[] Checks, bool ProviderCallMade);
+
+/// <summary>
+/// V01b · prepares a packet for one hosted video destination (Meta Muse Video
+/// 2 today) that follows the shot's pinned take. The direction is the artist's
+/// plain words: Framewright adds the destination's tags, so typed tags are
+/// refused. <paramref name="PlanDigest"/> is the plan the artist reviewed for
+/// that destination; a changed plan is refused.
+/// </summary>
+public sealed record PrepareHostedVideoRequest(
+    int ExpectedShotVersion, string MotionBrief, Guid? FirstFrameCandidateId = null, Guid? GuideRenderJobId = null,
+    string? PlanDigest = null, string? TakeId = null);
+
+/// <summary>V01b · one file the hosted packet would upload, in upload order.</summary>
+/// <summary>One file a hosted attempt uploads: its library name, and the role name it is actually sent under.</summary>
+public sealed record HostedUploadFileSummary(string Role, string Tag, string Name, string SentAs, string Kind, Guid AssetId, long Bytes, string Sha256);
+
+/// <summary>
+/// V01b · what the artist approves before anything leaves the computer: every
+/// file, the estimate, and the provider's terms as Framewright understands
+/// them. <paramref name="ConsentDigest"/> binds the approval to exactly this view.
+/// </summary>
+public sealed record HostedVideoConsentSummary(
+    Guid ManifestId, string ManifestHash, string ShotCode, string Provider, string Model, string EndpointHost,
+    HostedUploadFileSummary[] Files, long TotalBytes, int EstimatedUsdCents, string? PricingDate, string[] Notices, string Prompt,
+    string ConsentDigest, bool CanGenerate, string? Blocked);
+
+/// <summary>V01b · Upload and generate: the approval of one consent view, dispatched in the same step.</summary>
+public sealed record HostedVideoGenerateRequest(string ExpectedManifestHash, string ConsentDigest);
+
+/// <summary>
+/// V01b · one hosted attempt as Framewright owns it: the job, the provider's id
+/// and status as the provider gave them, the muted editing copy and the
+/// archived original. A hosted take is never current or approved by itself.
+/// <paramref name="ProfileId"/>, <paramref name="Destination"/> and
+/// <paramref name="Provider"/> say which destination made it.
+/// </summary>
+public sealed record HostedVideoTakeSummary(
+    Guid JobId, Guid ManifestId, string ManifestHash, string State, int Progress, string Phase, string? Error,
+    string? RemoteVideoId, string? RemoteStatus, Guid? EditingAssetId, string? EditingUrl, Guid? OriginalAssetId, string? OriginalUrl,
+    int EstimatedUsdCents, string? ActualUsage, bool Stale, string Origin, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt,
+    string ProfileId, string Destination, string Provider);
+
+public sealed record ShotHostedVideoTakesSummary(Guid ShotId, HostedVideoTakeSummary[] Takes);
 
 /// <summary>
 /// A finished draft of this shot rendered from another still of the same
@@ -435,7 +584,8 @@ public sealed record RigBonePoseRequest(string Bone, double[] Rotation);
 
 public sealed record RigPoseRequest(RigBonePoseRequest[] Pose);
 
-public sealed record RigJointPlacementSummary(string Bone, string? Parent, double[] Position, double[] RestPosition);
+/// <param name="WorldPosition">Where the joint is in the scene, for a sample of a placed object; absent for a pose of the model alone.</param>
+public sealed record RigJointPlacementSummary(string Bone, string? Parent, double[] Position, double[] RestPosition, double[]? WorldPosition = null);
 
 /// <summary>
 /// Where a rig's bones land under one pose. It is bound to the exact model
@@ -770,10 +920,18 @@ public sealed record ModelClipSummary(
 /// A clip bound to one scene object, with that object's own playback settings.
 /// Two objects can share one clip and still be trimmed, looped, sped, and
 /// scrubbed independently, because every one of these values lives here.
+///
+/// <paramref name="MotionVersion"/> is the version of the scene-motion rules the
+/// binding plays under: 1 for a binding saved before scene motion, which keeps
+/// the clip's root travel inside the pose as it was always drawn; 2 for scene
+/// motion. A scene always reports it. Left out when saving, a binding the scene
+/// already holds keeps its version and a new one gets scene motion; a snapshot
+/// written before it existed is version 1.
 /// </summary>
 public sealed record SceneClipBindingSummary(
     Guid ClipAssetId, string ClipName, string? ClipAssetName,
-    double Start, double End, double Speed, double Time, bool Loop, string RootMotion);
+    double Start, double End, double Speed, double Time, bool Loop, string RootMotion,
+    int? MotionVersion = null);
 
 /// <summary>
 /// A rigid part turning about a declared pivot, with no skeleton involved. The
@@ -783,11 +941,373 @@ public sealed record SceneClipBindingSummary(
 public sealed record SceneRigidMotionSummary(
     double[] Pivot, string Axis, double FromRadians, double ToRadians, double Seconds, bool PingPong);
 
-/// <summary>Where one object sits at one exact time. Calculated, never stored.</summary>
+/// <summary>
+/// Where one object sits at one exact time. Calculated, never stored.
+/// <paramref name="Position"/> is the object's place in the scene at that time;
+/// <paramref name="RootOffset"/> is how far its clip has moved it there from
+/// where it was put. For a character, <paramref name="ClipTime"/>,
+/// <paramref name="Cycle"/> and <paramref name="Phase"/> say where it is inside
+/// its clip, and each joint carries its scene position as well as its position
+/// in the skeleton's own space.
+/// </summary>
 public sealed record SceneMotionSampleSummary(
     Guid SceneId, Guid InstanceId, string InstanceName, double Time, string Kind,
     RigJointPlacementSummary[] Joints, double[] RootOffset, string RootMotion,
-    double[] Position, double[] Rotation, double Angle);
+    double[] Position, double[] Rotation, double Angle,
+    double[]? Scale = null, double? ClipTime = null, long? Cycle = null, string? Phase = null, int? MotionVersion = null);
+
+/// <summary>Every object in one scene version at one scene time, as the viewport draws and a capture renders it.</summary>
+public sealed record SceneMotionEvaluationSummary(Guid SceneId, int SceneVersion, double Time, SceneMotionSampleSummary[] Instances);
+
+// P02 · a performance in the scene (docs/goals/directed-performance.md, sections 5 and 7).
+
+/// <summary>
+/// One named beat, at a whole frame of the performance's own timeline (frame 0
+/// is scene time 0). Ids are the artist's stable handles for a beat, so a
+/// rename is not a move.
+/// </summary>
+public sealed record PerformanceEventV1(string Id, string Name, int Frame);
+
+/// <summary>
+/// One span of motion. In this build a performance holds exactly one, and it is
+/// the actor's own clip binding: the same clip, trim, speed, loop, root motion
+/// and motion version, covering the whole timeline. The binding stays the one
+/// source that moves the actor; the span says which binding a revision was
+/// made against.
+/// </summary>
+public sealed record PerformanceSpanV1(
+    string Id, Guid ClipAssetId, string ClipName, double SourceIn, double SourceOut, double Speed, bool Loop,
+    string RootMotion, int MotionVersion, int StartFrame, int EndFrame);
+
+/// <summary>
+/// A hand or sole held on one point of another object in the scene for a frame
+/// interval. <paramref name="LocalTarget"/> is in the prop's own space, in
+/// metres, so moving the prop moves the target with it.
+/// <paramref name="PropAssetId"/> is the model revision the point was chosen
+/// on (null for a stand-in), so re-pinning the prop makes the anchor stale
+/// rather than silently meaning a different point.
+/// </summary>
+public sealed record PerformanceContactV1(
+    string Id, string Effector, Guid PropInstanceId, Guid? PropAssetId, double[] LocalTarget,
+    int StartFrame, int EndFrame, double ToleranceMm);
+
+/// <summary>Who the actor is, kept with the performance so replacing a stand-in with a model keeps it.</summary>
+public sealed record PerformanceCastV1(string IdentityMode, string? CharacterReferenceId, string? WardrobeReferenceId);
+
+/// <summary>
+/// What a later change may not touch. A locked value can change only in a
+/// revision made after the lock was taken off, never in the same save.
+/// The camera lock guards the scene's camera; the rest guard this payload,
+/// and timing and prop anchors also guard the actor's clip and the prop's
+/// model revision in the scene.
+/// </summary>
+public sealed record PerformanceLocksV1(bool ContactWindows, bool PropAnchors, bool Camera, bool Timing, bool Casting);
+
+/// <summary>
+/// The versioned, validated content of one performance revision.
+/// <paramref name="Schema"/> is "framewright.performance/1".
+/// </summary>
+public sealed record ScenePerformancePayloadV1(
+    string Schema, int FramesPerSecond, int DurationFrames,
+    PerformanceSpanV1[] Spans, PerformanceEventV1[] Events, PerformanceContactV1[] Contacts,
+    PerformanceCastV1 Cast, PerformanceLocksV1 Locks, string Rationale);
+
+/// <summary>
+/// One immutable revision. <paramref name="Kind"/> is Save or Undo; an undo
+/// names the revision whose content it restored. <paramref name="Changes"/>
+/// says in plain words what differs from the revision before it.
+/// </summary>
+public sealed record ScenePerformanceRevisionSummary(
+    int Revision, string Kind, string Origin, int? RestoresRevision, string[] Changes, string PayloadHash,
+    int SceneVersion, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// The performance an actor has, or the read-only one-span projection of its
+/// clip binding when it has none yet (<paramref name="Source"/> "Clip binding",
+/// revision 0). <paramref name="Findings"/> lists what no longer agrees with
+/// the scene, such as a re-pinned prop or a changed clip.
+/// <paramref name="UndoRestores"/> is the revision an undo would restore, or
+/// null when the head is where the performance starts.
+/// </summary>
+public sealed record ScenePerformanceSummary(
+    Guid? Id, Guid SceneId, Guid InstanceId, string InstanceName, int SceneVersion,
+    int Revision, string Source, bool ReadOnly,
+    ScenePerformancePayloadV1 Payload, string? PayloadHash,
+    string[] Findings, ScenePerformanceRevisionSummary[] History, int? UndoRestores = null);
+
+/// <summary>Saves a new revision built on <paramref name="ExpectedRevision"/> (0 for the first) of an unchanged scene.</summary>
+public sealed record SaveScenePerformanceRequest(
+    int ExpectedSceneVersion, int ExpectedRevision, string IdempotencyKey, ScenePerformancePayloadV1 Payload);
+
+/// <summary>Restores the content the head revision was built on, as a new revision.</summary>
+public sealed record UndoScenePerformanceRequest(int ExpectedSceneVersion, int ExpectedRevision, string IdempotencyKey);
+
+// P05 · a bounded performance proposal for one actor and one frame range
+// (docs/goals/directed-performance.md, sections 5 and 7).
+
+/// <summary>
+/// The artist stages their own edit as a proposal instead of saving it. It is
+/// bound to the scene version, the revision and the payload hash (the state
+/// token) it was made on, and to a frame range it may change nothing outside.
+/// </summary>
+public sealed record StagePerformanceProposalRequest(
+    int ExpectedSceneVersion, int ExpectedRevision, string ObservedStateToken,
+    int RangeStart, int RangeEnd, string? Rationale, string IdempotencyKey,
+    ScenePerformancePayloadV1 Payload, double? ObservedTime = null);
+
+/// <summary>
+/// One beat an agent proposes to add, move, rename or remove, named by its
+/// stable id. A new id adds a beat and needs a name and a frame.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PerformanceBeatChangeV1(string Id, string? Name = null, int? Frame = null, bool Remove = false);
+
+/// <summary>
+/// One contact an agent proposes to add, retime, re-anchor or remove, named by
+/// its stable id. The prop's model revision is never proposed: it is the one
+/// the scene holds for the prop.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PerformanceContactChangeV1(
+    string Id, string? Effector = null, Guid? PropInstanceId = null, double[]? LocalTarget = null,
+    int? StartFrame = null, int? EndFrame = null, double? ToleranceMm = null, bool Remove = false);
+
+/// <summary>
+/// An agent's bounded change to one actor's performance: beats and contacts
+/// only, by id, inside the range. It cannot carry locks, the cast, the clip or
+/// the timeline length, and it writes no revision.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProposePerformanceChangeRequest(
+    Guid SceneId, Guid InstanceId, int ExpectedSceneVersion, int ExpectedRevision, string ObservedStateToken,
+    int RangeStart, int RangeEnd, string? Rationale, string IdempotencyKey,
+    PerformanceBeatChangeV1[]? Beats = null, PerformanceContactChangeV1[]? Contacts = null, double? ObservedTime = null);
+
+/// <summary>One beat, contact or span a proposal adds, changes or removes, before and after, in the artist's words.</summary>
+public sealed record PerformanceDiffItemV1(string Id, string Label, string Change, string? Before, string? After);
+
+/// <summary>
+/// What a proposal changes against the revision it was made on.
+/// <paramref name="PreservedLocks"/> names each lock the base revision holds
+/// that the proposal leaves held and untouched. <paramref name="UnchangedOutsideRange"/>
+/// says nothing outside the proposal's frame range differs.
+/// </summary>
+public sealed record PerformanceProposalDiffV1(
+    string[] Changes, PerformanceDiffItemV1[] Events, PerformanceDiffItemV1[] Contacts, PerformanceDiffItemV1[] Spans,
+    string[] PreservedLocks, bool UnchangedOutsideRange);
+
+/// <summary>
+/// A staged change to one actor's performance. <paramref name="State"/> is
+/// Pending, Applied, Rejected or Stale; a pending proposal whose scene or
+/// performance has moved on reads as Stale, with <paramref name="StaleReason"/>
+/// saying why, and can no longer be applied. <paramref name="Origin"/> is
+/// manual, mcp or webmcp. <paramref name="AppliedRevision"/> is the revision
+/// applying it wrote.
+/// </summary>
+public sealed record ScenePerformanceProposalSummary(
+    Guid Id, Guid SceneId, Guid InstanceId, string InstanceName,
+    int BaseSceneVersion, int BaseRevision, string BasePayloadHash,
+    int RangeStart, int RangeEnd, double? ObservedTime, SceneCameraSummary? Camera,
+    string Origin, string Rationale, string State, string? StaleReason,
+    ScenePerformancePayloadV1 Payload, string PayloadHash, PerformanceProposalDiffV1 Diff,
+    int? AppliedRevision, DateTimeOffset CreatedAt, DateTimeOffset? DecidedAt);
+
+// P04 · motion candidates (docs/goals/directed-performance.md, "P03-P04 · motion candidates").
+
+/// <summary>
+/// Where one cleared library covers one action: the clip, the stretch of it
+/// the action plays, and what the library declares about it. Feet, speed and
+/// events are the library's declarations, not measurements.
+/// </summary>
+public sealed record MotionActionSourceSummary(
+    string LibraryId, string Clip, double SourceIn, double SourceOut,
+    string EntryFoot, string ExitFoot, double DeclaredSpeedCmPerSecond,
+    MotionDeclaredEventSummary[] DeclaredEvents, bool Available, string? Unavailable);
+
+/// <summary>An event a library declares in a clip's own seconds.</summary>
+public sealed record MotionDeclaredEventSummary(string Name, double SourceSeconds);
+
+/// <summary>
+/// One parameterized action: what it aims at (None, Point or Anchor), what the
+/// artist may vary, and which libraries cover it. An action no cleared library
+/// covers is unavailable, with the reason.
+/// </summary>
+public sealed record MotionActionSummary(
+    string Id, string Label, string TargetKind, string[] Variations,
+    MotionActionSourceSummary[] Sources, bool Available, string? Unavailable);
+
+/// <summary>A cleared motion library as the browser sees it: names and licence, never a path.</summary>
+public sealed record MotionLibrarySummary(
+    string Id, string Name, string LicenseId, int SampleRate, string Rig,
+    bool Available, string[] Problems, string[] Effectors);
+
+/// <summary>
+/// Whether the compiler can make a candidate here, and if not, why.
+/// <paramref name="Assembles"/> says whether it offers <c>animation-sequence</c>, so an
+/// attempt compiles the whole plan into one clip; when it does not,
+/// <paramref name="AssemblyUnavailable"/> says why and an attempt compiles only
+/// the span that holds the contact.
+/// </summary>
+public sealed record MotionCompilerSummary(
+    bool Available, string? Unavailable, string? Version, bool Assembles = false, string? AssemblyUnavailable = null);
+
+public sealed record MotionLibraryOverview(
+    MotionCompilerSummary Compiler, MotionLibrarySummary[] Libraries, MotionActionSummary[] Actions,
+    int MaxSpans, int MaxOverlapFrames, string AssemblyNote);
+
+/// <summary>One span of a plan as the browser sends it: an action and two frames, nothing else.</summary>
+public sealed record MotionPlanSpanRequest(string ActionId, int StartFrame, int EndFrame);
+
+/// <summary>
+/// A plan to check. <paramref name="Assemble"/> asks for the rules of a plan compiled
+/// whole into one clip, as the overview says this compiler can; making an attempt
+/// checks the plan again against what the compiler actually offers.
+/// </summary>
+public sealed record CheckMotionPlanRequest(string LibraryId, string ContactId, MotionPlanSpanRequest[] Spans, bool Assemble = false);
+
+/// <summary>One span of a checked plan, with the source the library gives it.</summary>
+public sealed record MotionPlanSpanSummary(
+    int Index, string ActionId, string ActionLabel, int StartFrame, int EndFrame,
+    string Clip, double SourceIn, double SourceOut, string EntryFoot, string ExitFoot,
+    bool HoldsContact, bool Compiled);
+
+/// <summary>How one span hands over to the next: the overlap and the feet, and the verdict.</summary>
+public sealed record MotionTransitionSummary(int From, int To, string Label, int OverlapFrames, bool Ok, string Verdict);
+
+/// <summary>
+/// The server's verdict on a plan. <paramref name="Problems"/> refuse it;
+/// <paramref name="Notes"/> are worth knowing but refuse nothing.
+/// </summary>
+public sealed record MotionPlanVerdict(
+    bool Ok, MotionPlanSpanSummary[] Spans, MotionTransitionSummary[] Transitions,
+    int? ContactSpan, string[] Problems, string[] Notes, string AssemblyNote);
+
+/// <summary>
+/// Asks for one owned compiler attempt. Only identifiers and checked numbers:
+/// the service resolves every file itself. <paramref name="CorrectionOf"/>
+/// names a rejected or refused attempt this one corrects, with the anchor
+/// nudged by <paramref name="AdjustCm"/> (actor space, centimetres) or a new
+/// drift tolerance.
+/// </summary>
+public sealed record CreateMotionCandidateRequest(
+    int ExpectedSceneVersion, int ExpectedPerformanceRevision, string ContactId, string LibraryId,
+    MotionPlanSpanRequest[] Spans, string IdempotencyKey,
+    Guid? CorrectionOf = null, double[]? AdjustCm = null, double? DriftToleranceMm = null);
+
+/// <summary>The compiler's measurement of one clip against the anchor, as its receipt states it.</summary>
+public sealed record MotionContactMeasureSummary(
+    double TangentialDriftMm, double PenetrationMm, double SeparationMm, double WorstDriftAtSeconds,
+    int Samples, bool Passed, double DriftToleranceMm, double PenetrationToleranceMm);
+
+/// <summary>
+/// One beat and where the compiler's receipt put it. <paramref name="Id"/> is
+/// the name the compiler was given: the performance event's id, or a made-up
+/// edge of the contact when no beat marks it.
+/// </summary>
+public sealed record MotionCandidateEventSummary(
+    string Id, string Name, int Frame, double SourceSeconds, double? OutputFrame, bool Covered, string? Note);
+
+/// <summary>One foot through one blend: planted in both clips or not, and how far it slid if it was.</summary>
+public sealed record MotionFootSlideSummary(string Foot, string Bone, bool Planted, double? SlideCm, double? SourceSlideCm);
+
+/// <summary>
+/// One hand-over in the assembled clip, as the compiler measured it: the blend's
+/// frames, how far apart the two spans' poses are where it starts and ends, the
+/// worst change of joint velocity in it beside the worst the clips reach on their
+/// own, each foot's slide, and the root's position and heading gaps.
+/// </summary>
+public sealed record MotionSequenceTransitionSummary(
+    int From, int To, string Label, int StartFrame, int EndFrame,
+    double PoseGapStartCm, double PoseGapEndCm, string PoseGapJoint,
+    double VelocityJumpCmPerSecond, string VelocityJumpJoint, int VelocityJumpFrame,
+    double SourcesVelocityJumpCmPerSecond, double AllowedVelocityJumpCmPerSecond,
+    MotionFootSlideSummary[] Feet, double RootGapCm, double HeadingGapDegrees, bool Passed);
+
+/// <summary>
+/// The clip the compiler assembled from the whole plan: its name, its length from
+/// the performance's frame 0, how its root was carried, and every transition as
+/// measured. <paramref name="ReceiptSha256"/> is the sequence receipt this was read from.
+/// </summary>
+public sealed record MotionSequenceSummary(
+    string Clip, int TotalFrames, string Root, MotionSequenceTransitionSummary[] Transitions, string ReceiptSha256);
+
+/// <summary>The frozen numbers an attempt was made from, in the compiler's actor space.</summary>
+public sealed record MotionCandidateInputsSummary(
+    string Effector, string EffectorName, string AnchorId, double[] AnchorCm, double[] AdjustCm, double[] SurfaceNormal,
+    string Clip, int ClipStartFrame, int SampleRate, int FramesPerSecond, double BlendSeconds,
+    double DriftToleranceMm, double PenetrationToleranceMm, string Coordinates);
+
+/// <summary>
+/// One owned compiler attempt, as the artist reviews it. Paths stay on the
+/// server; the summary carries identifiers, numbers and the compiler's words.
+/// <paramref name="State"/> is Queued, Running, Completed, Refused, Failed or
+/// Interrupted; <paramref name="Decision"/> is Pending, Approved or Rejected.
+/// <paramref name="Assembled"/> is true for an attempt that compiled the whole plan
+/// into one clip from frame 0, with <paramref name="Sequence"/> its measured
+/// transitions once it finished; false for one that compiled only the span
+/// holding the contact.
+/// </summary>
+public sealed record MotionCandidateSummary(
+    Guid Id, Guid SceneId, Guid InstanceId, int Number, Guid? CorrectionOf,
+    string State, string Progress, string? Refusal, string? Failure,
+    int SceneVersion, int PerformanceRevision, string ContactId, string LibraryId, string LibraryName,
+    MotionPlanSpanSummary[] Plan, MotionTransitionSummary[] Transitions, string AssemblyNote,
+    MotionCandidateInputsSummary Inputs,
+    MotionContactMeasureSummary? Baseline, MotionContactMeasureSummary? Candidate,
+    MotionCandidateEventSummary[] Events,
+    bool? OnlyChainChanged, bool? ModelPreserved, int? SkeletonBones,
+    Guid? ClipAssetId, string? ClipName, string? ClipContentHash, string? ReceiptSha256,
+    bool Adopted, string Decision, string? DecisionNote, DateTimeOffset? DecidedAt,
+    bool Stale, string? StaleReason, int? UsedInRevision,
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+    bool Assembled = false, MotionSequenceSummary? Sequence = null);
+
+/// <summary>Approve or reject a completed attempt, once. A decision is final.</summary>
+public sealed record DecideMotionCandidateRequest(string Decision, string? Note);
+
+/// <summary>Puts an approved clip into the actor's performance as a new revision, against the versions read.</summary>
+public sealed record UseMotionCandidateRequest(int ExpectedSceneVersion, int ExpectedPerformanceRevision, string IdempotencyKey);
+
+public sealed record UsedMotionCandidateSummary(MotionCandidateSummary Attempt, SceneSummary Scene, ScenePerformanceSummary Performance);
+
+/// <summary>
+/// G02 · one event as a motion package carries it: its kind and its exact
+/// time in the clip, a fraction of seconds. A contact's opening and closing
+/// events have a fixed kind; the artist chooses gameplay, audio or fx for the rest.
+/// </summary>
+public sealed record MotionPackageEventSummary(string Name, string Kind, bool KindFixed, long Numerator, long Denominator, double Seconds);
+
+/// <summary>One file of a motion package, by its package-relative path. Server paths are never sent.</summary>
+public sealed record MotionPackageFileSummary(string Path, string Sha256, long Bytes);
+
+/// <summary>
+/// One immutable export of an approved motion candidate as a
+/// <c>framewright.motion-package/1</c> folder. <paramref name="State"/> is
+/// Queued, Running, Completed, Refused, Failed or Interrupted. The same inputs
+/// return the same export (<paramref name="Reused"/>); a changed input makes a
+/// new one, with the next revision of its clip.
+/// </summary>
+public sealed record MotionPackageSummary(
+    Guid Id, Guid AttemptId, int AttemptNumber, string State, string Progress, string? Refusal, string? Failure,
+    string PackageId, string ClipId, string ClipName, int Revision, string SkeletonProfile, string LicenseId,
+    string WeightCurve, MotionPackageEventSummary[] Events, string InputsHash,
+    string? ManifestSha256, string? ReceiptSha256, MotionPackageFileSummary[] Files, long Bytes,
+    bool Adopted, bool Reused, DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt);
+
+/// <summary>
+/// What an approved attempt can be exported as, why it cannot when it cannot,
+/// and the packages already made from it, newest first.
+/// </summary>
+public sealed record MotionPackageExportsSummary(
+    Guid AttemptId, int AttemptNumber, bool Exportable, string? Unavailable, string? CompilerVersion,
+    string DefaultClipName, string SkeletonProfile, string LicenseId, string WeightCurve,
+    MotionPackageEventSummary[] Events, string[] ChoosableKinds, MotionPackageSummary[] Packages);
+
+/// <summary>
+/// Asks for a motion package of an approved attempt. <paramref name="EventKinds"/>
+/// maps an event to gameplay, audio or fx; an event left out is gameplay.
+/// </summary>
+public sealed record CreateMotionPackageRequest(string? ClipName, Dictionary<string, string>? EventKinds, string IdempotencyKey);
 
 public sealed record ModelProfileSummary(
     Guid AssetId, string DisplayName, string ContentHash, long Bytes, string ContentUrl,
@@ -1499,7 +2019,9 @@ public sealed record GenerationAdapterSummary(
     string Detail,
     bool CanDispatch,
     IReadOnlyList<GenerationRoute> Routes,
-    IReadOnlyList<GenerationPurpose> Purposes);
+    IReadOnlyList<GenerationPurpose> Purposes,
+    // V01b · a hosted video destination: prepared from a reviewed plan, sent only on an upload approval.
+    bool Hosted = false);
 
 /// <summary>The concrete graph selected behind the artist-facing draft action.</summary>
 public sealed record DraftWorkflowSummary(
@@ -1885,7 +2407,7 @@ public sealed record CreateAssetPlacementRequest(Guid ShotId, string Role);
 /// an artist tidying up had no way to tell what was safe to archive.
 /// </summary>
 public sealed record AssetUsageSummary(
-    Guid AssetId, int Shots, int Scenes, int Clips, string[] Where);
+    Guid AssetId, int Shots, int Scenes, int Clips, string[] Where, int Performances = 0);
 
 public sealed record AssetPlacementSummary(Guid Id, Guid AssetId, Guid ShotId, string ShotCode, string ShotTitle, string Role, DateTimeOffset CreatedAt);
 

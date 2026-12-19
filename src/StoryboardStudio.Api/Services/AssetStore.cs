@@ -623,6 +623,27 @@ public sealed class AssetStore
                 (instance, scene) => new { AssetId = instance.ClipAssetId!.Value, Name = scene.Name })
             .ToArrayAsync(cancellationToken);
 
+        // A performance keeps every revision, so the clip, actor model and prop
+        // models any of them was made against stay in use while it exists.
+        var performanceScenes = await db.ScenePerformances.AsNoTracking()
+            .Join(db.Scenes.AsNoTracking(), performance => performance.SceneId, scene => scene.Id,
+                (performance, scene) => new { performance.Id, Name = scene.Name })
+            .ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+        var performanceRevisions = await db.ScenePerformanceRevisions.AsNoTracking()
+            .Select(x => new { x.PerformanceId, x.ActorAssetId, x.PayloadJson }).ToArrayAsync(cancellationToken);
+        var performed = performanceRevisions
+            .SelectMany(revision =>
+            {
+                var payload = ScenePerformanceService.Read(revision.PayloadJson);
+                return payload.Spans.Select(span => (Guid?)span.ClipAssetId)
+                    .Concat(payload.Contacts.Select(contact => contact.PropAssetId))
+                    .Append(revision.ActorAssetId)
+                    .Where(id => id is not null)
+                    .Select(id => (AssetId: id!.Value, revision.PerformanceId));
+            })
+            .Distinct()
+            .ToArray();
+
         var used = new Dictionary<Guid, Tally>();
         Tally For(Guid assetId)
         {
@@ -633,12 +654,17 @@ public sealed class AssetStore
         foreach (var row in placements) { var tally = For(row.AssetId); tally.Shots++; tally.Where.Add(row.Name); }
         foreach (var row in instances.Concat(cards)) { var tally = For(row.AssetId); tally.Scenes++; tally.Where.Add(row.Name); }
         foreach (var row in clips) { var tally = For(row.AssetId); tally.Clips++; tally.Where.Add(row.Name); }
+        foreach (var row in performed)
+        {
+            var tally = For(row.AssetId); tally.Performances++;
+            if (performanceScenes.TryGetValue(row.PerformanceId, out var sceneName)) tally.Where.Add(sceneName);
+        }
 
         return [.. used.Select(entry => new AssetUsageSummary(
             entry.Key, entry.Value.Shots, entry.Value.Scenes, entry.Value.Clips,
             // A handful of names is enough to answer "used where?" on hover.
             // The full list belongs on the asset, not on a card.
-            [.. entry.Value.Where.Take(6)]))];
+            [.. entry.Value.Where.Take(6)], entry.Value.Performances))];
     }
 
     public async Task<RepositoryResult<AssetSummary>> SetPreparationAcceptanceAsync(
@@ -928,6 +954,7 @@ public sealed class AssetStore
         public int Shots;
         public int Scenes;
         public int Clips;
+        public int Performances;
         public SortedSet<string> Where { get; } = new(StringComparer.Ordinal);
     }
 

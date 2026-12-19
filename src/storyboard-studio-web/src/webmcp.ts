@@ -35,6 +35,14 @@ const wrongSurface: WebMcpEnvelope = {
   ok: false, status: 'error', code: 'wrong_surface',
   message: 'That tool applies to a different workspace than the one the artist has open. Read the director context again.', retryable: true,
 }
+const noActorSelected: WebMcpEnvelope = {
+  ok: false, status: 'error', code: 'no_actor_selected',
+  message: "No actor's Performance panel is open. Ask the artist to select an actor with a saved clip, then read the performance context again.", retryable: true,
+}
+const unsavedPerformance: WebMcpEnvelope = {
+  ok: false, status: 'conflict', code: 'unsaved_performance',
+  message: "The artist has unsaved changes in this actor's Performance panel. They save, propose or discard them first; then read the performance context again.", retryable: true,
+}
 const shotIdSchema = {
   type: 'object', properties: { shotId: { type: 'string', format: 'uuid', maxLength: 36 } }, required: ['shotId'], additionalProperties: false,
 } as const
@@ -43,6 +51,7 @@ export const FRAMEWRIGHT_WEBMCP_TOOL_NAMES = [
   'get_storyboard_context', 'list_storyboard_shots', 'get_shot_details',
   'inspect_shot_continuity', 'get_director_context', 'search_scene_assets', 'search_project_images', 'observe_current_frame',
   'propose_shot_revision', 'propose_scene_edit', 'propose_scene_blockout', 'get_generation_status',
+  'get_performance_context', 'propose_performance_change',
 ] as const
 
 export interface WebMcpBridgeOptions {
@@ -58,6 +67,8 @@ export interface WebMcpBridgeOptions {
   onSceneProposal: () => void
   /** A blockout plan landed; the open scene workspace should show it for review. */
   onSceneBlockout: () => void
+  /** A performance proposal landed; the selected actor's Performance panel should list it. */
+  onPerformanceProposal: () => void
   onJobStatus: (jobId: string) => void
 }
 
@@ -281,6 +292,84 @@ export function registerFramewrightWebMcp(options: WebMcpBridgeOptions): () => v
       description: 'Read bounded status for a server-minted Framewright generation job.',
       inputSchema: { type: 'object', properties: { jobId: { type: 'string', format: 'uuid', maxLength: 36 } }, required: ['jobId'], additionalProperties: false }, annotations: read,
       execute: run('get_generation_status', async (input, signal) => { const id = String(input.jobId); const result = await studioApi.webMcpJob(id, signal); if (result.ok) options.onJobStatus(id); return result }),
+    },
+    {
+      name: 'get_performance_context', title: 'Get performance context',
+      description: "Read the selected actor's saved performance in the open scene: its revision, the state token a proposal must carry, every beat, contact and span, the locks, the camera and the frame range the artist chose in the Performance panel. Unsaved scene or performance edits are refused rather than described as older state.",
+      inputSchema: emptySchema, annotations: read,
+      execute: run('get_performance_context', (_input, signal) => {
+        const view = options.getDirectorView()
+        if (!view) return Promise.resolve(noSceneOpen)
+        if (view.kind !== 'scene') return Promise.resolve(wrongSurface)
+        if (view.dirty) return Promise.resolve(unsavedScene)
+        if (!view.performance) return Promise.resolve(noActorSelected)
+        if (view.performance.dirty) return Promise.resolve(unsavedPerformance)
+        const { instanceId, rangeStart, rangeEnd } = view.performance
+        return studioApi.webMcpPerformanceContext(view.sceneId, instanceId, rangeStart, rangeEnd, view.time, signal)
+      }),
+    },
+    {
+      name: 'propose_performance_change', title: 'Propose a performance change',
+      description: "Stage a change to the selected actor's performance for the artist to review: beats and contacts only, by id, all inside the frame range the artist chose, bound to the revision and state token from get_performance_context. It cannot lock or unlock anything and writes no revision; the artist applies or rejects it in the Performance panel. Applying approves, renders and ships nothing.",
+      inputSchema: {
+        type: 'object', properties: {
+          instanceId: { type: 'string', format: 'uuid', maxLength: 36 },
+          expectedSceneVersion: { type: 'integer', minimum: 1, maximum: 1000000 },
+          expectedRevision: { type: 'integer', minimum: 0, maximum: 1000000 },
+          observedStateToken: { type: 'string', minLength: 64, maxLength: 64 },
+          rationale: { type: 'string', maxLength: 600 },
+          beats: {
+            type: 'array', maxItems: 16, items: {
+              type: 'object', properties: {
+                id: { type: 'string', minLength: 1, maxLength: 64 }, name: { type: 'string', minLength: 1, maxLength: 60 },
+                frame: { type: 'integer', minimum: 0, maximum: 100000 }, remove: { type: 'boolean' },
+              }, required: ['id'], additionalProperties: false,
+            },
+          },
+          contacts: {
+            type: 'array', maxItems: 8, items: {
+              type: 'object', properties: {
+                id: { type: 'string', minLength: 1, maxLength: 64 },
+                effector: { type: 'string', enum: ['RightHand', 'LeftHand', 'RightFoot', 'LeftFoot'] },
+                propInstanceId: { type: 'string', format: 'uuid', maxLength: 36 },
+                localTarget: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+                startFrame: { type: 'integer', minimum: 0, maximum: 100000 }, endFrame: { type: 'integer', minimum: 0, maximum: 100000 },
+                toleranceMm: { type: 'number', minimum: 1, maximum: 100 }, remove: { type: 'boolean' },
+              }, required: ['id'], additionalProperties: false,
+            },
+          },
+          idempotencyKey: { type: 'string', minLength: 1, maxLength: 128 },
+        },
+        required: ['instanceId', 'expectedSceneVersion', 'expectedRevision', 'observedStateToken', 'rationale', 'idempotencyKey'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, untrustedContentHint: true, consequentialHint: false },
+      execute: run('propose_performance_change', async (input, signal) => {
+        const view = options.getDirectorView()
+        if (!view) return noSceneOpen
+        if (view.kind !== 'scene') return wrongSurface
+        if (view.dirty) return unsavedScene
+        if (!view.performance) return noActorSelected
+        if (view.performance.dirty) return unsavedPerformance
+        // The proposal is about the actor the artist has selected, never one the agent chose for itself.
+        if (input.instanceId !== view.performance.instanceId) {
+          return {
+            ok: false, status: 'error', code: 'wrong_target', retryable: true,
+            message: 'That actor is not the one selected in the Performance panel. Read the performance context again and propose for the selected actor.',
+          }
+        }
+        // ...and about the revision on screen. The service checks the same against the newest revision.
+        if (input.expectedRevision !== view.performance.revision || input.observedStateToken !== view.performance.payloadHash) {
+          return {
+            ok: false, status: 'conflict', code: 'stale_context', retryable: true,
+            message: `The Performance panel shows revision ${view.performance.revision}, not the one that context was read at. Read the performance context again.`,
+          }
+        }
+        const { rangeStart, rangeEnd } = view.performance
+        const result = await studioApi.webMcpProposePerformanceChange({ ...input, sceneId: view.sceneId, rangeStart, rangeEnd, observedTime: view.time }, signal)
+        if (result.ok) options.onPerformanceProposal()
+        return result
+      }),
     },
   ]
 

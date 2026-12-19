@@ -210,7 +210,14 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
 
   useEffect(() => {
     if (assetDraft && !revisesSelectedImage) return
-    void studioApi.draftWorkflow(shot.id, revisesSelectedImage ? false : usesComposition, revisesSelectedImage).then(setDraftWorkflow).catch(() => setDraftWorkflow(undefined))
+    // Only the answer to the latest question is shown. The question changes as
+    // soon as a saved sketch with marks loads, and an earlier answer arriving
+    // after it would name a route the draft no longer takes.
+    let live = true
+    void studioApi.draftWorkflow(shot.id, revisesSelectedImage ? false : usesComposition, revisesSelectedImage)
+      .then(workflow => { if (live) setDraftWorkflow(workflow) })
+      .catch(() => { if (live) setDraftWorkflow(undefined) })
+    return () => { live = false }
   }, [assetDraft, shot.id, usesComposition, revisesSelectedImage])
 
   useEffect(() => {
@@ -568,7 +575,7 @@ export default function SketchWorkspace({ shot, references, purpose = 'Draft', l
       {blockingKitOpen && <BlockingPalette onAdd={addBlockingObject} />}
 
       <div className="sketch-stage-shell" ref={stageShellRef}>
-        <div className={`sketch-stage ${assetDraft && sourceAspect ? 'source-aspect' : ''} ${sourceStageSize ? 'fitted' : ''}`} style={{ ...sourceStageSize, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} data-testid="sketch-canvas" onDragOver={event => { if (event.dataTransfer.types.includes('application/x-framewright-blocker')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }} onDrop={dropBlockingObject}>
+        <div className={`sketch-stage ${assetDraft && sourceAspect ? 'source-aspect' : ''} ${sourceStageSize ? 'fitted' : ''}`} style={{ ...sourceStageSize, transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} data-testid="sketch-canvas" aria-busy={!hydrated} onDragOver={event => { if (event.dataTransfer.types.includes('application/x-framewright-blocker')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }} onDrop={dropBlockingObject}>
           {showUnderlay && (importedUnderlay ? <img className={assetDraft ? 'revision-source-image' : ''} src={importedUnderlay} onLoad={event => { setSourcePixels(Math.max(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)); if (assetDraft && event.currentTarget.naturalWidth > 0 && event.currentTarget.naturalHeight > 0) setSourceAspect(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight) }} alt={assetDraft?.revisionSource ? `${assetDraft.revisionSource.label} version ${assetDraft.revisionSource.version} selected as revision source` : 'Imported sketch underlay'} /> : assetDraft?.revisionSource ? <Artwork className="revision-source-image" variant={assetDraft.revisionSource.visualVariant} label={`${assetDraft.revisionSource.label} version ${assetDraft.revisionSource.version} text reference preview`} /> : <Artwork variant={shot.visualVariant} muted label="Current frame underlay" />)}
           <div className="sketch-paper" />
           {showGrid && <div className="sketch-grid" aria-hidden="true"><i /><i /><i /><i /></div>}

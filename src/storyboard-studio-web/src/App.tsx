@@ -97,6 +97,7 @@ export default function App() {
   const noteAssetView = useCallback((view: DirectorAssetView | undefined) => { assetViewRef.current = view }, [])
   const workspaceRef = useRef<Workspace>('shot')
   const [sceneProposalSignal, setSceneProposalSignal] = useState(0)
+  const [performanceProposalSignal, setPerformanceProposalSignal] = useState(0)
   const [sceneBlockoutSignal, setSceneBlockoutSignal] = useState(0)
   const activitySequence = useRef(0)
   const proposalLoadSequence = useRef(0)
@@ -272,6 +273,8 @@ export default function App() {
       // agent panel over the very controls the artist needs. The activity log
       // still records the call.
       onSceneProposal: () => setSceneProposalSignal(value => value + 1),
+      // A performance proposal is reviewed in the actor's Performance panel, for the same reason.
+      onPerformanceProposal: () => setPerformanceProposalSignal(value => value + 1),
       // A blockout plan is reviewed in the same inspector, for the same reason.
       onSceneBlockout: () => setSceneBlockoutSignal(value => value + 1),
       onAvailability: (available, detail) => { setWebMcpAvailable(available); setWebMcpDetail(detail) },
@@ -431,7 +434,7 @@ export default function App() {
           setToast('Drawing saved in Images. Your editable draft stays in the drawing pad.')
         }} onOpenFrame={() => setAssetGenerationDraft(undefined)} onJobQueued={() => undefined} onAssetJobQueued={job => { acceptQueuedJob(job); setAssetGenerationDraft(undefined); setToast(`${job.shotCode} queued. You can keep working while Framewright renders it.`) }} /></Suspense>}
         {active === 'sounds' && <Suspense fallback={<WorkspaceLoading label="Opening sound review" />}><SfxReviewWorkspace onCompose={() => setMusicDialog(true)} onLibrary={() => openTool('audio')} key={studio.project.id} onToast={setToast} /></Suspense>}
-        {active === 'scene' && <Suspense fallback={<WorkspaceLoading label="Opening scenes" />}><SceneWorkspace onTool={openTool} studio={studio} onToast={setToast} proposalSignal={sceneProposalSignal} blockoutSignal={sceneBlockoutSignal} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={view => { sceneViewRef.current = view }} onShotRendered={shotId => { setSelectedId(shotId); setWorkspace('review'); void refresh() }} onTakeRendered={shotId => { setSelectedId(shotId); setWorkspace('shot'); void refresh() }} initialSceneId={sceneToOpen} /></Suspense>}
+        {active === 'scene' && <Suspense fallback={<WorkspaceLoading label="Opening scenes" />}><SceneWorkspace onTool={openTool} studio={studio} onToast={setToast} proposalSignal={sceneProposalSignal} performanceProposalSignal={performanceProposalSignal} blockoutSignal={sceneBlockoutSignal} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={view => { sceneViewRef.current = view }} onShotRendered={shotId => { setSelectedId(shotId); setWorkspace('review'); void refresh() }} onTakeRendered={shotId => { setSelectedId(shotId); setWorkspace('shot'); void refresh() }} initialSceneId={sceneToOpen} /></Suspense>}
         {active === 'world' && <WorldWorkspace project={studio.project} onSaved={(saved, message) => { setStudio(current => current ? { ...current, project: saved } : current); setToast(message) }} />}
         {active === 'authority' && selectedAuthority && !assetGenerationDraft && <AuthorityWorkspace studio={studio} authority={selectedAuthority} onBack={() => { setBoardView('authorities'); setWorkspace('board') }} onOpenGeneration={(draft, revision) => { setAuthorityGeneration({ authorityId: selectedAuthority.id, expectedVersion: selectedAuthority.version, ...revision }); setAssetGenerationDraft(draft) }} onJobQueued={acceptQueuedJob} onChanged={(saved, message) => { setSelectedAuthorityId(saved.id); setToast(message); void refresh() }} onDeleted={message => { setSelectedAuthorityId(undefined); setBoardView('authorities'); setWorkspace('board'); setToast(message); void refresh() }} />}
         {active === 'authority' && selectedAuthority && assetGenerationDraft && authorityGeneration && <Suspense fallback={<WorkspaceLoading label="Opening reference workspace" />}><SketchWorkspace key={assetGenerationDraft.id} shot={selected ?? assetFallbackShot(assetGenerationDraft)} references={studio.references} assetDraft={assetGenerationDraft} authorityTarget={{ referenceId: authorityGeneration.authorityId, expectedVersion: authorityGeneration.expectedVersion, description: authorityGeneration.description, lockedConstraint: authorityGeneration.lockedConstraint }} onOpenFrame={() => { setAssetGenerationDraft(undefined); setAuthorityGeneration(undefined) }} onJobQueued={() => undefined} onAssetJobQueued={job => { acceptQueuedJob(job); setAssetGenerationDraft(undefined); setAuthorityGeneration(undefined); setToast(`${job.shotCode} queued. Its new reference version will attach automatically when ready.`) }} /></Suspense>}

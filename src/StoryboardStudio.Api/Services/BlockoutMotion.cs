@@ -220,12 +220,50 @@ public sealed class BlockoutMotionService(
             : [];
     }
 
-    public async Task<RepositoryResult<BlockoutMotionPlanSummary>> PlanAsync(Guid shotId, Guid? startCandidateId, CancellationToken cancellationToken)
+    public async Task<RepositoryResult<BlockoutMotionPlanSummary>> PlanAsync(Guid shotId, Guid? startCandidateId, CancellationToken cancellationToken, Guid? takeJobId = null)
     {
         var shot = await db.Shots.AsNoTracking().SingleOrDefaultAsync(x => x.Id == shotId, cancellationToken);
         if (shot is null) return RepositoryResult<BlockoutMotionPlanSummary>.NotFound();
-        var plan = await ResolveAsync(shot, startCandidateId, cancellationToken);
+        if (takeJobId is { } named && !await IsTakeAsync(shot.Id, named, cancellationToken)) return RepositoryResult<BlockoutMotionPlanSummary>.NotFound();
+        var plan = await ResolveAsync(shot, startCandidateId, takeJobId, cancellationToken);
         return RepositoryResult<BlockoutMotionPlanSummary>.Ok(plan.Summary);
+    }
+
+    /// <summary>Whether this render job is a finished blockout take of this shot, in the open project.</summary>
+    internal Task<bool> IsTakeAsync(Guid shotId, Guid jobId, CancellationToken cancellationToken)
+        => FinishedTakes(shotId).AnyAsync(x => x.Id == jobId, cancellationToken);
+
+    private IQueryable<JobRecord> FinishedTakes(Guid shotId)
+        => db.Jobs.AsNoTracking().Where(x => x.ShotId == shotId && x.WorkType == BlockoutMotion.SceneRenderWorkType && x.State == JobState.Completed.ToString() && x.OutputAssetId != null);
+
+    /// <summary>
+    /// V01 · every finished blockout take of the shot a guide could pin, newest
+    /// first: its job, video, rate and length, and the scene still it came from.
+    /// A take whose record or video can no longer be read is left out.
+    /// </summary>
+    internal async Task<IReadOnlyList<GuideTake>> TakesAsync(ShotRecord shot, CancellationToken cancellationToken)
+    {
+        var jobs = await FinishedTakes(shot.Id).ToListAsync(cancellationToken);
+        var assetIds = jobs.Select(x => x.OutputAssetId!.Value).ToArray();
+        var videos = await db.Assets.AsNoTracking().Where(x => assetIds.Contains(x.Id) && x.Kind == AssetKind.Video.ToString()).ToListAsync(cancellationToken);
+        var bindings = await db.SceneShotBindings.AsNoTracking().Where(x => x.ShotId == shot.Id).ToListAsync(cancellationToken);
+        var takes = new List<GuideTake>();
+        foreach (var job in jobs.OrderByDescending(x => x.CompletedAt ?? x.CreatedAt))
+        {
+            var packet = ReadTake(job.RequestJson);
+            var video = videos.SingleOrDefault(x => x.Id == job.OutputAssetId);
+            if (packet is null || video is null || !assets.StoredFileExists(video.StoragePath)) continue;
+            takes.Add(new(job, video, packet, bindings.SingleOrDefault(x => x.Id == packet.BindingId)));
+        }
+        return takes;
+    }
+
+    internal static TakePacket? ReadTake(string? requestJson)
+    {
+        TakePacket? packet;
+        try { packet = JsonSerializer.Deserialize<TakePacket>(requestJson ?? "", BlockoutMotion.PacketJson); }
+        catch (JsonException) { packet = null; }
+        return packet is null || packet.FramesPerSecond <= 0 || packet.FrameCount <= 0 ? null : packet;
     }
 
     public async Task<RepositoryResult<GenerationManifestSummary>> PrepareAsync(Guid shotId, PrepareBlockoutMotionRequest request, CancellationToken cancellationToken)
@@ -240,7 +278,9 @@ public sealed class BlockoutMotionService(
         if (string.IsNullOrWhiteSpace(request.MotionBrief) || request.MotionBrief.Trim().Length > 8_000)
             return RepositoryResult<GenerationManifestSummary>.Invalid("Motion brief must contain 1 to 8,000 characters.");
 
-        var plan = await ResolveAsync(shot, request.FirstFrameCandidateId, cancellationToken);
+        if (request.GuideRenderJobId is { } named && !await IsTakeAsync(shot.Id, named, cancellationToken))
+            return RepositoryResult<GenerationManifestSummary>.Invalid("That render is not a finished blockout take of this shot. Choose one of its takes.");
+        var plan = await ResolveAsync(shot, request.FirstFrameCandidateId, request.GuideRenderJobId, cancellationToken);
         if (plan.Summary.Refusal is { } refusal) return RepositoryResult<GenerationManifestSummary>.Conflict(refusal);
         var take = plan.TakeAsset!;
         var takeSummary = plan.Summary.Take!;
@@ -308,31 +348,50 @@ public sealed class BlockoutMotionService(
         }
     }
 
-    private sealed record Resolved(
+    internal sealed record Resolved(
         BlockoutMotionPlanSummary Summary, AssetRecord? TakeAsset, int Width, int Height,
-        IReadOnlyList<string> ReferenceIds, IReadOnlyList<(string ReferenceId, string Line)> CastPictures);
+        IReadOnlyList<string> ReferenceIds, IReadOnlyList<(string ReferenceId, string Line)> CastPictures,
+        AssetRecord? Start = null, IReadOnlyList<CastEntry>? Cast = null);
 
-    private async Task<Resolved> ResolveAsync(ShotRecord shot, Guid? startCandidateId, CancellationToken cancellationToken)
+    /// <summary>One reference of the cast, in the order a packet names them; Picture when it can be sent as one.</summary>
+    internal sealed record CastEntry(string ReferenceId, string Name, string Category, Guid? ImageAssetId, bool Picture);
+
+    /// <summary>
+    /// The take to follow and what it would send. The take is the one named, else
+    /// the shot's pinned take (V01), else, for a shot with no pin, its newest
+    /// finished take. A pinned take that is gone, or whose video changed, is
+    /// refused: it is never silently swapped for another.
+    /// </summary>
+    internal async Task<Resolved> ResolveAsync(ShotRecord shot, Guid? startCandidateId, Guid? takeJobId, CancellationToken cancellationToken)
     {
         Resolved Refuse(string why, BlockoutMotionTakeSummary? take = null)
             => new(new BlockoutMotionPlanSummary(Enabled, take, false, 0, 0, [], [], why), null, 0, 0, [], []);
 
-        // The newest finished animated take of this shot's blockout.
-        var jobs = await db.Jobs.AsNoTracking()
-            .Where(x => x.ShotId == shot.Id && x.WorkType == BlockoutMotion.SceneRenderWorkType && x.State == JobState.Completed.ToString() && x.OutputAssetId != null)
-            .ToListAsync(cancellationToken);
-        var job = jobs.OrderByDescending(x => x.CompletedAt ?? x.CreatedAt).FirstOrDefault();
+        var jobs = await FinishedTakes(shot.Id).ToListAsync(cancellationToken);
+        JobRecord? job;
+        if (takeJobId is { } named)
+        {
+            job = jobs.SingleOrDefault(x => x.Id == named);
+            if (job is null) return Refuse("That render is not a finished blockout take of this shot. Choose one of its takes.");
+        }
+        else if (shot.VideoGuideJobId is { } pin)
+        {
+            job = jobs.SingleOrDefault(x => x.Id == pin);
+            if (job is null) return Refuse($"The take pinned for {shot.Code}'s video is no longer a finished blockout take. Choose another take and save the choice again.");
+        }
+        else job = jobs.OrderByDescending(x => x.CompletedAt ?? x.CreatedAt).FirstOrDefault();
         if (job is null) return Refuse($"{shot.Code} has no animated blockout take yet. In its scene, give an object motion or move the shot camera, render the shot's take, then come back.");
-        TakePacket? packet;
-        try { packet = JsonSerializer.Deserialize<TakePacket>(job.RequestJson ?? "", BlockoutMotion.PacketJson); }
-        catch (JsonException) { packet = null; }
-        if (packet is null || packet.FramesPerSecond <= 0 || packet.FrameCount <= 0)
+        var packet = ReadTake(job.RequestJson);
+        if (packet is null)
             return Refuse("The blockout take's record cannot be read. Render the take again.");
         var takeAsset = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == job.OutputAssetId && x.Kind == AssetKind.Video.ToString(), cancellationToken);
         if (takeAsset is null || !assets.StoredFileExists(takeAsset.StoragePath))
             return Refuse("The blockout take's video is no longer in the library. Render the take again.");
+        var pinned = job.Id == shot.VideoGuideJobId;
         var take = new BlockoutMotionTakeSummary(job.Id, takeAsset.Id, packet.BindingId, packet.FramesPerSecond, packet.FrameCount,
-            Math.Round(packet.FrameCount / (double)packet.FramesPerSecond, 3), job.CompletedAt);
+            Math.Round(packet.FrameCount / (double)packet.FramesPerSecond, 3), job.CompletedAt, takeAsset.ContentHash, pinned);
+        if (pinned && !string.Equals(takeAsset.ContentHash, shot.VideoGuideContentHash, StringComparison.OrdinalIgnoreCase))
+            return Refuse($"The pinned take's video is not the one chosen for {shot.Code}. Choose the take again and save the choice.", take);
         if (BlockoutMotion.CheckLength(packet.FrameCount, packet.FramesPerSecond) is { } tooLong) return Refuse(tooLong, take);
         var reencode = packet.FramesPerSecond != BlockoutMotion.FramesPerSecond;
         var referenceFrames = BlockoutMotion.ReferenceFrames(packet.FrameCount, packet.FramesPerSecond);
@@ -373,6 +432,7 @@ public sealed class BlockoutMotionService(
         var pictures = new List<BlockoutMotionPictureSummary> { new("<Picture 1>", "Start frame", "Start frame", null, start.Id) };
         var castPictures = new List<(string ReferenceId, string Line)>();
         var textOnly = new List<string>();
+        var castEntries = new List<CastEntry>();
         foreach (var referenceId in referenceIds)
         {
             var reference = references.SingleOrDefault(x => string.Equals(x.Id, referenceId, StringComparison.OrdinalIgnoreCase));
@@ -380,7 +440,9 @@ public sealed class BlockoutMotionService(
             var version = versions.SingleOrDefault(x => x.ReferenceId == reference.Id && x.Version == reference.CurrentVersion);
             var line = cast.FirstOrDefault(item => string.Equals(item.ReferenceId, referenceId, StringComparison.OrdinalIgnoreCase)).Line?.Invoke(reference.Name)
                 ?? $"is {reference.Name} ({reference.Category.ToLowerInvariant()}).";
-            if (version?.ImageAssetId is { } image && BlockoutMotion.IsPictureCategory(reference.Category) && castPictures.Count < BlockoutMotion.MaxCastPictures)
+            var canPicture = version?.ImageAssetId is not null && BlockoutMotion.IsPictureCategory(reference.Category);
+            castEntries.Add(new(reference.Id, reference.Name, reference.Category, version?.ImageAssetId, canPicture));
+            if (version?.ImageAssetId is { } image && canPicture && castPictures.Count < BlockoutMotion.MaxCastPictures)
             {
                 castPictures.Add((reference.Id, line));
                 pictures.Add(new($"<Picture {castPictures.Count + 1}>", reference.Name, reference.Category, reference.Id, image));
@@ -389,10 +451,12 @@ public sealed class BlockoutMotionService(
         }
 
         var summary = new BlockoutMotionPlanSummary(Enabled, take, reencode, referenceFrames, framesRead, [.. pictures], [.. textOnly], null);
-        return new(summary, takeAsset, packet.Width, packet.Height, referenceIds, castPictures);
+        return new(summary, takeAsset, packet.Width, packet.Height, referenceIds, castPictures, start, castEntries);
     }
 
-    private sealed record TakePacket(Guid BindingId, int Width, int Height, int FramesPerSecond, int FrameCount);
+    internal sealed record TakePacket(Guid BindingId, int Width, int Height, int FramesPerSecond, int FrameCount);
+
+    internal sealed record GuideTake(JobRecord Job, AssetRecord Video, TakePacket Packet, SceneShotBindingRecord? Binding);
 }
 
 /// <summary>
@@ -402,8 +466,10 @@ public sealed class BlockoutMotionService(
 /// own sound is not saved. It persists the prompt id before polling and
 /// reconnects after a restart.
 /// </summary>
-public sealed class ComfyUiBlockoutMotionAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter
+public sealed class ComfyUiBlockoutMotionAdapter(IHttpClientFactory clients, IConfiguration configuration, GenerationSettingsStore? settings = null, IComfyUiProgressSource? progress = null) : IGenerationAdapter, IRecoverableGenerationAdapter, IVideoProfileSource
 {
+    public VideoProfileV1 DestinationProfile => VideoProfiles.H3Follow;
+
     public const string AdapterId = "comfyui-h3-blockout-motion";
     private bool Enabled => settings?.ComfyUiBlockoutMotionEnabled ?? configuration.GetValue(BlockoutMotion.EnabledKey, false);
     private string? WorkflowPath => ComfyUi.ResolveWorkflowPath(configuration[BlockoutMotion.WorkflowKey]);

@@ -117,8 +117,10 @@ export interface GenerationSetup {
   canManageHere: boolean
   comfyUi: { endpoint: string; imagesEnabled: boolean; videoEnabled: boolean; cutoutEnabled: boolean; newAngleEnabled: boolean; blockoutMotionEnabled: boolean; locked: string[] }
   codex: { oneClickImages: boolean; locked: string[] }
+  /** V01b · the hosted Meta Muse Video 2 route: off by default, and usable only with a saved key too. */
+  meta?: { museVideoEnabled: boolean; locked: string[] } | null
 }
-export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean; comfyUiBlockoutMotionEnabled?: boolean }
+export interface GenerationSetupChange { comfyUiEndpoint: string; comfyUiImagesEnabled: boolean; comfyUiVideoEnabled: boolean; codexOneClickImages: boolean; comfyUiCutoutEnabled?: boolean; comfyUiNewAngleEnabled?: boolean; comfyUiBlockoutMotionEnabled?: boolean; metaMuseVideoEnabled?: boolean }
 export interface ComfyUiMissingModel { file: string; node: string; folder: string }
 /** What Cut out can do for one picture, from ComfyUI's own lists. Nothing is sent to ask. */
 export interface ImageCutoutReadiness { assetId: string; canCutOut: boolean; state: 'Ready' | 'Off' | 'NeedsSetup' | 'Missing' | 'Unknown' | 'NotAPicture'; detail: string; model?: string; missingNodes: string[]; missingModels: ComfyUiMissingModel[] }
@@ -142,12 +144,13 @@ export interface AssetSummary { id: string; projectId: string; kind: 'Image' | '
   reviewAnswersAssetId?: string | null; reviewAnswersNote: string }
 export interface AssetCollectionSummary { id: string; projectId: string; name: string; color: string; sortOrder: number; assetCount: number; createdAt: string; updatedAt: string }
 /** Where one asset is actually used, across shots, scenes and clip bindings. */
-export interface AssetUsageSummary { assetId: string; shots: number; scenes: number; clips: number; where: string[] }
+export interface AssetUsageSummary { assetId: string; shots: number; scenes: number; clips: number; where: string[]; performances?: number }
 export interface AssetPlacementSummary { id: string; assetId: string; shotId: string; shotCode: string; shotTitle: string; role: string; createdAt: string }
 export interface AssetGenerationReference { id: string; assetId: string; label: string; detail: string; imageUrl: string; source: 'Shot' | 'Asset' | 'Authority' }
 export interface RevisionGenerationSource { label: string; version: number; description: string; lockedConstraint: string; imageAssetId?: string; imageUrl?: string; visualVariant: number }
 export interface AssetGenerationDraft { id: string; padProjectId?: string; paperAspect?: number; name: string; initialPrompt: string; route: 'fast' | 'precision'; underlayAssetId?: string; references: AssetGenerationReference[]; destination?: 'asset' | 'authority'; revisionSource?: RevisionGenerationSource; revisionFamilyId?: string; parentAssetId?: string }
-export interface GenerationAdapterSummary { id: string; name: string; kind: string; state: string; detail: string; canDispatch: boolean; routes: GenerationRoute[]; purposes: GenerationPurpose[] }
+/** `hosted` marks a hosted video destination (V01b): prepared from a reviewed plan, sent only on an upload approval. */
+export interface GenerationAdapterSummary { id: string; name: string; kind: string; state: string; detail: string; canDispatch: boolean; routes: GenerationRoute[]; purposes: GenerationPurpose[]; hosted?: boolean }
 export interface DraftWorkflowSummary { id: string; name: string; mode: string; summary: string; usesComposition: boolean; capabilities: string[]; maxReferenceImages: number }
 export interface GenerationPreflightReference { id: string; name: string; category: string; version: number; hasApprovedImage: boolean; willBindVisually: boolean; detail: string }
 export interface GenerationPreflightCheck { state: 'Pass' | 'Review' | 'Block'; title: string; detail: string }
@@ -161,7 +164,15 @@ export interface ShotRevisionInstructions { proposal: ShotRevisionProposalSummar
 /** What the artist currently has on screen in the Shot workspace. */
 export interface DirectorShotView { kind: 'shot'; shotId: string; displayedVersion: number; archived: boolean; directorMode?: boolean; tool?: string }
 /** What the artist has open in the Scene workspace: which object is selected, which reference is being read, and whether the view has a saved service-side counterpart. */
-export interface DirectorSceneView { kind: 'scene'; sceneId: string; instanceId?: string; referenceAssetId?: string; directorMode?: boolean; dirty: boolean; time: number }
+export interface DirectorSceneView {
+  kind: 'scene'; sceneId: string; instanceId?: string; referenceAssetId?: string; directorMode?: boolean; dirty: boolean; time: number
+  /** P05 · the selected actor's Performance panel: the revision it shows, the range it binds a proposal to, and whether it holds unsaved edits. */
+  performance?: DirectorPerformanceView
+}
+export interface DirectorPerformanceView {
+  instanceId: string; sceneVersion: number; revision: number; payloadHash: string | null
+  rangeStart: number; rangeEnd: number; dirty: boolean
+}
 /** The exact library revision on screen. Comparison views cannot yield a single-frame observation. */
 export interface DirectorAssetView { kind: 'asset'; assetId: string; contentHash: string; directorMode: boolean; comparing: boolean }
 export type DirectorViewQuery = DirectorShotView | DirectorSceneView | DirectorAssetView
@@ -279,10 +290,11 @@ export interface SceneBlockoutPairSummary {
   endCandidateId: string; endVersion: number; endBindingId: string; endStillTime: number
   motionBrief: string
 }
-/** The shot's newest animated blockout take, as it was rendered. */
+/** The animated blockout take a plan follows, as it was rendered; pinned when the shot's saved choice names it. */
 export interface BlockoutMotionTakeSummary {
   jobId: string; assetId: string; bindingId: string
   framesPerSecond: number; frameCount: number; seconds: number; completedAt?: string | null
+  contentHash?: string | null; pinned?: boolean
 }
 /** One picture H3 would receive, by the tag its prompt calls it. */
 export interface BlockoutMotionPictureSummary { tag: string; name: string; role: string; referenceId?: string | null; assetId?: string | null }
@@ -297,6 +309,84 @@ export interface BlockoutMotionPlanSummary {
   referenceFrames: number; framesRead: number
   pictures: BlockoutMotionPictureSummary[]; textOnly: string[]; refusal?: string | null
 }
+/**
+ * V01: the take a shot's video follows, pinned by the artist, and where it
+ * would be made. The range is [fromFrame, toFrame); revision guards stale saves.
+ */
+export interface ShotVideoChoiceSummary {
+  revision: number; mode: string; renderJobId: string; assetId: string; contentHash: string; bindingId: string
+  fromFrame: number; toFrame: number; destinationId: string; savedAt?: string | null
+}
+/** One finished blockout take of the shot a guide could pin. */
+export interface VideoGuideTakeSummary {
+  renderJobId: string; assetId: string; contentHash: string; bindingId: string; sceneVersion: number; bindingShotVersion: number
+  framesPerSecond: number; frameCount: number; seconds: number; completedAt?: string | null; pinned: boolean; newest: boolean
+}
+/** One file a destination would receive, in the order it receives them. */
+export interface VideoPlanMediaSummary { role: string; kind: string; name: string; tag?: string | null; contentHash?: string | null; silent: boolean }
+export type VideoPlanStatus = 'Ready' | 'NeedsDecision' | 'Unavailable'
+/**
+ * What one destination would make from the pinned performance, from local
+ * data only. Nothing is uploaded, queued or spent; canPrepare says whether
+ * this build can prepare a packet for it at all.
+ */
+export interface VideoPlanSummary {
+  profileId: string; name: string; shortName: string; model: string; locality: 'Local' | 'Remote'; status: VideoPlanStatus; remedy?: string | null
+  followsPerformance: boolean; canPrepare: boolean; prepareNote?: string | null
+  intentDigest: string; profileDigest: string; planDigest: string
+  guideHash?: string | null; guideFrames: number; guideFramesRead: number; unreadGuideFrames: number; transformation?: string | null
+  nativeWidth: number; nativeHeight: number; framesPerSecond: number; outputFrames: number; outputSeconds: number; deliveryFrames: number
+  deliveryWidth: number; deliveryHeight: number; deliveryConversion: string
+  sends: VideoPlanMediaSummary[]; wordsOnly: string[]; unsupported: string[]; exposure: string; approvals: string[]
+  seed: boolean; estimatedUsdCents?: number | null; pricingDate?: string | null; retention?: string | null
+  /** The engine that would make it, when this build has one. */
+  adapterId?: string | null
+}
+/** The plans for every registered destination from one guide, the takes to choose from, and the saved choice. */
+export interface ShotVideoPlansSummary {
+  shotId: string; shotVersion: number; intentDigest: string; guide?: VideoGuideTakeSummary | null; guidePinned: boolean
+  takes: VideoGuideTakeSummary[]; choice?: ShotVideoChoiceSummary | null; plans: VideoPlanSummary[]; refusal?: string | null
+}
+/** V01a · one file in an exported guide folder. */
+export interface VideoGuideExportFileSummary { path: string; role: string; sha256: string; bytes: number }
+/** V01a · a take returned from a tool outside Framewright: typed settings unverified, picture facts probed, never current by itself. */
+export interface VideoTakeImportSummary {
+  id: string; returnId: string; assetId: string; contentUrl: string; contentHash: string; attempt: number; tool: string; settings: string
+  width: number; height: number; framesPerSecond: number; frameCount: number; durationSeconds: number; origin: string; notes: string[]
+  createdAt: string; duplicate: boolean
+}
+/** V01a · an exported guide, its return ID, and why it can no longer take a return, if it cannot. */
+export interface VideoGuideExportSummary {
+  returnId: string; shotId: string; shotCode: string; shotVersion: number; guideRenderJobId: string; guideContentHash: string
+  framesPerSecond: number; frameCount: number; destination: string; manifestHash: string; files: VideoGuideExportFileSummary[]
+  downloadUrl: string; stale?: string | null; takes: VideoTakeImportSummary[]; createdAt: string
+}
+export interface ShotVideoGuideExportsSummary { shotId: string; exports: VideoGuideExportSummary[] }
+/** V01a · what a frozen H3 follow packet would give H3, read offline. */
+export interface H3PacketDiagnosticsSummary {
+  manifestId: string; schemaVersion: number; adapterId: string; framesRead: number; unreadFrames: number; referenceFrames: number
+  outputFrames: number; holdFramesForFullRead?: number | null; coverage: string; promptTags: string[]
+  media: { tag: string; role: string; assetId: string; contentHash: string; present: boolean; hashMatches: boolean }[]
+  workflowSha256?: string | null; checks: { name: string; passed: boolean; detail: string }[]; providerCallMade: boolean
+}
+/** V01b · one file a hosted attempt uploads, exactly as frozen: role, tag, the name it is sent under, size and hash. */
+export interface HostedUploadFileSummary { role: string; tag: string; name: string; sentAs: string; kind: 'video' | 'image'; assetId: string; bytes: number; sha256: string }
+/** V01b · what approving a hosted attempt sends, to whom, for about how much, bound to one frozen packet. */
+export interface HostedVideoConsentSummary {
+  manifestId: string; manifestHash: string; shotCode: string; provider: string; model: string; endpointHost: string
+  files: HostedUploadFileSummary[]; totalBytes: number; estimatedUsdCents: number; pricingDate?: string | null
+  notices: string[]; prompt: string; consentDigest: string; canGenerate: boolean; blocked?: string | null
+}
+/** V01b · a hosted attempt as Framewright recorded it: its own state, the provider's words, and the take it brought back. */
+export interface HostedVideoTakeSummary {
+  jobId: string; manifestId: string; manifestHash: string; state: JobSummary['state']; progress: number; phase: string; error?: string | null
+  remoteVideoId?: string | null; remoteStatus?: string | null; editingAssetId?: string | null; editingUrl?: string | null
+  originalAssetId?: string | null; originalUrl?: string | null; estimatedUsdCents: number; actualUsage?: string | null
+  stale: boolean; origin: string; createdAt: string; completedAt?: string | null
+  /** Which destination made it: its profile id, its name, and who received the files. */
+  profileId: string; destination: string; provider: string
+}
+export interface ShotHostedVideoTakesSummary { shotId: string; takes: HostedVideoTakeSummary[] }
 /** A resumable exact-frame take being assembled from an accepted scene still. */
 export interface SceneRenderSummary {
   jobId: string; manifestId: string; bindingId: string
@@ -447,6 +537,13 @@ export interface SceneClipBindingSummary {
   clipAssetId: string; clipName: string; clipAssetName: string | null
   start: number; end: number; speed: number; time: number; loop: boolean
   rootMotion: 'Hold' | 'Offset'
+  /**
+   * The scene-motion rules the binding plays under (sceneMotion.ts): 1 for a
+   * binding saved before scene motion, which keeps its root travel inside the
+   * pose as it was drawn; 2 for scene motion. A scene always reports it; a
+   * snapshot written before it existed has none and is version 1.
+   */
+  motionVersion?: 1 | 2
 }
 /** A rigid part turning about a pivot declared in its own space. No skeleton. */
 export interface SceneRigidMotionSummary {
@@ -457,9 +554,166 @@ export interface SceneRigidMotionSummary {
 export interface SceneMotionSampleSummary {
   sceneId: string; instanceId: string; instanceName: string; time: number
   kind: 'Character' | 'RigidPart' | 'Static'
-  joints: { bone: string; parent: string | null; position: number[]; restPosition: number[] }[]
+  joints: { bone: string; parent: string | null; position: number[]; restPosition: number[]; worldPosition?: number[] | null }[]
   rootOffset: number[]; rootMotion: 'Hold' | 'Offset'
   position: number[]; rotation: number[]; angle: number
+  scale?: number[] | null; clipTime?: number | null; cycle?: number | null
+  phase?: 'Playing' | 'Looping' | 'Holding' | null; motionVersion?: 1 | 2 | null
+}
+
+/** Every object in one scene version at one scene time, as the viewport draws it. */
+export interface SceneMotionEvaluationSummary {
+  sceneId: string; sceneVersion: number; time: number; instances: SceneMotionSampleSummary[]
+}
+
+/** P02 · one named beat at a whole frame of the performance (frame 0 is scene time 0). */
+export interface PerformanceEventV1 { id: string; name: string; frame: number }
+/** The one clip span a performance holds in this build: the actor's own clip binding, over the whole timeline. */
+export interface PerformanceSpanV1 {
+  id: string; clipAssetId: string; clipName: string; sourceIn: number; sourceOut: number; speed: number; loop: boolean
+  rootMotion: 'Hold' | 'Offset'; motionVersion: number; startFrame: number; endFrame: number
+}
+export type PerformanceEffector = 'RightHand' | 'LeftHand' | 'RightFoot' | 'LeftFoot'
+/** A hand or sole held on a point of another object, in that object's own space (metres), for a frame interval. */
+export interface PerformanceContactV1 {
+  id: string; effector: PerformanceEffector; propInstanceId: string; propAssetId: string | null
+  localTarget: number[]; startFrame: number; endFrame: number; toleranceMm: number
+}
+export interface PerformanceCastV1 { identityMode: string; characterReferenceId: string | null; wardrobeReferenceId: string | null }
+export interface PerformanceLocksV1 { contactWindows: boolean; propAnchors: boolean; camera: boolean; timing: boolean; casting: boolean }
+/** The versioned content of one performance revision ("framewright.performance/1"). */
+export interface ScenePerformancePayloadV1 {
+  schema: string; framesPerSecond: number; durationFrames: number
+  spans: PerformanceSpanV1[]; events: PerformanceEventV1[]; contacts: PerformanceContactV1[]
+  cast: PerformanceCastV1; locks: PerformanceLocksV1; rationale: string
+}
+export interface ScenePerformanceRevisionSummary {
+  revision: number; kind: 'Save' | 'Undo'; origin: string; restoresRevision: number | null
+  changes: string[]; payloadHash: string; sceneVersion: number; createdAt: string
+}
+/**
+ * An actor's performance, or the read-only projection of its clip binding
+ * (source "Clip binding", revision 0) when it has none yet.
+ */
+export interface ScenePerformanceSummary {
+  id: string | null; sceneId: string; instanceId: string; instanceName: string; sceneVersion: number
+  revision: number; source: 'Performance' | 'Clip binding'; readOnly: boolean
+  payload: ScenePerformancePayloadV1; payloadHash: string | null
+  findings: string[]; history: ScenePerformanceRevisionSummary[]
+  /** The revision an undo would restore; null when the head is where the performance starts. */
+  undoRestores?: number | null
+}
+/** P05 · one beat, contact or span in a proposal's diff, as it reads before and after. */
+export interface PerformanceDiffItemV1 { id: string; label: string; change: 'Added' | 'Removed' | 'Changed'; before: string | null; after: string | null }
+export interface PerformanceProposalDiffV1 {
+  changes: string[]; events: PerformanceDiffItemV1[]; contacts: PerformanceDiffItemV1[]; spans: PerformanceDiffItemV1[]
+  preservedLocks: string[]; unchangedOutsideRange: boolean
+}
+export type PerformanceProposalOrigin = 'manual' | 'mcp' | 'webmcp'
+/**
+ * P05 · a staged change to one actor's performance over one frame range,
+ * bound to the scene version, revision and payload hash it was made on. It
+ * writes nothing until the artist applies it.
+ */
+export interface ScenePerformanceProposalSummary {
+  id: string; sceneId: string; instanceId: string; instanceName: string
+  baseSceneVersion: number; baseRevision: number; basePayloadHash: string
+  rangeStart: number; rangeEnd: number; observedTime: number | null; camera: SceneCameraSummary | null
+  origin: PerformanceProposalOrigin | string; rationale: string
+  state: 'Pending' | 'Applied' | 'Rejected' | 'Stale'; staleReason: string | null
+  payload: ScenePerformancePayloadV1; payloadHash: string; diff: PerformanceProposalDiffV1
+  appliedRevision: number | null; createdAt: string; decidedAt: string | null
+}
+/**
+ * P04 · the cleared motion libraries this workstation holds, the actions they
+ * cover, and whether the compiler can make a candidate. Feet, speeds and events
+ * are the library's declarations, not measurements.
+ */
+export interface MotionDeclaredEventSummary { name: string; sourceSeconds: number }
+export interface MotionActionSourceSummary {
+  libraryId: string; clip: string; sourceIn: number; sourceOut: number
+  entryFoot: string; exitFoot: string; declaredSpeedCmPerSecond: number
+  declaredEvents: MotionDeclaredEventSummary[]; available: boolean; unavailable: string | null
+}
+export interface MotionActionSummary {
+  id: string; label: string; targetKind: 'None' | 'Point' | 'Anchor'; variations: string[]
+  sources: MotionActionSourceSummary[]; available: boolean; unavailable: string | null
+}
+export interface MotionLibrarySummary {
+  id: string; name: string; licenseId: string; sampleRate: number; rig: string
+  available: boolean; problems: string[]; effectors: string[]
+}
+export interface MotionLibraryOverview {
+  /** assembles: the compiler offers animation-sequence, so an attempt compiles the whole plan into one clip. */
+  compiler: { available: boolean; unavailable: string | null; version: string | null; assembles: boolean; assemblyUnavailable: string | null }
+  libraries: MotionLibrarySummary[]; actions: MotionActionSummary[]
+  maxSpans: number; maxOverlapFrames: number; assemblyNote: string
+}
+export interface MotionPlanSpanRequest { actionId: string; startFrame: number; endFrame: number }
+export interface MotionPlanSpanSummary {
+  index: number; actionId: string; actionLabel: string; startFrame: number; endFrame: number
+  clip: string; sourceIn: number; sourceOut: number; entryFoot: string; exitFoot: string
+  holdsContact: boolean; compiled: boolean
+}
+export interface MotionTransitionSummary { from: number; to: number; label: string; overlapFrames: number; ok: boolean; verdict: string }
+export interface MotionPlanVerdict {
+  ok: boolean; spans: MotionPlanSpanSummary[]; transitions: MotionTransitionSummary[]
+  contactSpan: number | null; problems: string[]; notes: string[]; assemblyNote: string
+}
+export interface MotionFootSlideSummary { foot: string; bone: string; planted: boolean; slideCm: number | null; sourceSlideCm: number | null }
+/** One hand-over in the assembled clip, as the compiler measured it. */
+export interface MotionSequenceTransitionSummary {
+  from: number; to: number; label: string; startFrame: number; endFrame: number
+  poseGapStartCm: number; poseGapEndCm: number; poseGapJoint: string
+  velocityJumpCmPerSecond: number; velocityJumpJoint: string; velocityJumpFrame: number
+  sourcesVelocityJumpCmPerSecond: number; allowedVelocityJumpCmPerSecond: number
+  feet: MotionFootSlideSummary[]; rootGapCm: number; headingGapDegrees: number; passed: boolean
+}
+/** The clip the compiler assembled from the whole plan. */
+export interface MotionSequenceSummary { clip: string; totalFrames: number; root: string; transitions: MotionSequenceTransitionSummary[]; receiptSha256: string }
+export interface MotionContactMeasureSummary {
+  tangentialDriftMm: number; penetrationMm: number; separationMm: number; worstDriftAtSeconds: number
+  samples: number; passed: boolean; driftToleranceMm: number; penetrationToleranceMm: number
+}
+export interface MotionCandidateEventSummary { id: string; name: string; frame: number; sourceSeconds: number; outputFrame: number | null; covered: boolean; note: string | null }
+export interface MotionCandidateInputsSummary {
+  effector: string; effectorName: string; anchorId: string; anchorCm: number[]; adjustCm: number[]; surfaceNormal: number[]
+  clip: string; clipStartFrame: number; sampleRate: number; framesPerSecond: number; blendSeconds: number
+  driftToleranceMm: number; penetrationToleranceMm: number; coordinates: string
+}
+export type MotionCandidateState = 'Queued' | 'Running' | 'Completed' | 'Refused' | 'Failed' | 'Interrupted'
+/** One owned compiler attempt: frozen inputs, the compiler's answer, and the artist's final decision. */
+export interface MotionCandidateSummary {
+  id: string; sceneId: string; instanceId: string; number: number; correctionOf: string | null
+  state: MotionCandidateState; progress: string; refusal: string | null; failure: string | null
+  sceneVersion: number; performanceRevision: number; contactId: string; libraryId: string; libraryName: string
+  plan: MotionPlanSpanSummary[]; transitions: MotionTransitionSummary[]; assemblyNote: string
+  inputs: MotionCandidateInputsSummary
+  baseline: MotionContactMeasureSummary | null; candidate: MotionContactMeasureSummary | null
+  events: MotionCandidateEventSummary[]
+  onlyChainChanged: boolean | null; modelPreserved: boolean | null; skeletonBones: number | null
+  clipAssetId: string | null; clipName: string | null; clipContentHash: string | null; receiptSha256: string | null
+  adopted: boolean; decision: 'Pending' | 'Approved' | 'Rejected'; decisionNote: string | null; decidedAt: string | null
+  stale: boolean; staleReason: string | null; usedInRevision: number | null
+  createdAt: string; updatedAt: string
+  /** True when the attempt compiled the whole plan into one clip from frame 0. */
+  assembled: boolean; sequence: MotionSequenceSummary | null
+}
+export interface UsedMotionCandidateSummary { attempt: MotionCandidateSummary; scene: SceneSummary; performance: ScenePerformanceSummary }
+/** G02 · one event as a motion package carries it: its kind and its exact time in the clip, numerator / denominator seconds. */
+export interface MotionPackageEventSummary { name: string; kind: string; kindFixed: boolean; numerator: number; denominator: number; seconds: number }
+/** One file of a motion package, by its package-relative path. */
+export interface MotionPackageFileSummary { path: string; sha256: string; bytes: number }
+export interface MotionPackageSummary {
+  id: string; attemptId: string; attemptNumber: number; state: string; progress: string; refusal?: string | null; failure?: string | null
+  packageId: string; clipId: string; clipName: string; revision: number; skeletonProfile: string; licenseId: string; weightCurve: string
+  events: MotionPackageEventSummary[]; inputsHash: string; manifestSha256?: string | null; receiptSha256?: string | null
+  files: MotionPackageFileSummary[]; bytes: number; adopted: boolean; reused: boolean; createdAt: string; completedAt?: string | null
+}
+export interface MotionPackageExportsSummary {
+  attemptId: string; attemptNumber: number; exportable: boolean; unavailable?: string | null; compilerVersion?: string | null
+  defaultClipName: string; skeletonProfile: string; licenseId: string; weightCurve: string
+  events: MotionPackageEventSummary[]; choosableKinds: string[]; packages: MotionPackageSummary[]
 }
 /** What the artist reads about a stored model, measured from the stored bytes. */
 export interface ModelProfileSummary {

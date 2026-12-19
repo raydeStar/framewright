@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { refusedByNavigation } from './navigationRefusals'
 
 /**
  * Library review as the artist does it, on every kind of asset: approve or
@@ -46,8 +47,12 @@ function wav(label: string) {
 
 function failOnConsoleErrors(page: Page) {
   const errors: string[] = []
+  // The library refreshes itself whenever the server says an asset changed,
+  // so a reload can land as it starts a refresh; WebKit then refuses those
+  // requests from the outgoing page. That refusal alone is not a page error.
+  const refused = refusedByNavigation(page)
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', error => { if (!refused(error)) errors.push(error.message) })
   return () => expect(errors, `Browser errors: ${errors.join('\n')}`).toEqual([])
 }
 

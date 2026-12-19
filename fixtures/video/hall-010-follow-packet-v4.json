@@ -1,0 +1,55 @@
+{
+  "adapterId": "comfyui-h3-blockout-motion",
+  "take": {
+    "jobId": "id-1",
+    "assetId": "id-2",
+    "contentHash": "626b3dc5cc2b85e329949fe5cdeb3f0785ec5f3f04622e4e9221952a0374bce8",
+    "bindingId": "id-3",
+    "framesPerSecond": 24,
+    "frameCount": 120
+  },
+  "referenceVideo": {
+    "asset": {
+      "id": "id-2",
+      "projectId": "id-4",
+      "contentHash": "626b3dc5cc2b85e329949fe5cdeb3f0785ec5f3f04622e4e9221952a0374bce8",
+      "displayName": "hall-010-scene-take-v2",
+      "originalFileName": "hall-010-scene-take-v2.mp4",
+      "mimeType": "video/mp4",
+      "bytes": 35,
+      "width": null,
+      "height": null
+    },
+    "framesPerSecond": 24,
+    "frameCount": 120
+  },
+  "reencoded": false,
+  "framesRead": 107,
+  "pictures": [
+    {
+      "tag": "\u003CPicture 1\u003E",
+      "role": "Start frame",
+      "referenceId": null,
+      "assetId": "id-5",
+      "contentHash": "578c8408d670b7f0306a815930017098b5e91ee44a5311b58772f01c2e63d804",
+      "line": "is the first frame."
+    },
+    {
+      "tag": "\u003CPicture 2\u003E",
+      "role": "Character",
+      "referenceId": "actor",
+      "assetId": "id-6",
+      "contentHash": "11c3d045e1e8db928e2c126eeea00996d381e441af77a30d7a82b51d01db75e8",
+      "line": "is Actor, the figure in the middle at the start."
+    },
+    {
+      "tag": "\u003CPicture 3\u003E",
+      "role": "Wardrobe",
+      "referenceId": "coat",
+      "assetId": "id-7",
+      "contentHash": "3aa378981a75e6e311b2e1bde8a9242ef6837a8aede43ea9cddd8d4385ab21b9",
+      "line": "is what the figure in the middle wears: Coat."
+    }
+  ],
+  "prompt": "Follow the camera move, timing, and blocking of \u003CVideo 1\u003E. \u003CVideo 1\u003E is a grey 3D blockout: take only its motion and staging, never its look, colours, or shapes.\n\u003CPicture 1\u003E is the first frame: keep its look, light, setting, characters, and rendering.\n\u003CPicture 2\u003E is Actor, the figure in the middle at the start.\n\u003CPicture 3\u003E is what the figure in the middle wears: Coat.\n\nMOTION: Keep the camera still and the door closed. The right hand closes at 1.75 seconds and stays on the handle. At the knock two seconds in, the eyes react first. Release at 2.5 seconds, take one step back and plant the rear foot at frame 82. Hold the final look.\nSHOT: The character means to enter. A knock changes their mind.\n\nIN WORDS ONLY (no picture is sent for these; keep them):\n- Hall look (Style) v1: Hall look, as approved. LOCKED: Keep Hall look consistent.\n\nSHOT CONSTRAINTS:\n- The door stays closed.\n\nPicture only: no dialogue, voices, music, or sound."
+}

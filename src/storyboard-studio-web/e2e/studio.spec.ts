@@ -236,13 +236,23 @@ test('Codex ImageGen starts directly from the shot panel without a handoff modal
 
 test('sketch lab persists composition and prepares an immutable route manifest', async ({ page }, testInfo) => {
   const verifyConsole = failOnConsoleErrors(page)
-  const shotCode = testInfo.project.name === 'tablet' ? 'SH-050' : 'SH-030'
+  // A shot of its own each run, so its sketch starts empty: a seeded shot's
+  // sketch keeps whatever earlier runs and journeys drew on the shared server.
+  const shotCode = `SK-${testInfo.project.name === 'tablet' ? 'T' : 'D'}-${Date.now().toString(36).toUpperCase()}`
+  const created = await page.request.post('/api/shots', { data: {
+    code: shotCode, title: 'Profile blocking', description: 'The pilot crosses the hangar in profile.', durationFrames: 72,
+    camera: '35mm equivalent · locked profile', action: 'Walks left to right.', referenceIds: [], constraints: [],
+  } })
+  expect(created.ok()).toBe(true)
   const note = `${shotCode} profile blocking`
   await page.goto('/')
   await page.getByRole('button', { name: new RegExp(`Open ${shotCode},`) }).click()
   await page.locator('.shot-toolbar-actions').getByRole('button', { name: 'Sketch' }).click()
 
   await expect(page.getByTestId('sketch-workspace')).toBeVisible()
+  // The stage takes no marks until the shot's saved sketch has loaded: a click
+  // before then places nothing, and the text box never opens.
+  await expect(page.getByTestId('sketch-canvas')).toHaveAttribute('aria-busy', 'false')
   await expect(page.getByRole('button', { name: /Fast Draft/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Fast Draft/ })).toContainText('ComfyUI Text Draft · Text to image')
   await page.getByRole('button', { name: 'Text tool' }).click()
@@ -635,6 +645,10 @@ test('long-running image jobs own the frame with durable progress', async ({ pag
   await expect(page.getByText(/can take several minutes/i)).toBeVisible()
   await expect(page.getByRole('progressbar', { name: 'Final still progress' })).toHaveAttribute('aria-valuenow', '42')
   verifyConsole()
+  // The running job keeps the page asking for the snapshot, so the stand-in
+  // may still be reading one as the journey ends; closing the page under it
+  // disposes the answer it is reading. Let it finish first.
+  await page.unrouteAll({ behavior: 'wait' })
 })
 
 test('an H3 render shows its sampler steps, then warns in place when it stops moving', async ({ page }) => {
@@ -675,6 +689,10 @@ test('an H3 render shows its sampler steps, then warns in place when it stops mo
   // Still running, so nothing offers to retry or dismiss it yet.
   await expect(page.getByTestId('jobs-dock-stalled')).toHaveCount(0)
   verifyConsole()
+  // The running job keeps the page asking for the snapshot, so the stand-in
+  // may still be reading one as the journey ends; closing the page under it
+  // disposes the answer it is reading. Let it finish first.
+  await page.unrouteAll({ behavior: 'wait' })
 })
 
 test('the ComfyUI connection test lists each workflow and names the missing files', async ({ page }) => {
@@ -2049,22 +2067,27 @@ test('asset library organizes media and carries it into shot work', async ({ pag
   await expectNoHorizontalPageOverflow(page)
   await page.getByRole('button', { name: /All assets/ }).click()
 
-  const collectionName = `Shot plates ${testInfo.project.name}`
+  // Names and bytes of this run's own: the server keeps collection names
+  // unique and returns the asset it already holds for the same bytes, so
+  // fixed ones only work the first time on a server.
+  const run = `${testInfo.project.name}-${Date.now().toString(36)}`
+  const collectionName = `Shot plates ${run}`
   await page.getByRole('button', { name: 'Create collection' }).click()
   const collectionDialog = page.getByRole('dialog', { name: 'New collection' })
   await collectionDialog.getByLabel('Name').fill(collectionName)
   await collectionDialog.getByRole('button', { name: 'Save collection' }).click()
+  await expect(collectionDialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: new RegExp(collectionName) })).toBeVisible()
 
-  const png = Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'), Buffer.from(testInfo.project.name)])
-  const fileName = `library-${testInfo.project.name}.png`
+  const png = Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'), Buffer.from(run)])
+  const fileName = `library-${run}.png`
   await page.locator('.asset-hero input[type="file"]').setInputFiles({ name: fileName, mimeType: 'image/png', buffer: png })
   await expect(page.getByText(/asset imported into the library/i)).toBeVisible()
   await page.getByRole('button', { name: /All assets/ }).click()
   await expectNoHorizontalPageOverflow(page)
   await page.getByRole('button', { name: `Open ${fileName.replace('.png', '')}` }).click()
   const inspector = page.getByRole('complementary', { name: /details/ })
-  await inspector.getByLabel('Name').fill(`Aerie plate ${testInfo.project.name}`)
+  await inspector.getByLabel('Name').fill(`Aerie plate ${run}`)
   await inspector.getByLabel('Collection').selectOption({ label: collectionName })
   await inspector.getByLabel(/Tags/).fill('architecture, threshold')
   await inspector.getByLabel('Notes').fill('Working plate for threshold proportions; not an approved authority.')
@@ -2084,7 +2107,7 @@ test('asset library organizes media and carries it into shot work', async ({ pag
   await page.getByRole('button', { name: 'Shot', exact: true }).click()
   await page.getByRole('tab', { name: /Media/ }).click()
   const shotWorkspace = page.getByTestId('shot-workspace')
-  await expect(shotWorkspace.getByText(`Aerie plate ${testInfo.project.name}`)).toBeVisible()
+  await expect(shotWorkspace.getByText(`Aerie plate ${run}`)).toBeVisible()
   await expect(shotWorkspace.getByText(/Image guide/).first()).toBeVisible()
 
   await page.getByRole('button', { name: 'Assets' }).click()

@@ -39,6 +39,15 @@ public static class StudioDatabaseInitializer
     private const string StandInCastMigration = "20261210-stand-in-cast-v28";
     private const string BlockoutCastMigration = "20261210-blockout-plan-cast-v29";
     private const string StandInJointsMigration = "20261210-stand-in-joint-pose-v30";
+    private const string SceneMotionVersionMigration = "20261217-scene-motion-version-v31";
+    private const string ShotVideoChoiceMigration = "20261217-shot-video-choice-v32";
+    private const string ScenePerformanceMigration = "20261217-scene-performance-v33";
+    private const string VideoGuideExportMigration = "20261217-video-guide-exports-v34";
+    private const string HostedVideoJobsMigration = "20261217-hosted-video-jobs-v35";
+    private const string MotionCandidateMigration = "20261217-motion-candidates-v36";
+    // v35 and v36 are taken by other directed-performance branches; P05 uses v37.
+    private const string PerformanceProposalMigration = "20261217-performance-proposals-v37";
+    private const string MotionPackageExportMigration = "20261218-motion-package-exports-v38";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -443,6 +452,123 @@ public static class StudioDatabaseInitializer
             }, cancellationToken);
         }
 
+        // V31 records which scene-motion rules each clip binding plays under.
+        // Every binding already saved is version 1, so an approved scene keeps
+        // playing exactly as it was drawn; only bindings made from now on get
+        // scene motion unless the artist moves an old one over.
+        if (!await HasMigrationAsync(db, SceneMotionVersionMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, SceneMotionVersionMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, SceneMotionVersionMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneInstances", "ClipMotionVersion", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
+            }, cancellationToken);
+        }
+
+        // V32 pins the take a shot's video follows and where it would be made.
+        // Every shot already saved has no choice: its video keeps working as
+        // before, and a follow-motion take still falls back to the newest one.
+        if (!await HasMigrationAsync(db, ShotVideoChoiceMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, ShotVideoChoiceMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, ShotVideoChoiceMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "Shots", "VideoChoiceMode", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideJobId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideAssetId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideContentHash", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideBindingId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideFromFrame", "INTEGER NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoGuideToFrame", "INTEGER NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoDestinationId", "TEXT NULL", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoChoiceRevision", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
+                await EnsureColumnAsync(db, "Shots", "VideoChoiceSavedAt", "TEXT NULL", cancellationToken);
+            }, cancellationToken);
+        }
+
+        // V33 adds performances: one per actor, with immutable revisions. A
+        // scene saved before it has none; its clips open as read-only one-span
+        // projections and play exactly as before.
+        if (!await HasMigrationAsync(db, ScenePerformanceMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, ScenePerformanceMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, ScenePerformanceMigration,
+                () => EnsureScenePerformanceTablesAsync(db, cancellationToken), cancellationToken);
+        }
+
+        // V34 adds exported guides and the takes returned against them. Existing shots have none.
+        if (!await HasMigrationAsync(db, VideoGuideExportMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, VideoGuideExportMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, VideoGuideExportMigration, () => EnsureVideoGuideExportTablesAsync(db, cancellationToken), cancellationToken);
+        }
+
+        if (!await HasMigrationAsync(db, HostedVideoJobsMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, HostedVideoJobsMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, HostedVideoJobsMigration, () => EnsureHostedVideoTablesAsync(db, cancellationToken), cancellationToken);
+        }
+
+        // V36 adds owned motion-candidate attempts. A performance saved before it
+        // has none, and plays exactly as it did.
+        if (!await HasMigrationAsync(db, MotionCandidateMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, MotionCandidateMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, MotionCandidateMigration, () => EnsureMotionCandidateTablesAsync(db, cancellationToken), cancellationToken);
+        }
+
+        // V37 adds performance proposals: staged, actor- and range-bound changes
+        // that write a revision only when the artist applies one. Existing
+        // performances have none and are untouched.
+        if (!await HasMigrationAsync(db, PerformanceProposalMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, PerformanceProposalMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, PerformanceProposalMigration,
+                () => EnsurePerformanceProposalTableAsync(db, cancellationToken), cancellationToken);
+        }
+
+        // V38 adds motion package exports: immutable, versioned game-engine
+        // packages of approved motion candidates. Existing candidates have none
+        // and are untouched; shipments keep their own v1 bundles.
+        if (!await HasMigrationAsync(db, MotionPackageExportMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, MotionPackageExportMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, MotionPackageExportMigration,
+                () => EnsureMotionPackageExportTableAsync(db, cancellationToken), cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -601,6 +727,14 @@ public static class StudioDatabaseInitializer
             StandInCastMigration => "person-stand-in-identity-character-and-appearance-authorities-and-card-replace-role-on-scene-instances",
             BlockoutCastMigration => "blockout-plan-person-items-carry-identity-character-and-appearance-authorities",
             StandInJointsMigration => "person-stand-ins-store-a-custom-pose-as-a-turn-at-every-joint",
+            SceneMotionVersionMigration => "scene-instance-clip-bindings-record-their-scene-motion-version-existing-rows-are-legacy-version-1",
+            ShotVideoChoiceMigration => "shot-pins-the-blockout-take-its-video-follows-and-a-destination-profile-existing-shots-have-no-choice",
+            ScenePerformanceMigration => "project-scoped-actor-performances-with-immutable-versioned-revisions-one-per-instance-existing-clips-are-projections",
+            VideoGuideExportMigration => "guide-exports-with-return-ids-and-manually-imported-takes-existing-shots-have-none",
+            HostedVideoJobsMigration => "hosted-video-approvals-provider-files-and-runs-existing-jobs-have-none",
+            PerformanceProposalMigration => "project-scoped-actor-and-range-bound-performance-proposals-with-base-state-token-applied-only-through-the-performance-save",
+            MotionCandidateMigration => "owned-motion-candidate-attempts-with-frozen-requests-receipts-and-final-decisions-existing-performances-have-none",
+            MotionPackageExportMigration => "immutable-versioned-motion-package-exports-of-approved-candidates-existing-candidates-and-shipments-have-none",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")
@@ -1566,6 +1700,107 @@ public static class StudioDatabaseInitializer
         await EnsureColumnAsync(db, "SceneInstances", "MotionPingPong", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
     }
 
+    private static async Task EnsureHostedVideoTablesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "HostedVideoApprovals" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_HostedVideoApprovals" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "ShotId" TEXT NOT NULL,
+                "ManifestId" TEXT NOT NULL,
+                "ManifestHash" TEXT NOT NULL,
+                "AdapterId" TEXT NOT NULL,
+                "ConsentDigest" TEXT NOT NULL,
+                "FilesJson" TEXT NOT NULL,
+                "EstimatedUsdCents" INTEGER NOT NULL,
+                "JobId" TEXT NULL,
+                "ApprovedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_HostedVideoApprovals_ManifestId"
+                ON "HostedVideoApprovals" ("ManifestId");
+            CREATE TABLE IF NOT EXISTS "HostedProviderFiles" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_HostedProviderFiles" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "ManifestId" TEXT NOT NULL,
+                "JobId" TEXT NOT NULL,
+                "Provider" TEXT NOT NULL,
+                "CredentialSlotId" TEXT NOT NULL,
+                "Role" TEXT NOT NULL,
+                "AssetId" TEXT NOT NULL,
+                "ContentHash" TEXT NOT NULL,
+                "RemoteFileId" TEXT NOT NULL,
+                "UploadedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_HostedProviderFiles_ProjectId_Provider_CredentialSlotId_ContentHash"
+                ON "HostedProviderFiles" ("ProjectId", "Provider", "CredentialSlotId", "ContentHash");
+            CREATE TABLE IF NOT EXISTS "HostedVideoRuns" (
+                "JobId" TEXT NOT NULL CONSTRAINT "PK_HostedVideoRuns" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "ShotId" TEXT NOT NULL,
+                "ManifestId" TEXT NOT NULL,
+                "Provider" TEXT NOT NULL,
+                "SubmissionStartedAt" TEXT NULL,
+                "RemoteVideoId" TEXT NULL,
+                "RemoteStatus" TEXT NULL,
+                "ActualUsageJson" TEXT NULL,
+                "OriginalAssetId" TEXT NULL,
+                "EditingAssetId" TEXT NULL,
+                "UpdatedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_HostedVideoRuns_ShotId"
+                ON "HostedVideoRuns" ("ShotId");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsureVideoGuideExportTablesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "VideoGuideExports" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_VideoGuideExports" PRIMARY KEY,
+                "ReturnId" TEXT NOT NULL,
+                "ProjectId" TEXT NOT NULL,
+                "ShotId" TEXT NOT NULL,
+                "ShotCode" TEXT NOT NULL,
+                "ShotVersion" INTEGER NOT NULL,
+                "GuideJobId" TEXT NOT NULL,
+                "GuideAssetId" TEXT NOT NULL,
+                "GuideContentHash" TEXT NOT NULL,
+                "GuideBindingId" TEXT NOT NULL,
+                "FramesPerSecond" INTEGER NOT NULL,
+                "FrameCount" INTEGER NOT NULL,
+                "Destination" TEXT NOT NULL,
+                "Direction" TEXT NOT NULL,
+                "FilesJson" TEXT NOT NULL,
+                "ManifestJson" TEXT NOT NULL,
+                "ManifestHash" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_VideoGuideExports_ShotId_CreatedAt"
+                ON "VideoGuideExports" ("ShotId", "CreatedAt");
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_VideoGuideExports_ProjectId_ReturnId"
+                ON "VideoGuideExports" ("ProjectId", "ReturnId");
+            CREATE TABLE IF NOT EXISTS "VideoTakeImports" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_VideoTakeImports" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "ShotId" TEXT NOT NULL,
+                "ExportId" TEXT NOT NULL,
+                "AssetId" TEXT NOT NULL,
+                "ContentHash" TEXT NOT NULL,
+                "Attempt" INTEGER NOT NULL,
+                "Tool" TEXT NOT NULL,
+                "Settings" TEXT NOT NULL,
+                "Width" INTEGER NOT NULL,
+                "Height" INTEGER NOT NULL,
+                "FramesPerSecond" REAL NOT NULL,
+                "FrameCount" INTEGER NOT NULL,
+                "DurationSeconds" REAL NOT NULL,
+                "CreatedAt" TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_VideoTakeImports_ExportId_ContentHash"
+                ON "VideoTakeImports" ("ExportId", "ContentHash");
+            """, cancellationToken);
+    }
+
     private static async Task EnsureSceneShotBindingTableAsync(StudioDbContext db, CancellationToken cancellationToken)
     {
         await db.Database.ExecuteSqlRawAsync("""
@@ -1595,6 +1830,190 @@ public static class StudioDatabaseInitializer
                 ON "SceneShotBindings" ("SceneId", "CreatedAt");
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_SceneShotBindings_ShotId_ShotVersion"
                 ON "SceneShotBindings" ("ShotId", "ShotVersion");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsureMotionPackageExportTableAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "MotionPackageExports" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_MotionPackageExports" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "AttemptId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "AttemptNumber" INTEGER NOT NULL,
+                "State" TEXT NOT NULL,
+                "Progress" TEXT NOT NULL,
+                "Version" INTEGER NOT NULL,
+                "RequestId" TEXT NOT NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "RequestHash" TEXT NOT NULL,
+                "InputsHash" TEXT NOT NULL,
+                "PackageId" TEXT NOT NULL,
+                "ClipId" TEXT NOT NULL,
+                "ClipName" TEXT NOT NULL,
+                "Revision" INTEGER NOT NULL,
+                "SkeletonProfile" TEXT NOT NULL,
+                "LicenseId" TEXT NOT NULL,
+                "WeightCurve" TEXT NOT NULL,
+                "EventsJson" TEXT NOT NULL,
+                "ClipContentHash" TEXT NOT NULL,
+                "AttemptReceiptSha256" TEXT NOT NULL,
+                "RequestJson" TEXT NOT NULL,
+                "ReceiptJson" TEXT NULL,
+                "ReceiptSha256" TEXT NULL,
+                "ManifestSha256" TEXT NULL,
+                "FilesJson" TEXT NULL,
+                "Bytes" INTEGER NOT NULL,
+                "Refusal" TEXT NULL,
+                "Failure" TEXT NULL,
+                "Adopted" INTEGER NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                "CompletedAt" TEXT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionPackageExports_ProjectId_IdempotencyKey"
+                ON "MotionPackageExports" ("ProjectId", "IdempotencyKey");
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionPackageExports_ProjectId_ClipId_Revision"
+                ON "MotionPackageExports" ("ProjectId", "ClipId", "Revision");
+            CREATE INDEX IF NOT EXISTS "IX_MotionPackageExports_AttemptId"
+                ON "MotionPackageExports" ("AttemptId");
+            CREATE INDEX IF NOT EXISTS "IX_MotionPackageExports_State"
+                ON "MotionPackageExports" ("State");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsureMotionCandidateTablesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "MotionCandidates" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_MotionCandidates" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "Number" INTEGER NOT NULL,
+                "CorrectionOfId" TEXT NULL,
+                "ContactId" TEXT NOT NULL,
+                "State" TEXT NOT NULL,
+                "Progress" TEXT NOT NULL,
+                "Version" INTEGER NOT NULL,
+                "RecipeRequestId" TEXT NOT NULL,
+                "InteractionRequestId" TEXT NOT NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "RequestHash" TEXT NOT NULL,
+                "SceneVersion" INTEGER NOT NULL,
+                "PerformanceRevision" INTEGER NOT NULL,
+                "InputsHash" TEXT NOT NULL,
+                "LibraryId" TEXT NOT NULL,
+                "LibraryName" TEXT NOT NULL,
+                "LibrarySha256" TEXT NOT NULL,
+                "PlanJson" TEXT NOT NULL,
+                "InputsJson" TEXT NOT NULL,
+                "FrozenJson" TEXT NOT NULL,
+                "RecipeReceiptJson" TEXT NULL,
+                "ReceiptJson" TEXT NULL,
+                "ReceiptSha256" TEXT NULL,
+                "ResultJson" TEXT NULL,
+                "Refusal" TEXT NULL,
+                "Failure" TEXT NULL,
+                "ClipAssetId" TEXT NULL,
+                "ClipName" TEXT NULL,
+                "ClipContentHash" TEXT NULL,
+                "Adopted" INTEGER NOT NULL,
+                "Decision" TEXT NOT NULL,
+                "DecisionNote" TEXT NULL,
+                "DecidedAt" TEXT NULL,
+                "UsedInRevision" INTEGER NULL,
+                "UseIdempotencyKey" TEXT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                "CompletedAt" TEXT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionCandidates_ProjectId_IdempotencyKey"
+                ON "MotionCandidates" ("ProjectId", "IdempotencyKey");
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MotionCandidates_SceneId_InstanceId_Number"
+                ON "MotionCandidates" ("SceneId", "InstanceId", "Number");
+            CREATE INDEX IF NOT EXISTS "IX_MotionCandidates_State"
+                ON "MotionCandidates" ("State");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsureScenePerformanceTablesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "ScenePerformances" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_ScenePerformances" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "Revision" INTEGER NOT NULL,
+                "HeadRevisionId" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformances_SceneId_InstanceId"
+                ON "ScenePerformances" ("SceneId", "InstanceId");
+
+            CREATE TABLE IF NOT EXISTS "ScenePerformanceRevisions" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_ScenePerformanceRevisions" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "PerformanceId" TEXT NOT NULL,
+                "Revision" INTEGER NOT NULL,
+                "ParentRevision" INTEGER NULL,
+                "RestoresRevision" INTEGER NULL,
+                "Kind" TEXT NOT NULL,
+                "Origin" TEXT NOT NULL,
+                "PayloadJson" TEXT NOT NULL,
+                "PayloadHash" TEXT NOT NULL,
+                "SourcePayloadHash" TEXT NULL,
+                "ChangesJson" TEXT NOT NULL,
+                "SceneVersion" INTEGER NOT NULL,
+                "ActorAssetId" TEXT NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformanceRevisions_PerformanceId_Revision"
+                ON "ScenePerformanceRevisions" ("PerformanceId", "Revision");
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformanceRevisions_ProjectId_IdempotencyKey"
+                ON "ScenePerformanceRevisions" ("ProjectId", "IdempotencyKey");
+            """, cancellationToken);
+    }
+
+    private static async Task EnsurePerformanceProposalTableAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "ScenePerformanceProposals" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_ScenePerformanceProposals" PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "SceneId" TEXT NOT NULL,
+                "InstanceId" TEXT NOT NULL,
+                "BaseSceneVersion" INTEGER NOT NULL,
+                "BaseRevision" INTEGER NOT NULL,
+                "BasePayloadHash" TEXT NOT NULL,
+                "BasePayloadJson" TEXT NOT NULL,
+                "RangeStart" INTEGER NOT NULL,
+                "RangeEnd" INTEGER NOT NULL,
+                "ObservedTime" REAL NULL,
+                "CameraJson" TEXT NULL,
+                "Origin" TEXT NOT NULL,
+                "Rationale" TEXT NOT NULL,
+                "PayloadJson" TEXT NOT NULL,
+                "PayloadHash" TEXT NOT NULL,
+                "SourcePayloadHash" TEXT NULL,
+                "State" TEXT NOT NULL,
+                "StaleReason" TEXT NULL,
+                "AppliedRevision" INTEGER NULL,
+                "IdempotencyKey" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "CreatedAtUnixMs" INTEGER NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                "DecidedAt" TEXT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_ScenePerformanceProposals_ProjectId_IdempotencyKey"
+                ON "ScenePerformanceProposals" ("ProjectId", "IdempotencyKey");
+            CREATE INDEX IF NOT EXISTS "IX_ScenePerformanceProposals_SceneId_InstanceId_CreatedAtUnixMs"
+                ON "ScenePerformanceProposals" ("SceneId", "InstanceId", "CreatedAtUnixMs");
             """, cancellationToken);
     }
 

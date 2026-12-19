@@ -1,0 +1,40 @@
+{
+  "schema": "framewright.performance-test.v1",
+  "case": "HALL-010",
+  "rate": { "numerator": 24, "denominator": 1 },
+  "frames": [0, 120],
+  "beats": [
+    { "id": "approach", "frames": [0, 24] },
+    { "id": "reach", "frames": [24, 48] },
+    { "id": "listen", "frames": [48, 60] },
+    { "id": "withdraw", "frames": [60, 84] },
+    { "id": "settle", "frames": [84, 120] }
+  ],
+  "events": [
+    { "name": "grip", "frame": 42 },
+    { "name": "knock", "frame": 48 },
+    { "name": "release", "frame": 60 },
+    { "name": "rearFootPlant", "frame": 82 }
+  ],
+  "contacts": [
+    { "from": "actor.rightPalm", "to": "door.handle", "frames": [42, 60] }
+  ],
+  "locked": ["shot.camera", "actor.identity", "actor.wardrobe", "door.closed"],
+  "flexible": ["elbowArc", "blink", "headTilt", "breathing"],
+  "profileExpectations": {
+    "museVideo2": {"width": 1280, "height": 720, "fps": 24, "duration": 5, "estimatedUsdCents": 80},
+    "imageOnly": {"followMotion": "unavailable"},
+    "h3": {
+      "canonicalFrames": 120,
+      "rawRead": 107,
+      "heldTailFrames": 4,
+      "paddedRead": 124,
+      "deliveryFrames": 120
+    }
+  },
+  "replayProbe": {
+    "sampleRateHz": 60,
+    "eventSamples": [105, 120, 150, 205],
+    "interruptions": ["beforeGrip", "duringGrip", "afterRelease"]
+  }
+}

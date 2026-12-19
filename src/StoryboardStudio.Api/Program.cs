@@ -77,6 +77,17 @@ builder.Services.AddScoped<SceneService>();
 builder.Services.AddScoped<SceneDirectionService>();
 builder.Services.AddScoped<SceneBlockoutService>();
 builder.Services.AddScoped<SceneMotionService>();
+builder.Services.AddScoped<ScenePerformanceService>();
+builder.Services.AddScoped<ScenePerformanceProposalService>();
+// P04: owned motion-candidate attempts. Off until a cleared library is
+// configured and the compiler route is commissioned; the runner reconciles
+// what a previous run left and never resubmits anything by itself.
+builder.Services.AddScoped<MotionCandidateService>();
+builder.Services.AddSingleton<MotionCandidateSignal>();
+builder.Services.AddHostedService<MotionCandidateRunner>();
+builder.Services.AddScoped<MotionPackageExportService>();
+builder.Services.AddSingleton<MotionPackageExportSignal>();
+builder.Services.AddHostedService<MotionPackageExportRunner>();
 builder.Services.AddScoped<SceneShotService>();
 builder.Services.AddScoped<SceneBlockingService>();
 builder.Services.AddScoped<SceneBlockoutRenderService>();
@@ -119,6 +130,17 @@ builder.Services.AddScoped<AssetImageGenerationService>();
 builder.Services.AddScoped<ImageCutoutService>();
 builder.Services.AddScoped<NewAngleService>();
 builder.Services.AddScoped<BlockoutMotionService>();
+// V01: video destinations with no adapter yet register a profile on their own;
+// hosted destinations are registered with their adapter below.
+builder.Services.AddScoped<VideoPlanningService>();
+builder.Services.AddScoped<VideoGuideExchangeService>();
+builder.Services.AddScoped<H3PacketDiagnosticsService>();
+// V01b: hosted video destinations share one service, one set of routes and one
+// job runner; nothing is uploaded until the artist approves the exact files and
+// estimate. Meta Muse Video 2, a paid route, is the first; its key has its own slot.
+builder.Services.AddSingleton<IMetaCredentialStore, MetaCredentialStore>();
+builder.Services.AddSingleton<IHostedVideoTools, FfmpegHostedVideoTools>();
+builder.Services.AddScoped<HostedVideoService>();
 builder.Services.AddSingleton(sp => new WorkflowLibrary(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IWebHostEnvironment>()));
 builder.Services.AddSingleton<ComfyUiInstallCheck>();
 builder.Services.AddSingleton<GenerationSettingsStore>();
@@ -134,9 +156,11 @@ builder.Services.AddSingleton<IGenerationAdapter, ComfyUiNewAngleAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, ComfyUiBlockoutMotionAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, OpenAiImageGenerationAdapter>();
 builder.Services.AddSingleton<IGenerationAdapter, CodexImageGenerationAdapter>();
+builder.Services.AddHostedVideoDestination<MetaMuseVideoDestination>();
 builder.Services.AddHttpClient("integration-probe", client => client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddHttpClient("comfyui-generation", client => client.Timeout = TimeSpan.FromMinutes(12));
 builder.Services.AddHttpClient("openai-generation", client => client.Timeout = TimeSpan.FromMinutes(8));
+builder.Services.AddHttpClient(MetaMuseVideoAdapter.ClientName, client => client.Timeout = TimeSpan.FromMinutes(5));
 builder.Services.AddHttpClient("qwen-voice-worker-health", client => client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddHttpClient("qwen-voice-worker", client => client.Timeout = TimeSpan.FromMinutes(30));
 builder.Services.AddHttpClient("yue2-health", client => client.Timeout = TimeSpan.FromSeconds(5));
@@ -294,6 +318,28 @@ app.MapDelete("/api/credentials/openai", (HttpContext context, IProviderCredenti
     if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
     credentials.DeleteOpenAiApiKey();
     return Results.Ok(credentials.GetOpenAiStatus());
+});
+// V01b: the Meta key, in its own Windows user slot. Only its status is ever
+// returned; saving and deleting are for the workstation itself.
+app.MapGet("/api/integrations/meta/credential", (HttpContext context, IMetaCredentialStore credentials) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    return trustedLocal ? Results.Ok(credentials.GetStatus()) : Results.StatusCode(StatusCodes.Status403Forbidden);
+});
+app.MapPut("/api/integrations/meta/credential", (SaveCredentialRequest request, HttpContext context, IMetaCredentialStore credentials) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    try { credentials.SaveApiKey(request.ApiKey); return Results.Ok(credentials.GetStatus()); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+    catch (PlatformNotSupportedException ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+app.MapDelete("/api/integrations/meta/credential", (HttpContext context, IMetaCredentialStore credentials) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    credentials.DeleteApiKey();
+    return Results.Ok(credentials.GetStatus());
 });
 // Production setup's generation switches. Reading is open to any paired
 // session so a tablet can show the state; changing it, or making the
@@ -774,11 +820,95 @@ app.MapPost("/api/scene-stills/{bindingId:guid}/render-from-blockout", async Tas
 // video packet. Preparing may add a 24 fps copy of the take to the library;
 // neither sends anything to a provider.
 app.MapGet("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
-    Guid shotId, Guid? startCandidateId, BlockoutMotionService motion, CancellationToken cancellationToken)
-    => ToHttpResult(await motion.PlanAsync(shotId, startCandidateId, cancellationToken)));
+    Guid shotId, Guid? startCandidateId, Guid? takeJobId, BlockoutMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.PlanAsync(shotId, startCandidateId, cancellationToken, takeJobId)));
+// V01: plans for every registered video destination from the shot's pinned
+// performance, from local data only, and the saved take and destination.
+// Neither reading nor saving sends, uploads or queues anything.
+app.MapGet("/api/shots/{shotId:guid}/video-plans", async Task<IResult> (
+    Guid shotId, int expectedShotVersion, Guid? renderJobId, Guid? startCandidateId, VideoQuality? quality, VideoPlanningService planning, CancellationToken cancellationToken)
+    => ToHttpResult(await planning.PlanAsync(shotId, expectedShotVersion, renderJobId, startCandidateId, quality ?? VideoQuality.Low, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/video-choice", async Task<IResult> (
+    Guid shotId, VideoPlanningService planning, CancellationToken cancellationToken)
+    => ToHttpResult(await planning.ChoiceAsync(shotId, cancellationToken)));
+app.MapPut("/api/shots/{shotId:guid}/video-choice", async Task<IResult> (
+    Guid shotId, SaveShotVideoChoiceRequest request, VideoPlanningService planning, CancellationToken cancellationToken)
+    => ToHttpResult(await planning.SaveChoiceAsync(shotId, request, cancellationToken)));
 app.MapPost("/api/shots/{shotId:guid}/blockout-motion", async Task<IResult> (
-    Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, CancellationToken cancellationToken)
-    => ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken)));
+    Guid shotId, PrepareBlockoutMotionRequest request, BlockoutMotionService motion, VideoPlanningService planning, CancellationToken cancellationToken) =>
+{
+    // V01a: a packet is frozen only from the H3 plan the artist reviewed. When
+    // the panel names that plan, planning again must give the very same plan.
+    if (request.PlanDigest is { Length: > 0 } reviewed)
+    {
+        var plans = await planning.PlanAsync(shotId, request.ExpectedShotVersion, request.GuideRenderJobId, request.FirstFrameCandidateId, request.Quality, cancellationToken);
+        if (plans.Value is not { } current) return ToHttpResult(plans);
+        var h3 = current.Plans.SingleOrDefault(plan => plan.ProfileId == ComfyUiBlockoutMotionAdapter.AdapterId);
+        if (h3 is null || !string.Equals(h3.PlanDigest, reviewed, StringComparison.Ordinal))
+            return Results.Conflict(new { error = "The H3 plan changed since you reviewed it. Review the plan again before preparing." });
+    }
+    return ToHttpResult(await motion.PrepareAsync(shotId, request, cancellationToken));
+});
+// V01a: the manual route. Export guide freezes the pinned take, stills,
+// direction, timing and hashes under a return ID and downloads them as a
+// folder; nothing is uploaded. Import take binds a returned file to that
+// export, refuses a stale one and never makes it current.
+app.MapPost("/api/shots/{shotId:guid}/video-guide-exports", async Task<IResult> (
+    Guid shotId, ExportVideoGuideRequest request, VideoGuideExchangeService exchange, CancellationToken cancellationToken)
+    => ToHttpResult(await exchange.ExportAsync(shotId, request, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/video-guide-exports", async Task<IResult> (
+    Guid shotId, VideoGuideExchangeService exchange, CancellationToken cancellationToken)
+    => ToHttpResult(await exchange.ListAsync(shotId, cancellationToken)));
+app.MapGet("/api/video-guide-exports/{returnId:guid}/download", async Task<IResult> (
+    Guid returnId, VideoGuideExchangeService exchange, CancellationToken cancellationToken) =>
+{
+    var folder = await exchange.DownloadAsync(returnId, cancellationToken);
+    return folder.Kind == RepositoryResultKind.Ok ? Results.File(folder.Value.Zip, "application/zip", folder.Value.FileName) : ToHttpResult(folder);
+});
+app.MapPost("/api/shots/{shotId:guid}/video-guide-exports/{returnId:guid}/takes", async Task<IResult> (
+    HttpContext context, Guid shotId, Guid returnId, VideoGuideExchangeService exchange, CancellationToken cancellationToken) =>
+{
+    if (context.Request.Headers["X-Storyboard-Studio"] != "1")
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (!context.Request.HasFormContentType)
+        return Results.BadRequest(new { error = "A multipart returned take is required." });
+    var form = await context.Request.ReadFormAsync(cancellationToken);
+    return ToHttpResult(await exchange.ImportAsync(shotId, returnId, form.Files.GetFile("file"), form["tool"], form["settings"], cancellationToken));
+}).DisableAntiforgery();
+// V01b: hosted video destinations, by profile id. Preparing freezes a packet
+// and sends nothing; the consent view lists exactly what would be uploaded;
+// Upload and generate records that approval and starts the job together, from
+// the workstation only.
+app.MapPost("/api/shots/{shotId:guid}/hosted-video/{profileId}", async Task<IResult> (
+    Guid shotId, string profileId, PrepareHostedVideoRequest request, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.PrepareAsync(shotId, profileId, request, cancellationToken)));
+app.MapGet("/api/manifests/{manifestId:guid}/hosted-consent", async Task<IResult> (
+    Guid manifestId, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.ConsentAsync(manifestId, cancellationToken)));
+app.MapPost("/api/manifests/{manifestId:guid}/hosted-generate", async Task<IResult> (
+    Guid manifestId, HostedVideoGenerateRequest request, HttpContext context, HostedVideoService hosted, GenerationJobSignal queue, CancellationToken cancellationToken) =>
+{
+    var trustedLocal = IsTrustedLocalCaller(context.Connection.RemoteIpAddress, app.Configuration);
+    if (!trustedLocal || context.Request.Headers["X-Storyboard-Studio"] != "1") return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var result = await hosted.GenerateAsync(manifestId, request, cancellationToken);
+    if (result.Kind != RepositoryResultKind.Ok || result.Value is null) return ToHttpResult(result);
+    await queue.QueueAsync(result.Value.Id, cancellationToken);
+    return Results.Accepted($"/api/jobs/{result.Value.Id}", result.Value);
+});
+app.MapGet("/api/shots/{shotId:guid}/hosted-takes", async Task<IResult> (
+    Guid shotId, string? profileId, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.TakesAsync(shotId, profileId, cancellationToken)));
+// V01b's Meta routes, kept as thin aliases of the hosted routes for Meta Muse Video 2.
+app.MapPost("/api/shots/{shotId:guid}/muse-video", async Task<IResult> (
+    Guid shotId, PrepareHostedVideoRequest request, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.PrepareAsync(shotId, MuseVideo2Profile.Id, request, cancellationToken)));
+app.MapGet("/api/shots/{shotId:guid}/muse-takes", async Task<IResult> (
+    Guid shotId, HostedVideoService hosted, CancellationToken cancellationToken)
+    => ToHttpResult(await hosted.TakesAsync(shotId, MuseVideo2Profile.Id, cancellationToken)));
+// V01a: what a frozen H3 follow packet would give H3, read offline.
+app.MapGet("/api/shots/{shotId:guid}/video-manifests/{manifestId:guid}/h3-diagnostics", async Task<IResult> (
+    Guid shotId, Guid manifestId, H3PacketDiagnosticsService diagnostics, CancellationToken cancellationToken)
+    => ToHttpResult(await diagnostics.DiagnoseAsync(shotId, manifestId, cancellationToken)));
 // New angle prepares a frozen packet on the target shot and sends nothing;
 // Generate dispatches it through the ordinary preflight and queue.
 app.MapPost("/api/shots/{shotId:guid}/new-angle", async Task<IResult> (
@@ -980,6 +1110,86 @@ app.MapPost("/api/scene-blockouts/{planId:guid}/apply", async Task<IResult> (Gui
 app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-sample", async Task<IResult> (
     Guid sceneId, Guid instanceId, double? time, SceneMotionService motion, CancellationToken cancellationToken)
     => ToHttpResult(await motion.SampleAsync(sceneId, instanceId, time ?? 0, cancellationToken)));
+// Every object at one scene time as the viewport draws it: an ended clip holds
+// its end rather than being refused, which the single-object sample keeps doing.
+app.MapGet("/api/scenes/{sceneId:guid}/motion-evaluation", async Task<IResult> (
+    Guid sceneId, double? time, SceneMotionService motion, CancellationToken cancellationToken)
+    => ToHttpResult(await motion.EvaluateAsync(sceneId, time ?? 0, cancellationToken)));
+// P02: an actor's performance. Reading writes nothing; only an explicit save
+// or undo writes a revision, against the scene version and revision it read.
+app.MapGet("/api/scenes/{sceneId:guid}/performances", async Task<IResult> (
+    Guid sceneId, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.ListAsync(sceneId, cancellationToken)));
+app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance", async Task<IResult> (
+    Guid sceneId, Guid instanceId, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.GetAsync(sceneId, instanceId, cancellationToken)));
+app.MapPut("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance", async Task<IResult> (
+    Guid sceneId, Guid instanceId, SaveScenePerformanceRequest request, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.SaveAsync(sceneId, instanceId, request, ScenePerformanceService.ManualOrigin, cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance/undo", async Task<IResult> (
+    Guid sceneId, Guid instanceId, UndoScenePerformanceRequest request, ScenePerformanceService performances, CancellationToken cancellationToken)
+    => ToHttpResult(await performances.UndoAsync(sceneId, instanceId, request, ScenePerformanceService.ManualOrigin, cancellationToken)));
+// P05: bounded proposals for one actor and one frame range. Reading context and
+// staging write no revision. Applying writes one, through the same save, and is
+// reachable only from these artist routes: no MCP or WebMCP tool applies.
+app.MapGet("/api/webmcp/director/performance-context", async (
+    Guid sceneId, Guid instanceId, int? rangeStart, int? rangeEnd, double? time, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => Results.Ok(await proposals.ContextAsync(sceneId, instanceId, rangeStart, rangeEnd, time, cancellationToken)));
+app.MapPost("/api/webmcp/performance-proposals", async (
+    ProposePerformanceChangeRequest request, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => Results.Ok(await proposals.ProposeAsync(request, ScenePerformanceProposalService.WebMcpOrigin, cancellationToken)));
+app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance/proposals", async Task<IResult> (
+    Guid sceneId, Guid instanceId, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.ListAsync(sceneId, instanceId, cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/performance/proposals", async Task<IResult> (
+    Guid sceneId, Guid instanceId, StagePerformanceProposalRequest request, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.StageAsync(sceneId, instanceId, request, cancellationToken)));
+app.MapPost("/api/performance-proposals/{proposalId:guid}/apply", async Task<IResult> (
+    Guid proposalId, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.ApplyAsync(proposalId, cancellationToken)));
+app.MapPost("/api/performance-proposals/{proposalId:guid}/reject", async Task<IResult> (
+    Guid proposalId, ScenePerformanceProposalService proposals, CancellationToken cancellationToken)
+    => ToHttpResult(await proposals.RejectAsync(proposalId, cancellationToken)));
+// P04: motion candidates. The browser sends ids and checked numbers; the
+// libraries, request files and receipts stay on this machine.
+app.MapGet("/api/motion-library", async Task<IResult> (MotionCandidateService candidates, CancellationToken cancellationToken)
+    => Results.Ok(await candidates.OverviewAsync(cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-plan/check", async Task<IResult> (
+    Guid sceneId, Guid instanceId, CheckMotionPlanRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.CheckAsync(sceneId, instanceId, request, cancellationToken)));
+app.MapGet("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-candidates", async Task<IResult> (
+    Guid sceneId, Guid instanceId, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.ListAsync(sceneId, instanceId, cancellationToken)));
+app.MapPost("/api/scenes/{sceneId:guid}/instances/{instanceId:guid}/motion-candidates", async Task<IResult> (
+    Guid sceneId, Guid instanceId, CreateMotionCandidateRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.CreateAsync(sceneId, instanceId, request, cancellationToken)));
+app.MapGet("/api/motion-candidates/{attemptId:guid}", async Task<IResult> (
+    Guid attemptId, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.GetAsync(attemptId, cancellationToken)));
+app.MapPost("/api/motion-candidates/{attemptId:guid}/decision", async Task<IResult> (
+    Guid attemptId, DecideMotionCandidateRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.DecideAsync(attemptId, request, cancellationToken)));
+app.MapPost("/api/motion-candidates/{attemptId:guid}/use", async Task<IResult> (
+    Guid attemptId, UseMotionCandidateRequest request, MotionCandidateService candidates, CancellationToken cancellationToken)
+    => ToHttpResult(await candidates.UseAsync(attemptId, request, cancellationToken)));
+// G02: an approved candidate as a game-engine motion package. The browser sends
+// a clip name and event kinds; it is told package-relative paths and hashes,
+// and downloads the folder as a zip. Shipping and its v1 bundles are separate.
+app.MapGet("/api/motion-candidates/{attemptId:guid}/motion-packages", async Task<IResult> (
+    Guid attemptId, MotionPackageExportService packages, CancellationToken cancellationToken)
+    => ToHttpResult(await packages.ExportsAsync(attemptId, cancellationToken)));
+app.MapPost("/api/motion-candidates/{attemptId:guid}/motion-packages", async Task<IResult> (
+    Guid attemptId, CreateMotionPackageRequest request, MotionPackageExportService packages, CancellationToken cancellationToken)
+    => ToHttpResult(await packages.CreateAsync(attemptId, request, cancellationToken)));
+app.MapGet("/api/motion-packages/{exportId:guid}", async Task<IResult> (
+    Guid exportId, MotionPackageExportService packages, CancellationToken cancellationToken)
+    => ToHttpResult(await packages.GetAsync(exportId, cancellationToken)));
+app.MapGet("/api/motion-packages/{exportId:guid}/download", async Task<IResult> (
+    Guid exportId, MotionPackageExportService packages, CancellationToken cancellationToken) =>
+{
+    var folder = await packages.DownloadAsync(exportId, cancellationToken);
+    return folder.Kind == RepositoryResultKind.Ok ? Results.File(folder.Value.Zip, "application/zip", folder.Value.FileName) : ToHttpResult(folder);
+});
 app.MapGet("/api/scenes/{sceneId:guid}/blockout", async Task<IResult> (Guid sceneId, SceneBlockoutService blockouts, CancellationToken cancellationToken)
     => ToHttpResult(await blockouts.ForSceneAsync(sceneId, cancellationToken)));
 app.MapGet("/api/webmcp/director/context", async (Guid shotId, int? displayedVersion, bool? archivedPreview, bool? directorMode, string? tool, WebMcpStoryboardService service, CancellationToken cancellationToken)
