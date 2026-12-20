@@ -84,6 +84,15 @@ tests remain compiler-owned. See its canonical contract for invocation/evidence.
 The clip-selective export command was validated against compiler commit
 `15791dd` (2026-09-22), also on the `0.1.2` CLI.
 
+The motion stages (`interaction-candidate`, `animation-recipe`,
+`animation-sequence` and `motion-package`) are checked against RAC `main` at
+`26a6025` (2026-12-19), which carries RAC's Directed Performance merge (PR #60).
+On that date the opt-in real-compiler facts
+`DirectedPerformanceP04RealCompilerTests` and
+`DirectedPerformanceG02RealCompilerTests` passed against a clean checkout of it,
+with CC0 UAL1 on Blender 5.3. A RAC without a stage leaves only the routes that
+need it unavailable, with a reason.
+
 The asset inspector reads the named clips from each imported GLB revision and
 previews them on that revision's rig. Its previous/next picker, play/pause and
 time scrub do not change the stored asset. For a download, Framewright sends

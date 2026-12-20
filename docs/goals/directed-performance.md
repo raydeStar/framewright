@@ -3365,6 +3365,23 @@ Not covered: nobody has watched an assembled clip, and the artist's human review
 of the motion is still open. The opt-in real-compiler facts are rerun against
 RAC `main` when the compiler pin is updated.
 
+### RAC pinned · 19 December 2026
+
+Framewright's documented RAC revision for the motion stages is RAC `main` at
+`26a6025`, RAC main after its PR #62; the motion stages came in with RAC's
+Directed Performance merge (PR #60). Both opt-in real-compiler facts ran against
+a clean checkout of it, from Framewright `main` (`dca5fdd`), Windows 11, Blender
+5.3, Python 3.12, CC0 UAL1 Standard:
+
+| Fact | Result |
+| --- | --- |
+| `DirectedPerformanceP04RealCompilerTests` (HALL-010 assembled, handle held, every beat on its frame) | passed, 3 min 31 s |
+| `DirectedPerformanceG02RealCompilerTests` (an approved candidate packaged and accepted by RAC's own consumer) | passed, 2 min 5 s |
+
+Only the documents change: `IMPLEMENTATION_HANDOFF.md` and
+`REFERENCE_ASSET_COMPILER.md` name that revision in place of the feature
+branches. No human verdict on the motion is implied.
+
 ### P03-P04 · motion candidates
 
 - Add **idle, approach, stop, look, reach, grip, release, step back and pivot** as parameterized action definitions backed by approved source clips or deliberately authored keys. Store source coverage, entry/exit pose, support foot, speed, target and allowed variations. A missing motion shows as unavailable.
