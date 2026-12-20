@@ -106,8 +106,8 @@ variables plus `FRAMEWRIGHT_G02_PYTHON` (the Python that runs RAC's
 zips and receipts:
 
 ```powershell
-$env:FRAMEWRIGHT_P04_RAC_EXECUTABLE = '<scratchpad>\g02-evidence\framewright\tools\rac-g02.cmd'
-$env:FRAMEWRIGHT_P04_RAC_CHECKOUT   = '<scratchpad>\rac-g02'
+$env:FRAMEWRIGHT_P04_RAC_EXECUTABLE = '<a command that runs rac from that checkout>'
+$env:FRAMEWRIGHT_P04_RAC_CHECKOUT   = '<a RAC checkout at main 26a6025 or later>'
 $env:FRAMEWRIGHT_P04_BLENDER        = '<Steam>\steamapps\common\Blender\blender.exe'
 $env:FRAMEWRIGHT_P04_LIBRARY        = '<UAL1 Standard>\Godot\AnimationLibrary_Godot_Standard.glb'
 $env:FRAMEWRIGHT_P04_LICENSE        = '<UAL1 Standard>\License.txt'
@@ -115,7 +115,7 @@ $env:FRAMEWRIGHT_G02_PYTHON         = '<Python 3.12>\python.exe'
 dotnet test tests/StoryboardStudio.Api.Tests --filter "FullyQualifiedName~DirectedPerformanceG02RealCompilerTests"
 ```
 
-**Requires.** RAC with the `motion-package` stage: `b39f63a` on `feat/directed-performance-g02`, or `c556544` on RAC's `feat/directed-performance`, which also offers `animation-sequence`. Neither is landed or pinned yet. Without the stage the panel says the compiler "has no motion-package stage" and nothing is queued. With `animation-sequence` as well, the packaged clip is the assembled performance, and its events sit on the performance's own times; the opt-in fact asserts both modes exactly.
+**Requires.** RAC with the `motion-package` stage: RAC `main` from `26a6025` (2026-12-19), which also offers `animation-sequence`. Framewright is checked against that revision: on 2026-12-19 this fact and the P04 one both passed against a clean checkout of it. Without the stage the panel says the compiler "has no motion-package stage" and nothing is queued. With `animation-sequence` as well, the packaged clip is the assembled performance, and its events sit on the performance's own times; the opt-in fact asserts both modes exactly.
 
 **Known limits.** No assistant (MCP/WebMCP) tool for the export; one clip per
 package; download only, no "open folder"; the compiler's `package-work` folder
@@ -182,14 +182,12 @@ verdict or cooked playtest of the exported motion yet.
   proof. `FRAMEWRIGHT_E2E_RAC_NO_SEQUENCE=1` leaves the stage out;
   `FRAMEWRIGHT_E2E_RAC_REFUSE_SEQUENCE=1` refuses it. The fallback journey
   `e2e/directed-performance-p04-fallback.spec.ts` is opt-in.
-- **Real compiler.** The opt-in fact
-  `DirectedPerformanceP04RealCompilerTests` (`FRAMEWRIGHT_P04_*`) needs a RAC
-  build with `animation-sequence` (branch
-  `feat/directed-performance-sequence`, from `e778a48`). It now requires a
-  successful Use: the candidate keeps the actor's skeleton fingerprint, and
-  grip, knock and release play on frames 42, 48 and 60. This was the
-  previous entry's "not proven" item; it passed with CC0 UAL1 on Blender 5.3
-  CPU.
+- **Real compiler.** The opt-in fact `DirectedPerformanceP04RealCompilerTests`
+  (`FRAMEWRIGHT_P04_*`) needs a RAC build with `animation-sequence`: RAC
+  `main` from `26a6025` (2026-12-19). It now requires a successful Use: the
+  candidate keeps the actor's skeleton fingerprint, and grip, knock and
+  release play on frames 42, 48 and 60. This was the previous entry's "not
+  proven" item; it passed with CC0 UAL1 on Blender 5.3 CPU.
 - **Not proven:**
   - human review of any assembled motion;
   - `root_driven` travel, and spans that start into their clips, against the
