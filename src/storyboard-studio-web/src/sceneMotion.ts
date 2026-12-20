@@ -23,6 +23,22 @@
 
 export const legacyMotionVersion = 1
 export const currentMotionVersion = 2
+export const sharedTravelVersion = 3
+
+/** RAC video clips carry the actor transform on every top-level joint.
+ * The compiler profile establishes that contract, including the root order. */
+export function clipDefaults(profileId: string | undefined, name: string) {
+  if (profileId === 'coat_hero_video') {
+    return { motionVersion: sharedTravelVersion, rootMotion: name.endsWith('_baked') ? 'Offset' : 'Hold' } as const
+  }
+  return { motionVersion: currentMotionVersion, rootMotion: 'Hold' } as const
+}
+
+/** Sample from keys each time. Three may skip writing unchanged tracks on repeated seeks. */
+export function sharedPosition(track: TranslationTrack | undefined, rest: Vec3, time: number, delta: Vec3): Vec3 {
+  const position = track ? valueAt(track, time) : rest
+  return [position[0] - delta[0], position[1], position[2] - delta[2]]
+}
 
 export type Vec3 = [number, number, number]
 export type MotionMode = 'strict' | 'scene'

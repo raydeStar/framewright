@@ -37,7 +37,7 @@ public static class ClipSampler
     /// <see cref="SceneMotion.RootAt"/> decides, so the root's movement reaches
     /// the scene exactly once and only where the binding's rules put it.
     /// </summary>
-    public static SampleResult Sample(GlbRigProfile rig, GlbClipSummary clip, double time, IReadOnlyList<double> rootTranslation)
+    public static SampleResult Sample(GlbRigProfile rig, GlbClipSummary clip, double time, IReadOnlyList<double> rootTranslation, double[]? sharedTravel = null)
     {
         if (!rig.HasSkeleton || rig.Bones.Length == 0)
             return new SampleResult(false, "This model has no skeleton to animate.", []);
@@ -82,6 +82,9 @@ public static class ClipSampler
 
             if (bone.Name == rootBone)
                 translation = new Vector3((float)rootTranslation[0], (float)rootTranslation[1], (float)rootTranslation[2]);
+
+            if (sharedTravel is not null && bone.Parent is null && bone.Name != rootBone)
+                translation -= new Vector3((float)sharedTravel[0], 0, (float)sharedTravel[2]);
 
             var local = Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
             var placed = bone.Parent is { } parent && world.TryGetValue(parent, out var parentWorld) ? local * parentWorld : local;

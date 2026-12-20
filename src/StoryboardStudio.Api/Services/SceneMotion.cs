@@ -30,6 +30,8 @@ public static class SceneMotion
 {
     public const int LegacyVersion = 1;
     public const int CurrentVersion = 2;
+    // Version 3 carries actor translation on every parentless joint of a skin.
+    public const int SharedTravelVersion = 3;
 
     public const string Playing = "Playing";
     public const string Looping = "Looping";
@@ -133,7 +135,13 @@ public static class SceneMotion
         var channel = clip.Channels.FirstOrDefault(candidate => candidate.Bone == root.Name && candidate.Path == "translation");
         var placed = RootAt(channel, root.RestTranslation, binding.Start, binding.End, clock, binding.MotionVersion, binding.Advancing);
 
-        var sampled = ClipSampler.Sample(rig, clip, clock.ClipTime, placed.Pose);
+        // Remove the sampled ground displacement, never the accumulated loop
+        // offset. A trim changes where the actor starts, not the shape of the pose.
+        double[]? shared = null;
+        if (binding.MotionVersion == SharedTravelVersion && channel is not null
+            && ClipSampler.ValueAt(channel, clock.ClipTime) is { Length: >= 3 } now)
+            shared = [now[0] - placed.Pose[0], 0, now[2] - placed.Pose[2]];
+        var sampled = ClipSampler.Sample(rig, clip, clock.ClipTime, placed.Pose, shared);
         if (!sampled.Ok) return Failed(sampled.Error!, clock);
 
         var objectPosition = Place(position, rotation, scale, placed.Offset);

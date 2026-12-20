@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box, Check, Copy, Image, LoaderCircle, Maximize2, MessageCirclePlus, Minimize2, Pause, Play, Plus, Save, Trash2, X } from 'lucide-react'
 import { studioApi } from '../api'
+import { clipDefaults } from '../sceneMotion'
 import SceneLightingControls from './SceneLightingControls'
 import ScenePerformancePanel, { type PerformanceDraft } from './ScenePerformancePanel'
 import MotionCandidatePanel from './MotionCandidatePanel'
@@ -136,6 +137,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   const [playhead, setPlayhead] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [clipSourceId, setClipSourceId] = useState<string>()
+  const [sourceProfile, setSourceProfile] = useState<string>()
   const [sourceClips, setSourceClips] = useState<ModelClipSummary[]>([])
   const [replacementId, setReplacementId] = useState<string>()
   const [shotId, setShotId] = useState(studio.shots[0]?.id ?? '')
@@ -181,10 +183,16 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   // A clip source is an ordinary library model; its clips are read from its own
   // file rather than declared here.
   useEffect(() => {
-    if (!clipSourceId) { setSourceClips([]); return }
+    setSourceClips([])
+    setSourceProfile(undefined)
+    if (!clipSourceId) return
     let live = true
     studioApi.modelProfile(clipSourceId)
-      .then(profile => { if (live) setSourceClips(profile.clips ?? []) })
+      .then(profile => {
+        if (!live) return
+        setSourceProfile(profile.rig?.profileMatched ? profile.rig.profileId : undefined)
+        setSourceClips(profile.clips ?? [])
+      })
       .catch(() => { if (live) setSourceClips([]) })
     return () => { live = false }
   }, [clipSourceId])
@@ -531,9 +539,8 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
       motion: null,
       clip: {
         clipAssetId: clipSourceId, clipName: clip.name, clipAssetName: null,
-        start: 0, end: clip.duration, speed: 1, time: 0, loop: false, rootMotion: 'Hold',
-        // A new binding plays under scene motion; only one saved before it keeps the legacy rules.
-        motionVersion: 2,
+        start: 0, end: clip.duration, speed: 1, time: 0, loop: false,
+        ...clipDefaults(sourceProfile, clip.name),
       },
     }))
   }

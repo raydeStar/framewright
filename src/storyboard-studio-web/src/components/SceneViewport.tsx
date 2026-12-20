@@ -8,7 +8,7 @@ import { turnJoint, type JointTurns, type PersonJoint } from '../scenePoses'
 import { frameGuide, framedFieldOfView, orbitCameraPosition } from '../sceneFraming'
 import { ACESFilmicToneMapping, NoToneMapping, PCFShadowMap, PointLight } from 'three'
 import { sharpenTextures } from './textureQuality'
-import { clockAt, currentMotionVersion, legacyMotionVersion, place as placeInScene, rootAt, type TranslationTrack, type Vec3 } from '../sceneMotion'
+import { clockAt, currentMotionVersion, legacyMotionVersion, sharedPosition, sharedTravelVersion, valueAt, place as placeInScene, rootAt, type TranslationTrack, type Vec3 } from '../sceneMotion'
 // A skinned mesh cannot be cloned with Object3D.clone: the copies would share
 // one skeleton and pose identically, which is the opposite of two instances.
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
@@ -605,18 +605,19 @@ export default function SceneViewport({ instances, camera, environment, selected
      * service picks it. Kept beside the object rather than in its userData,
      * which three.js copies through JSON whenever an object is cloned.
      */
-    const motionRoots = new WeakMap<Object3D, Bone | null>()
-    const motionRoot = (object: Object3D): Bone | undefined => {
+    const motionRoots = new WeakMap<Object3D, Bone[]>()
+    const rootsOf = (object: Object3D): Bone[] => {
       const known = motionRoots.get(object)
-      if (known !== undefined) return known ?? undefined
-      let root: Bone | undefined
+      if (known) return known
+      let roots: Bone[] = []
       object.traverse(node => {
-        if (root || !(node instanceof SkinnedMesh)) return
-        root = node.skeleton.bones.find(bone => !(bone.parent instanceof Bone))
+        if (roots.length || !(node instanceof SkinnedMesh)) return
+        roots = node.skeleton.bones.filter(bone => !(bone.parent instanceof Bone))
       })
-      motionRoots.set(object, root ?? null)
-      return root
+      motionRoots.set(object, roots)
+      return roots
     }
+    const motionRoot = (object: Object3D): Bone | undefined => rootsOf(object)[0]
 
     /** Where that root rests, read from the loaded file, which no mixer ever moves. */
     const restOf = (instance: SceneInstanceSummary, root: Bone): Vec3 => {
@@ -739,8 +740,17 @@ export default function SceneViewport({ instances, camera, environment, selected
         const root = motionRoot(object)
         let offset: Vec3 = [0, 0, 0]
         if (root && version >= currentMotionVersion) {
-          const placed = rootAt(translationTrack(clip, root.name), restOf(instance, root), timing, clock, version, binding.rootMotion === 'Offset')
+          const track = translationTrack(clip, root.name)
+          const placed = rootAt(track, restOf(instance, root), timing, clock, version, binding.rootMotion === 'Offset')
           root.position.set(placed.pose[0], placed.pose[1], placed.pose[2])
+          if (version === sharedTravelVersion && track) {
+            const now = valueAt(track, clock.clipTime)
+            const delta: Vec3 = [now[0] - placed.pose[0], 0, now[2] - placed.pose[2]]
+            for (const sibling of rootsOf(object)) {
+              if (sibling === root) continue
+              sibling.position.set(...sharedPosition(translationTrack(clip, sibling.name), restOf(instance, sibling), clock.clipTime, delta))
+            }
+          }
           offset = placed.offset
         }
         const at = placeInScene(instance.position, instance.rotation, instance.scale, offset)

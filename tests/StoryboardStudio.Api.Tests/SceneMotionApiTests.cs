@@ -275,6 +275,46 @@ public sealed class SceneMotionApiTests
         await Refused(client, sceneId, Motion(Guid.NewGuid(), propId, "Forever", [0, 0, 0], new { pivot = (double[])[0d, 0d, 0d], axis = "Y", fromRadians = 0d, toRadians = 1d, seconds = 0d, pingPong = false }), 2);
     }
 
+    [VideoTakeFact]
+    public async Task CompilerVideoTakeImportsBindsAndReopensWithTheSameTravel()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "framewright-video", Guid.NewGuid().ToString("N"));
+        var settings = new Dictionary<string, string?>
+        {
+            ["Integrations:ReferenceAssetCompiler:SkeletonProfilePath"] =
+                Path.Combine(Environment.GetEnvironmentVariable("FRAMEWRIGHT_P04_RAC_CHECKOUT")!, "profiles", "skeletons")
+        };
+        Guid sceneId, actor = Guid.NewGuid();
+        double[] position;
+        using (var factory = new StudioApiFactory(directory, deleteDataRoot: false, settings: settings))
+        using (var client = factory.CreateClient())
+        {
+            var file = Environment.GetEnvironmentVariable("FRAMEWRIGHT_VIDEO_TAKE")!;
+            var model = await ImportAsync(client, await File.ReadAllBytesAsync(file), "recovery.glb");
+            sceneId = await CreateSceneAsync(client, "Recovery review");
+            using var profile = await client.GetFromJsonAsync<JsonDocument>($"/api/assets/{model}/model-profile") ?? throw new InvalidOperationException();
+            var clip = profile.RootElement.GetProperty("clips").EnumerateArray()
+                .First(c => c.GetProperty("name").GetString()!.EndsWith("_recover_baked", StringComparison.Ordinal));
+            var binding = new
+            {
+                clipAssetId = model, clipName = clip.GetProperty("name").GetString(),
+                start = 0, end = clip.GetProperty("duration").GetDouble(), time = 0, speed = 1,
+                loop = false, rootMotion = "Offset", motionVersion = 3
+            };
+            using var saved = await SaveAsync(client, sceneId, 1, [Instance(actor, model, "Lead", [0,0,0], binding)]);
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+            using var sample = await SampleAsync(client, sceneId, actor, 1.5);
+            position = Numbers(sample.RootElement, "position");
+            Assert.True(position.Sum(Math.Abs) > 2);
+        }
+        using var reopened = new StudioApiFactory(directory, deleteDataRoot: true, settings: settings);
+        using var reader = reopened.CreateClient();
+        using var replay = await SampleAsync(reader, sceneId, actor, 1.5);
+        Assert.Equal(3, replay.RootElement.GetProperty("motionVersion").GetInt32());
+        Assert.Equal(position, Numbers(replay.RootElement, "position"));
+        Assert.InRange(Math.Abs(Numbers(Joint(replay, "pelvis"), "position")[2]), 0, .6);
+    }
+
     private static JsonElement Joint(JsonDocument sample, string bone) =>
         sample.RootElement.GetProperty("joints").EnumerateArray().Single(joint => joint.GetProperty("bone").GetString() == bone);
 

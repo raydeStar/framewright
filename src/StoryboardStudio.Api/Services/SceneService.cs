@@ -175,8 +175,8 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             // old binding to scene motion is the artist's explicit choice, and
             // nothing new is ever bound under the legacy rules.
             var version = instance.Clip!.MotionVersion ?? held?.ClipMotionVersion ?? SceneMotion.CurrentVersion;
-            if (version is not (SceneMotion.LegacyVersion or SceneMotion.CurrentVersion))
-                return RepositoryResult<SceneSummary>.Invalid("A clip's motion version must be 1, as saved before scene motion, or 2, scene motion.");
+            if (version is not (SceneMotion.LegacyVersion or SceneMotion.CurrentVersion or SceneMotion.SharedTravelVersion))
+                return RepositoryResult<SceneSummary>.Invalid("A clip's motion version must be 1, as saved before scene motion, 2 for scene motion, or 3 for shared travel.");
             if (version == SceneMotion.LegacyVersion && held?.ClipMotionVersion != SceneMotion.LegacyVersion)
                 return RepositoryResult<SceneSummary>.Invalid(
                     $"{instance.Name}'s clip cannot play under the legacy motion rules: only a clip bound before scene motion keeps them.");

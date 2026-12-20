@@ -161,9 +161,12 @@ public static class GlbClipInspector
         if (joints.Length == 0) return null;
 
         var parented = new HashSet<int>();
-        foreach (var node in nodes)
-            foreach (var child in Array(node, "children"))
+        foreach (var joint in joints)
+        {
+            if (joint < 0 || joint >= nodes.Length) continue;
+            foreach (var child in Array(nodes[joint], "children"))
                 if (child.TryGetInt32(out var childIndex)) parented.Add(childIndex);
+        }
 
         var rootIndex = joints.FirstOrDefault(joint => !parented.Contains(joint), -1);
         return rootIndex >= 0 && rootIndex < nodes.Length ? Name(nodes[rootIndex], rootIndex) : null;

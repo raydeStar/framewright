@@ -132,7 +132,7 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
         if (played is null || target is null) return null;
         var evaluated = SceneMotion.Evaluate(
             target.Value.Rig, played,
-            new SceneMotion.Binding(clip.Start, clip.End > clip.Start ? clip.End : played.Duration, clip.Speed, clip.Loop, true, SceneMotion.CurrentVersion),
+            new SceneMotion.Binding(clip.Start, clip.End > clip.Start ? clip.End : played.Duration, clip.Speed, clip.Loop, true, clip.MotionVersion ?? SceneMotion.CurrentVersion),
             instance.Position, instance.Rotation, instance.Scale, Math.Max(0, time), SceneMotion.Mode.Scene);
         return evaluated.Ok ? evaluated.ObjectPosition : null;
     }

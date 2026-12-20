@@ -540,10 +540,10 @@ export interface SceneClipBindingSummary {
   /**
    * The scene-motion rules the binding plays under (sceneMotion.ts): 1 for a
    * binding saved before scene motion, which keeps its root travel inside the
-   * pose as it was drawn; 2 for scene motion. A scene always reports it; a
+   * pose as it was drawn; 2 for scene motion, 3 for shared travel. A scene always reports it; a
    * snapshot written before it existed has none and is version 1.
    */
-  motionVersion?: 1 | 2
+  motionVersion?: 1 | 2 | 3
 }
 /** A rigid part turning about a pivot declared in its own space. No skeleton. */
 export interface SceneRigidMotionSummary {
@@ -558,7 +558,7 @@ export interface SceneMotionSampleSummary {
   rootOffset: number[]; rootMotion: 'Hold' | 'Offset'
   position: number[]; rotation: number[]; angle: number
   scale?: number[] | null; clipTime?: number | null; cycle?: number | null
-  phase?: 'Playing' | 'Looping' | 'Holding' | null; motionVersion?: 1 | 2 | null
+  phase?: 'Playing' | 'Looping' | 'Holding' | null; motionVersion?: 1 | 2 | 3 | null
 }
 
 /** Every object in one scene version at one scene time, as the viewport draws it. */

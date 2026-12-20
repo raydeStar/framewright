@@ -362,3 +362,34 @@ moves a vertex or a UV.
   finished job's result carries `sections`: `painted`, `count`,
   `wholeModelMmPerPixel`, `sectionMmPerPixel` and `note`, copied from the
   receipt (`reference-asset-compiler.section-detail-paint.v1`).
+
+## Grounded takes for 3D to video
+
+This path uses RAC main `53cc8e3` (2026-12-20). Configure
+`Integrations:ReferenceAssetCompiler:CheckoutPath` to that checkout or later.
+The compiler supplies the `coat_hero_video` profile and a video derivative
+from its running director. See the compiler's
+[recovery guide](https://github.com/raydeStar/reference-asset-compiler/blob/53cc8e3/docs/RECOVERY.md).
+Keep the full master with the character artist. The smaller GLB preserves the
+face joints but omits unused neutral morphs.
+
+Import the video GLB in Library. Place the character in Scene, choose the same
+revision as clip source, and select a take. Leave the loop off, playback at
+1× and the full end time to see recovery. The *_baked* variant advances with
+Offset. The *_centered* variant stays on its mark with Hold. Use the shot
+camera to frame both the path and the stop. An ended take holds its last pose.
+
+New bindings in this profile use motion version 3. API clients should send
+`motionVersion: 3`, the full clip duration, `loop: false`, and the appropriate
+rootMotion value. Each parentless joint shares the displacement of the first
+joint. The service and viewport remove the instantaneous horizontal displacement
+from sibling roots before applying trimmed and accumulated travel to the object.
+This retains the actor's pelvic sway, height, spine motion and planted feet.
+Saved versions 1 and 2 keep their original interpretation.
+
+The opt-in SharedTravelTests and SceneMotionApiTests use
+`FRAMEWRIGHT_P04_RAC_CHECKOUT` and `FRAMEWRIGHT_VIDEO_TAKE` (absolute path to a
+video copy with a baked recovery clip). They exercise inspection, sampling,
+library upload, save and reopen in isolated data. The 28-clip library passed.
+This evidence covers scene playback and capture. It makes no claim about
+a generative provider's ability to retain the motion.
