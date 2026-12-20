@@ -315,6 +315,59 @@ public sealed class SceneMotionApiTests
         Assert.InRange(Math.Abs(Numbers(Joint(replay, "pelvis"), "position")[2]), 0, .6);
     }
 
+    private sealed class TerrainFactAttribute : FactAttribute
+    {
+        public TerrainFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FRAMEWRIGHT_TERRAIN_DIR")))
+                Skip = "Set FRAMEWRIGHT_TERRAIN_DIR and FRAMEWRIGHT_P04_RAC_CHECKOUT for the real terrain library.";
+        }
+    }
+
+    [TerrainFact]
+    public async Task TerrainTakeKeepsItsElevationAndStationarySetAcrossReopen()
+    {
+        var source = Environment.GetEnvironmentVariable("FRAMEWRIGHT_TERRAIN_DIR")!;
+        var directory = Path.Combine(Path.GetTempPath(), "framewright-terrain", Guid.NewGuid().ToString("N"));
+        var settings = new Dictionary<string, string?>
+        {
+            ["Integrations:ReferenceAssetCompiler:SkeletonProfilePath"] =
+                Path.Combine(Environment.GetEnvironmentVariable("FRAMEWRIGHT_P04_RAC_CHECKOUT")!, "profiles", "skeletons")
+        };
+        Guid scene, actor = Guid.NewGuid(), set = Guid.NewGuid();
+        using (var factory = new StudioApiFactory(directory, deleteDataRoot: false, settings: settings))
+        using (var client = factory.CreateClient())
+        {
+            async Task<Guid> Import(string name) =>
+                await ImportAsync(client, await File.ReadAllBytesAsync(Path.Combine(source, name)), name);
+            var model = await Import("Ennix-Terrain.glb");
+            var ground = await Import("Ground-stairs.glb");
+            scene = await CreateSceneAsync(client, "Steps");
+            var binding = new
+            {
+                clipAssetId = model, clipName = "Ennix_terrain_stairs_walk_baked",
+                start = 0, end = 6, time = 0, speed = 1, loop = false, rootMotion = "Offset", motionVersion = 3
+            };
+            using var saved = await SaveAsync(client, scene, 1,
+                [Instance(actor, model, "Walker", [0,0,0], binding), Instance(set, ground, "Steps", [0,0,0], null)]);
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+        }
+        using var reopened = new StudioApiFactory(directory, deleteDataRoot: true, settings: settings);
+        using var reader = reopened.CreateClient();
+        using var end = await SampleAsync(reader, scene, actor, 6);
+        using var start = await SampleAsync(reader, scene, actor, 0);
+        using var stairs = await SampleAsync(reader, scene, set, 6);
+        Assert.Equal(new double[] { 0, 0, 0 }, Numbers(stairs.RootElement, "position"));
+        Assert.InRange(Numbers(end.RootElement, "position")[2], 4.5, 4.7);
+        foreach (var bone in new[] { "pelvis", "ball_l", "ball_r" })
+        {
+            var last = Numbers(Joint(end, bone), "position");
+            var first = Numbers(Joint(start, bone), "position");
+            Assert.InRange(last[1] - first[1], .38, .42);
+            Assert.InRange(Math.Abs(last[2] - first[2]), 0, .03);
+        }
+    }
+
     private static JsonElement Joint(JsonDocument sample, string bone) =>
         sample.RootElement.GetProperty("joints").EnumerateArray().Single(joint => joint.GetProperty("bone").GetString() == bone);
 
