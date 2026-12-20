@@ -354,9 +354,9 @@ public sealed class SceneMotionApiTests
         }
         using var reopened = new StudioApiFactory(directory, deleteDataRoot: true, settings: settings);
         using var reader = reopened.CreateClient();
-        using var end = await SampleAsync(reader, scene, actor, 7);
+        using var end = await SampleAsync(reader, scene, actor, 6);
         using var start = await SampleAsync(reader, scene, actor, 0);
-        using var stairs = await SampleAsync(reader, scene, set, 7);
+        using var stairs = await SampleAsync(reader, scene, set, 6);
         Assert.Equal(new double[] { 0, 0, 0 }, Numbers(stairs.RootElement, "position"));
         Assert.InRange(Numbers(end.RootElement, "position")[2], 4.5, 4.7);
         foreach (var bone in new[] { "pelvis", "ball_l", "ball_r" })
