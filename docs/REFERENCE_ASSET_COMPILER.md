@@ -393,3 +393,22 @@ video copy with a baked recovery clip). They exercise inspection, sampling,
 library upload, save and reopen in isolated data. The 28-clip library passed.
 This evidence covers scene playback and capture. It makes no claim about
 a generative provider's ability to retain the motion.
+
+### Terrain and landings
+
+The compiler's terrain library pairs each traveling take with a separate
+static set. Import the video copy and the matching ground GLB. Place both
+at the scene origin with zero rotation and unit scale. For example, use
+`Ennix_terrain_stairs_walk_baked` with `Ground-stairs.glb`. Bind only the
+character. Keep the full six seconds, Offset and motion version 3. Avoid
+Drop to floor on this pair. The starting height is built into the animation.
+
+A centered clip holds horizontal position and retains the actual change in
+elevation. It is intended for inspection or a moving set. A different slope
+or stair spacing needs a new capture. Framewright plays the recorded contacts
+and does not solve collisions against the shot's scenery.
+
+To test a local copy, set `FRAMEWRIGHT_P04_RAC_CHECKOUT` and point
+`FRAMEWRIGHT_TERRAIN_DIR` at the directory containing `Ennix-Terrain.glb`
+and `Ground-stairs.glb`. Run the SceneMotionApiTests. The terrain test reopens
+a saved scene and checks the four steps, the stationary set, travel and hold.
