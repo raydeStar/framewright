@@ -494,14 +494,16 @@ public sealed class ComfyUiBlockoutMotionAdapter(IHttpClientFactory clients, ICo
     public async Task<GenerationAdapterOutput> ExecuteAsync(GenerationExecutionContext context, CancellationToken cancellationToken)
     {
         var descriptor = Describe(); if (!descriptor.CanDispatch) throw new GenerationDispatchException(descriptor.Detail);
-        var endpoint = Endpoint!; var client = clients.CreateClient("comfyui-generation"); await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
+        var endpoint = Endpoint!; var client = clients.CreateClient("comfyui-generation");
+        // Already submitted: reconnect first, never "nothing was submitted".
         if (context.ExistingProviderRequestId is { Length: > 0 } existingPromptId)
         {
-            await context.ReportAsync(40, "Reconnected to the existing ComfyUI video job", cancellationToken);
+            await context.ReportAsync(40, "Reconnecting to the existing ComfyUI video job", cancellationToken);
             await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
             resumed?.Track(existingPromptId);
             return await ComfyUiVideoGenerationAdapter.DownloadVideoAsync(client, endpoint, existingPromptId, context, configuration, resumed, cancellationToken);
         }
+        await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
         var motion = context.BlockoutMotion ?? throw new GenerationDispatchException("This packet has no blockout take. Prepare it with Follow blockout motion.");
         if (context.Composition is null || context.CompositionPath is null) throw new GenerationDispatchException("Follow blockout motion needs the start draft as Picture 1.");
         if (context.VideoFramesPerSecond is not (>= 1 and <= 120) || context.VideoFrameCount is not (>= 1 and <= 86_400))

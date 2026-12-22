@@ -75,10 +75,23 @@ public sealed class GenerationDispatchException(
     string message,
     bool providerCallMade = false,
     string? providerRequestId = null,
-    Exception? innerException = null) : Exception(message, innerException)
+    Exception? innerException = null,
+    bool outcomeUnknown = false) : Exception(message, innerException)
 {
     public bool ProviderCallMade { get; } = providerCallMade;
     public string? ProviderRequestId { get; } = providerRequestId;
+    /// <summary>The provider accepted the request, but Framewright could not
+    /// learn what became of it. The provider may still hold it, so a Retry must
+    /// ask about this request before sending anything new.</summary>
+    public bool OutcomeUnknown { get; } = outcomeUnknown;
+}
+
+/// <summary>Phases a failed job keeps, which later actions read back.</summary>
+public static class GenerationJobPhases
+{
+    /// <summary>A failed job whose provider request may still exist. Retry
+    /// reconnects to that request instead of submitting a new one.</summary>
+    public const string OutcomeUnknown = "Outcome unknown: the provider did not answer";
 }
 
 public interface IGenerationAdapter
@@ -383,7 +396,9 @@ internal static class ComfyUi
     }
 
     /// <summary>Confirms the endpoint is reachable before uploading anything.
-    /// A failure here means we never submitted, so the caller can say so.</summary>
+    /// A failure here means we never submitted, so the caller can say so. Only
+    /// a fresh submission may call this: a job that already holds a prompt id
+    /// was submitted, and reconnects through <see cref="ComfyUiPolling"/>.</summary>
     internal static async Task EnsureReachableAsync(HttpClient client, Uri endpoint, CancellationToken cancellationToken)
     {
         try
@@ -397,6 +412,42 @@ internal static class ComfyUi
             throw new GenerationDispatchException($"ComfyUI is not reachable at {endpoint}. Nothing was submitted.", false, null, ex);
         }
     }
+
+    /// <summary>ComfyUI did not answer at all: refused, reset, or timed out.
+    /// Cancellation by Framewright itself is not unreachability.</summary>
+    internal static bool IsUnreachable(Exception exception, CancellationToken cancellationToken)
+        => exception is HttpRequestException or IOException
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested);
+
+    /// <summary>
+    /// How long a prompt ComfyUI already accepted waits for ComfyUI to answer
+    /// again before its job stops waiting. ComfyUI is often still starting when
+    /// Framewright restarts. The job holds the single job lane while it waits,
+    /// so the wait is bounded rather than open-ended.
+    /// </summary>
+    internal static TimeSpan ReconnectWait(IConfiguration configuration)
+        => TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("Integrations:ComfyUi:ReconnectWaitSeconds", 300), 0, 3_600));
+
+    internal static string DescribeDuration(TimeSpan span)
+    {
+        if (span < TimeSpan.FromMinutes(1))
+        {
+            var seconds = Math.Max(1, (int)Math.Round(span.TotalSeconds));
+            return $"{seconds} second{(seconds == 1 ? "" : "s")}";
+        }
+        var minutes = (int)Math.Round(span.TotalMinutes);
+        return $"{minutes} minute{(minutes == 1 ? "" : "s")}";
+    }
+
+    private static string DescribeSilence(TimeSpan waited)
+        => waited < TimeSpan.FromSeconds(1) ? "did not answer" : $"has not answered for {DescribeDuration(waited)}";
+
+    /// <summary>The honest end of a wait for ComfyUI: the prompt was sent, its
+    /// fate is unknown, and nothing was sent again.</summary>
+    internal static GenerationDispatchException OutcomeUnknown(string kind, string promptId, string providerRequestId, Uri endpoint, TimeSpan waited, Exception? cause)
+        => new(
+            $"This {kind} job was already sent to ComfyUI (prompt {promptId}), but ComfyUI at {endpoint} {DescribeSilence(waited)}, so Framewright cannot tell whether it finished. Nothing was sent again. Once ComfyUI is running, choose Retry: Framewright asks ComfyUI about prompt {promptId} first and collects it if ComfyUI still has it.",
+            true, providerRequestId, cause, outcomeUnknown: true);
 
     /// <summary>Human-readable phase for the artist while we hold a queue slot.</summary>
     internal static string DescribeWait(QueueState state)
@@ -507,6 +558,12 @@ internal static class ComfyUiPolling
     /// ComfyUI's own step reports into the phase, and a render that reports
     /// nothing for StallWarningSeconds raises a warning on the job. The
     /// warning only informs: the job keeps waiting and ComfyUI is not touched.
+    ///
+    /// ComfyUI not answering at all (still starting after a restart, or
+    /// closed) says nothing about the prompt we already sent. The job keeps
+    /// asking for ReconnectWaitSeconds with a warning on it, then fails as
+    /// "outcome unknown": the provider call stays recorded, the prompt id is
+    /// kept, nothing is sent again, and Retry asks about this prompt first.
     /// </summary>
     internal static async Task<(string FileName, string Subfolder, string Type)> AwaitOutputAsync(
         HttpClient client,
@@ -526,58 +583,92 @@ internal static class ComfyUiPolling
         var deadline = DateTimeOffset.UtcNow + timeout;
         var lostGrace = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("Integrations:ComfyUi:LostPromptGraceSeconds", 30), 0, 600));
         var stallAfter = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("Integrations:ComfyUi:StallWarningSeconds", 600), 1, 14_400));
+        var reconnectWait = ComfyUi.ReconnectWait(configuration);
         var lastPhase = string.Empty;
         var lastPercent = 0;
         string? lastWarning = null;
         var everRan = false;
         DateTimeOffset? missingSince = null;
         var missingPolls = 0;
+        DateTimeOffset? silentSince = null;
+        Exception? silence = null;
 
         while (DateTimeOffset.UtcNow < deadline)
         {
             await Task.Delay(interval, cancellationToken);
 
             var inHistory = true;
-            using (var history = await client.GetAsync(new Uri(endpoint, $"/history/{Uri.EscapeDataString(promptId)}"), cancellationToken))
+            ComfyUi.QueueState state;
+            try
             {
-                if (history.IsSuccessStatusCode)
+                using (var history = await client.GetAsync(new Uri(endpoint, $"/history/{Uri.EscapeDataString(promptId)}"), cancellationToken))
                 {
-                    using var json = JsonDocument.Parse(await ComfyUi.ReadControlJsonAsync(
-                        history.Content, "The ComfyUI history response exceeded the 5 MB safety limit.", true,
-                        requestId ?? promptId, cancellationToken));
-                    inHistory = json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty(promptId, out _);
-                    if (locate(json.RootElement, promptId, out var file)) return file;
-                    if (json.RootElement.TryGetProperty(promptId, out var failedEntry)
-                        && failedEntry.TryGetProperty("status", out var failedStatus)
-                        && failedStatus.TryGetProperty("status_str", out var statusText)
-                        && string.Equals(statusText.GetString(), "error", StringComparison.OrdinalIgnoreCase))
+                    if (history.IsSuccessStatusCode)
                     {
-                        var detail = "The workflow failed during execution.";
-                        if (failedStatus.TryGetProperty("messages", out var messages) && messages.ValueKind == JsonValueKind.Array)
+                        using var json = JsonDocument.Parse(await ComfyUi.ReadControlJsonAsync(
+                            history.Content, "The ComfyUI history response exceeded the 5 MB safety limit.", true,
+                            requestId ?? promptId, cancellationToken));
+                        inHistory = json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty(promptId, out _);
+                        if (locate(json.RootElement, promptId, out var file)) return file;
+                        if (json.RootElement.TryGetProperty(promptId, out var failedEntry)
+                            && failedEntry.TryGetProperty("status", out var failedStatus)
+                            && failedStatus.TryGetProperty("status_str", out var statusText)
+                            && string.Equals(statusText.GetString(), "error", StringComparison.OrdinalIgnoreCase))
                         {
-                            foreach (var message in messages.EnumerateArray().Reverse())
+                            var detail = "The workflow failed during execution.";
+                            if (failedStatus.TryGetProperty("messages", out var messages) && messages.ValueKind == JsonValueKind.Array)
                             {
-                                if (message.ValueKind != JsonValueKind.Array || message.GetArrayLength() < 2 || message[0].GetString() != "execution_error") continue;
-                                if (message[1].TryGetProperty("exception_message", out var exceptionMessage) && !string.IsNullOrWhiteSpace(exceptionMessage.GetString()))
-                                    detail = ComfyUi.Bound(exceptionMessage.GetString()!.Trim());
-                                break;
+                                foreach (var message in messages.EnumerateArray().Reverse())
+                                {
+                                    if (message.ValueKind != JsonValueKind.Array || message.GetArrayLength() < 2 || message[0].GetString() != "execution_error") continue;
+                                    if (message[1].TryGetProperty("exception_message", out var exceptionMessage) && !string.IsNullOrWhiteSpace(exceptionMessage.GetString()))
+                                        detail = ComfyUi.Bound(exceptionMessage.GetString()!.Trim());
+                                    break;
+                                }
                             }
+                            throw new GenerationDispatchException($"ComfyUI could not render the {kind}: {detail}", true, requestId ?? promptId);
                         }
-                        throw new GenerationDispatchException($"ComfyUI could not render the {kind}: {detail}", true, requestId ?? promptId);
+                        // Present in history without our output means ComfyUI finished
+                        // the prompt and produced nothing we can use.
+                        if (everRan && json.RootElement.TryGetProperty(promptId, out var entry)
+                            && entry.TryGetProperty("status", out var status)
+                            && status.TryGetProperty("completed", out var completed)
+                            && completed.ValueKind == JsonValueKind.True)
+                            throw new GenerationDispatchException(
+                                $"ComfyUI finished the prompt but produced no {kind} output. Check that the workflow ends in a Save node.",
+                                true, requestId ?? promptId);
                     }
-                    // Present in history without our output means ComfyUI finished
-                    // the prompt and produced nothing we can use.
-                    if (everRan && json.RootElement.TryGetProperty(promptId, out var entry)
-                        && entry.TryGetProperty("status", out var status)
-                        && status.TryGetProperty("completed", out var completed)
-                        && completed.ValueKind == JsonValueKind.True)
-                        throw new GenerationDispatchException(
-                            $"ComfyUI finished the prompt but produced no {kind} output. Check that the workflow ends in a Save node.",
-                            true, requestId ?? promptId);
                 }
-            }
 
-            var state = await ComfyUi.ReadQueueAsync(client, endpoint, promptId, cancellationToken);
+                state = await ComfyUi.ReadQueueAsync(client, endpoint, promptId, cancellationToken);
+            }
+            catch (Exception ex) when (ComfyUi.IsUnreachable(ex, cancellationToken))
+            {
+                // Silence is not an answer about our prompt. Keep asking, send
+                // nothing again, and say plainly what the job is waiting for.
+                silentSince ??= DateTimeOffset.UtcNow;
+                silence = ex;
+                var waited = DateTimeOffset.UtcNow - silentSince.Value;
+                if (waited >= reconnectWait) throw ComfyUi.OutcomeUnknown(kind, promptId, requestId ?? promptId, endpoint, waited, ex);
+                const string waitingPhase = "Waiting for ComfyUI to answer";
+                var waitingPercent = Math.Max(lastPercent, 40);
+                if (lastPhase != waitingPhase || lastPercent != waitingPercent)
+                {
+                    lastPhase = waitingPhase;
+                    lastPercent = waitingPercent;
+                    await context.ReportAsync(waitingPercent, waitingPhase, cancellationToken);
+                }
+                var silentWarning = $"ComfyUI at {endpoint} is not answering. This {kind} was already sent (prompt {promptId}); Framewright keeps checking for up to {ComfyUi.DescribeDuration(reconnectWait)} and will not send it again. Start ComfyUI if it is closed.";
+                if (!string.Equals(silentWarning, lastWarning, StringComparison.Ordinal))
+                {
+                    lastWarning = silentWarning;
+                    await context.ReportAttentionAsync(silentWarning, cancellationToken);
+                }
+                continue;
+            }
+            silentSince = null;
+            silence = null;
+
             if (state.Running) everRan = true;
             if (state.Known && !state.Listed && !inHistory)
             {
@@ -609,6 +700,11 @@ internal static class ComfyUiPolling
                 await context.ReportAttentionAsync(warning, cancellationToken);
             }
         }
+
+        // The deadline passed while ComfyUI was silent: its fate is unknown,
+        // not merely slow.
+        if (silentSince is { } quietSince)
+            throw ComfyUi.OutcomeUnknown(kind, promptId, requestId ?? promptId, endpoint, DateTimeOffset.UtcNow - quietSince, silence);
 
         throw new GenerationDispatchException(
             $"ComfyUI did not return a {kind} within {timeout.TotalMinutes:0} minutes. The job was left running and was not interrupted or cleared; raise Integrations:ComfyUi:{(kind == "video" ? "Video" : kind == "audio" ? "Music" : "Image")}TimeoutMinutes if the queue is long.",
@@ -849,16 +945,19 @@ public sealed class ComfyUiGenerationAdapter(IHttpClientFactory clients, IConfig
         if (!descriptor.CanDispatch) throw new GenerationDispatchException(descriptor.Detail);
         var endpoint = Endpoint!;
         var client = clients.CreateClient("comfyui-generation");
-        await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
 
+        // A job holding a prompt id was already submitted. Reconnect before any
+        // reachability check: "not reachable, nothing was submitted" would be
+        // false for it, and the poll waits for a ComfyUI that is still starting.
         if (context.ExistingProviderRequestId is { Length: > 0 } existingPromptId)
         {
-            await context.ReportAsync(40, "Reconnected to the existing ComfyUI image job", cancellationToken);
+            await context.ReportAsync(40, "Reconnecting to the existing ComfyUI image job", cancellationToken);
             await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
             resumed?.Track(existingPromptId);
             return await DownloadExistingImageAsync(client, endpoint, existingPromptId, context, resumed, cancellationToken);
         }
 
+        await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
         string? uploadedName = null;
         if (context.CompositionPath is not null && context.Composition is not null)
             uploadedName = await ComfyUi.UploadImageAsync(client, endpoint, context.CompositionPath, context.Composition.MimeType, context.Composition.OriginalFileName, cancellationToken);
@@ -1106,14 +1205,16 @@ public sealed class ComfyUiVideoGenerationAdapter(IHttpClientFactory clients, IC
     public async Task<GenerationAdapterOutput> ExecuteAsync(GenerationExecutionContext context, CancellationToken cancellationToken)
     {
         var descriptor = Describe(); if (!descriptor.CanDispatch) throw new GenerationDispatchException(descriptor.Detail);
-        var endpoint = Endpoint!; var client = clients.CreateClient("comfyui-generation"); await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
+        var endpoint = Endpoint!; var client = clients.CreateClient("comfyui-generation");
+        // Already submitted: reconnect first, never "nothing was submitted".
         if (context.ExistingProviderRequestId is { Length: > 0 } existingPromptId)
         {
-            await context.ReportAsync(40, "Reconnected to the existing ComfyUI video job", cancellationToken);
+            await context.ReportAsync(40, "Reconnecting to the existing ComfyUI video job", cancellationToken);
             await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
             resumed?.Track(existingPromptId);
             return await DownloadVideoAsync(client, endpoint, existingPromptId, context, configuration, resumed, cancellationToken);
         }
+        await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
         if (new FileInfo(WorkflowPath!).Length > ComfyUi.MaxWorkflowBytes) throw new GenerationDispatchException("The configured H3 workflow exceeds the 5 MB safety limit.");
         var raw = await File.ReadAllTextAsync(WorkflowPath!, cancellationToken);
         if (!raw.Contains("{{PROMPT}}", StringComparison.Ordinal)) throw new GenerationDispatchException("The H3 workflow must contain a {{PROMPT}} placeholder.");

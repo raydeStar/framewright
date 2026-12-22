@@ -227,6 +227,94 @@ public sealed class AuthorityLibraryTests
         Assert.Contains("no library origin", await response.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task AnImportedPictureIsNamedAfterItsReferenceAndProjectVersion()
+    {
+        using var factory = new ProjectIsolationFactory();
+        var client = factory.CreateClient();
+        var origin = await ActiveProjectIdAsync(client);
+
+        var firstImage = await UploadImageAsync(client, TinyPng, "diver-sheet.png");
+        var localId = await CreateAuthorityAsync(client, "Salvage Diver", "A salvage pilot with a scarred jaw.", firstImage.Id);
+        var libraryId = (await (await client.PostAsync($"/api/references/{localId}/promote-to-library", null))
+            .Content.ReadFromJsonAsync<LibraryAuthoritySummary>())!.Id;
+        // A second library version, so the library (v2) and the project (v1) disagree
+        // on numbering when the consumer first imports.
+        var secondImage = await UploadImageAsync(client, [.. TinyPng, 0x01], "diver-sheet-scarf.png");
+        await client.PostAsJsonAsync($"/api/references/{localId}/versions", new CreateReferenceVersionRequest(
+            1, "A salvage pilot with a scarred jaw and a red scarf.", "The scar runs along the left jaw.", secondImage.Id));
+        await client.PostAsync($"/api/references/{localId}/promote-to-library", null);
+
+        var consumer = await CreateProjectAsync(client, "Diver Consumer", "SQ-44");
+        await ActivateAsync(client, consumer);
+        var imported = (await (await client.PostAsync($"/api/library/{libraryId}/import", null))
+            .Content.ReadFromJsonAsync<ReferenceSummary>())!;
+        Assert.NotNull(imported.ImageAssetId);
+        // The pickers label this picture "Salvage Diver · reference v1"; the asset reads the same,
+        // with the project's own number rather than the library's v2 or a content hash.
+        Assert.Equal("Salvage Diver · reference v1", await AssetNameAsync(client, imported.ImageAssetId.Value));
+
+        // The project renames its copy, then pulls a new library version: the new picture
+        // carries the name and number the project uses, and the old one keeps its name.
+        await ActivateAsync(client, origin);
+        var thirdImage = await UploadImageAsync(client, [.. TinyPng, 0x02], "diver-sheet-goggles.png");
+        await client.PostAsJsonAsync($"/api/references/{localId}/versions", new CreateReferenceVersionRequest(
+            2, "A salvage pilot with a scarred jaw, a red scarf and brass goggles.", "The scar runs along the left jaw.", thirdImage.Id));
+        await client.PostAsync($"/api/references/{localId}/promote-to-library", null);
+
+        await ActivateAsync(client, consumer);
+        var renamed = await client.PutAsJsonAsync($"/api/references/{imported.Id}", new UpdateReferenceRequest("Salvage Diver (young)", "Prop", "#8ea6cc"));
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        var pulled = (await (await client.PostAsync($"/api/references/{imported.Id}/pull-library-update", null))
+            .Content.ReadFromJsonAsync<ReferenceSummary>())!;
+        Assert.Equal(2, pulled.Version);
+        Assert.NotNull(pulled.ImageAssetId);
+        Assert.NotEqual(imported.ImageAssetId, pulled.ImageAssetId);
+        Assert.Equal("Salvage Diver (young) · reference v2", await AssetNameAsync(client, pulled.ImageAssetId.Value));
+        Assert.Equal("Salvage Diver · reference v1", await AssetNameAsync(client, imported.ImageAssetId.Value));
+    }
+
+    [Fact]
+    public async Task AnImportReusesAPictureTheProjectAlreadyHoldsWithoutRenamingIt()
+    {
+        using var factory = new ProjectIsolationFactory();
+        var client = factory.CreateClient();
+
+        var image = await UploadImageAsync(client, TinyPng, "lamp-sheet.png");
+        var localId = await CreateAuthorityAsync(client, "Deck Lamp", "A caged lamp over the hatch.", image.Id);
+        var libraryId = (await (await client.PostAsync($"/api/references/{localId}/promote-to-library", null))
+            .Content.ReadFromJsonAsync<LibraryAuthoritySummary>())!.Id;
+
+        // The consumer already has these exact bytes, under a name its artist chose.
+        var consumer = await CreateProjectAsync(client, "Lamp Consumer", "SQ-33");
+        await ActivateAsync(client, consumer);
+        var own = await UploadImageAsync(client, TinyPng, "my-lamp.png");
+        var ownName = await AssetNameAsync(client, own.Id);
+
+        var imported = (await (await client.PostAsync($"/api/library/{libraryId}/import", null))
+            .Content.ReadFromJsonAsync<ReferenceSummary>())!;
+        Assert.Equal(own.Id, imported.ImageAssetId);
+        Assert.Equal(ownName, await AssetNameAsync(client, own.Id));
+    }
+
+    private static readonly byte[] TinyPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+
+    private static async Task<AssetSummary> UploadImageAsync(HttpClient client, byte[] bytes, string fileName)
+    {
+        var content = new MultipartFormDataContent();
+        var file = new ByteArrayContent(bytes);
+        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+        content.Add(file, "file", fileName);
+        using var upload = new HttpRequestMessage(HttpMethod.Post, "/api/assets/images") { Content = content };
+        upload.Headers.Add("X-Storyboard-Studio", "1");
+        var response = await client.SendAsync(upload);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AssetSummary>())!;
+    }
+
+    private static async Task<string> AssetNameAsync(HttpClient client, Guid assetId)
+        => Assert.Single(await client.GetFromJsonAsync<AssetSummary[]>("/api/assets?includeArchived=true") ?? [], x => x.Id == assetId).DisplayName;
+
     private static async Task<StudioSnapshot> SnapshotAsync(HttpClient client)
     {
         var snapshot = await client.GetFromJsonAsync<StudioSnapshot>("/api/studio");
@@ -247,10 +335,10 @@ public sealed class AuthorityLibraryTests
     private static async Task ActivateAsync(HttpClient client, Guid projectId)
         => Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"/api/projects/{projectId}/activate", null)).StatusCode);
 
-    private static async Task<string> CreateAuthorityAsync(HttpClient client, string name, string description)
+    private static async Task<string> CreateAuthorityAsync(HttpClient client, string name, string description, Guid? imageAssetId = null)
     {
         var response = await client.PostAsJsonAsync("/api/references", new CreateReferenceRequest(
-            name, "Prop", description, "Stays exactly as described here.", "#8ea6cc", null));
+            name, "Prop", description, "Stays exactly as described here.", "#8ea6cc", imageAssetId));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<ReferenceSummary>())!.Id;
     }

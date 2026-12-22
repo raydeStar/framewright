@@ -42,13 +42,14 @@ const workspaceItems: { id: Workspace; label: string; icon: React.ReactNode }[] 
 export default function App() {
   const [studio, setStudio] = useState<StudioSnapshot | null>(null)
   // The address says where the page was, so a refresh comes back to it.
-  const [workspace, setWorkspace] = useState<Workspace>(() => parseRoute(window.location.pathname, window.location.search).workspace)
+  const [openedAt] = useState(() => parseRoute(window.location.pathname, window.location.search))
+  const [workspace, setWorkspace] = useState<Workspace>(openedAt.workspace)
   // The scene a shot's still came from, when the artist asks to open it.
   const [sceneToOpen, setSceneToOpen] = useState<string>()
   const [boardView, setBoardView] = useState<'shots' | 'authorities'>('shots')
   const [musicDialog, setMusicDialog] = useState(() => new URLSearchParams(window.location.search).get('music') === 'local')
   const [creatingProject, setCreatingProject] = useState(false)
-  const [selectedId, setSelectedId] = useState(() => parseRoute(window.location.pathname, window.location.search).shotId ?? '')
+  const [selectedId, setSelectedId] = useState(openedAt.shotId ?? '')
   const [reviewCandidateId, setReviewCandidateId] = useState<string>()
   const [tool, setTool] = useState<'select' | 'draw' | 'comment'>('select')
   const [setupOpen, setSetupOpen] = useState(() => new URLSearchParams(window.location.search).get('setup') === '1')
@@ -66,7 +67,7 @@ export default function App() {
   const [assetGenerationDraft, setAssetGenerationDraft] = useState<AssetGenerationDraft>()
   const [assetLandingId, setAssetLandingId] = useState<string>()
   const [authorityGeneration, setAuthorityGeneration] = useState<{ authorityId: string; expectedVersion: number; description: string; lockedConstraint: string }>()
-  const [selectedAuthorityId, setSelectedAuthorityId] = useState<string>()
+  const [selectedAuthorityId, setSelectedAuthorityId] = useState<string | undefined>(openedAt.authorityId)
   const [directorMode, setDirectorMode] = useState(false)
   const [displayedRevision, setDisplayedRevision] = useState<{ shotId: string; version: number; archived: boolean }>()
   const [commentPin, setCommentPin] = useState<{ x: number; y: number } | null>(null)
@@ -185,11 +186,35 @@ export default function App() {
     if (workspace !== 'shot') setVideoLaunch(undefined)
   }, [workspace])
   // Every workspace but the asset library writes its own address here; the
-  // library writes its view, filter and open asset itself.
+  // library writes its view, filter and open asset itself. Moving to another
+  // workspace, shot or reference adds a step that Back returns from.
   useEffect(() => {
     if (!studio || workspace === 'assets' || musicDialog) return
-    showRoute(formatWorkspaceRoute(workspace, selectedId || undefined))
-  }, [selectedId, studio, workspace, musicDialog])
+    showRoute(formatWorkspaceRoute(workspace, selectedId || undefined, selectedAuthorityId))
+  }, [selectedAuthorityId, selectedId, studio, workspace, musicDialog])
+  // Back and Forward change the address first; the studio follows it. This is
+  // the same move as choosing that workspace from the rail, so it leaves
+  // unsaved edits exactly as the rail would. The library reads its own view,
+  // filter and open asset from the address when it opens.
+  useEffect(() => {
+    const follow = () => {
+      const route = parseRoute(window.location.pathname, window.location.search)
+      if (route.shotId) setSelectedId(route.shotId)
+      if (route.authorityId) setSelectedAuthorityId(route.authorityId)
+      // What was open over the last place stays behind with it: a drawing, a
+      // library launch, the music window unless this address names one. A
+      // finished job points the library at its result for the next visit, but
+      // the entry being returned to names its own place, so that wins.
+      setAssetGenerationDraft(undefined)
+      setAuthorityGeneration(undefined)
+      setLibraryLaunch(undefined)
+      setAssetLandingId(undefined)
+      setMusicDialog(new URLSearchParams(window.location.search).get('music') === 'local')
+      setWorkspace(route.workspace)
+    }
+    window.addEventListener('popstate', follow)
+    return () => window.removeEventListener('popstate', follow)
+  }, [])
 
   const selected = studio?.shots.find(x => x.id === selectedId) ?? studio?.shots[0]
   selectedShotRef.current = { id: selected?.id, version: selected?.version }

@@ -142,14 +142,22 @@ public sealed class AssetImageGenerationService(
         var nextAttempt = await db.Jobs.Where(x => x.RetryOfJobId == failed.Id || x.Id == failed.Id)
             .MaxAsync(x => (int?)x.Attempt, cancellationToken) ?? failed.Attempt;
         var lineageRoot = await FindAssetLineageRootAsync(failed, cancellationToken);
+        // A request whose outcome is unknown may still be with the provider:
+        // the new attempt reconnects to it instead of sending a duplicate.
+        var reconnectTo = adapters.TryGetValue(failed.AdapterId, out var adapter)
+            ? GenerationOrchestrator.ReconnectableRequest(failed, adapter)
+            : null;
         var retry = new JobRecord
         {
             Id = Guid.NewGuid(), ShotId = Guid.Empty, ShotCode = failed.ShotCode,
             Kind = failed.Kind, WorkType = AssetWorkType, State = JobState.Queued.ToString(),
-            Progress = 0, Phase = "Retry queued from the frozen image request", Backend = failed.Backend,
+            Progress = reconnectTo is null ? 0 : 35,
+            Phase = reconnectTo is null ? "Retry queued from the frozen image request" : "Retry asks the provider about the earlier request first",
+            Backend = failed.Backend,
             AdapterId = failed.AdapterId, RequestJson = failed.RequestJson, CreatedAt = now,
             LastHeartbeatAt = now, Attempt = nextAttempt + 1, RetryOfJobId = failed.Id,
-            IdempotencyKey = AssetIdempotencyKey(failed.RequestJson, failed.AdapterId, lineageRoot, nextAttempt + 1)
+            IdempotencyKey = AssetIdempotencyKey(failed.RequestJson, failed.AdapterId, lineageRoot, nextAttempt + 1),
+            ProviderRequestId = reconnectTo
         };
         db.Jobs.Add(retry);
         await db.SaveChangesAsync(cancellationToken);
@@ -325,7 +333,7 @@ public sealed class AssetImageGenerationService(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (GenerationDispatchException ex)
         {
-            await FailAsync(job, ex.Message, ex.ProviderCallMade, ex.ProviderRequestId, cancellationToken);
+            await FailAsync(job, ex.Message, ex.ProviderCallMade, ex.ProviderRequestId, cancellationToken, ex.OutcomeUnknown);
         }
         catch (Exception ex)
         {
@@ -682,13 +690,14 @@ public sealed class AssetImageGenerationService(
         return $"asset:{frozenHash}:{lineageRoot:N}:{attempt}";
     }
 
-    private async Task FailAsync(JobRecord job, string error, bool providerCallMade, string? providerRequestId, CancellationToken cancellationToken)
+    private async Task FailAsync(JobRecord job, string error, bool providerCallMade, string? providerRequestId, CancellationToken cancellationToken, bool outcomeUnknown = false)
     {
         job.State = JobState.Failed.ToString();
         job.Progress = 100;
-        job.Phase = "Image generation failed";
         job.Error = error;
         job.ProviderRequestId = providerRequestId ?? job.ProviderRequestId;
+        // Read back by Retry, which then asks about this request first.
+        job.Phase = outcomeUnknown && !string.IsNullOrWhiteSpace(job.ProviderRequestId) ? GenerationJobPhases.OutcomeUnknown : "Image generation failed";
         job.CompletedAt = timeProvider.GetUtcNow();
         job.LastHeartbeatAt = job.CompletedAt;
         await db.SaveChangesAsync(cancellationToken);

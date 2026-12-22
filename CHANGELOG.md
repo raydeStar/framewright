@@ -133,6 +133,22 @@
   [Shipping to a game](docs/GAME_BUNDLE.md).
 
 ### Fixes
+- **A restart no longer loses a job ComfyUI already has.** A job already with
+  ComfyUI when Framewright restarted could stop with "Nothing was submitted" if
+  ComfyUI was still starting, and Retry would then render it again. The job now
+  waits for ComfyUI and collects its own result. If ComfyUI never answers, the
+  job says its outcome is unknown and Retry asks about the same job first. This
+  covers images, video, Follow blockout motion, Cut out and New angle.
+- **Back and Forward step between workspaces.** The browser's Back button left
+  the studio. It now returns to the last workspace, shot or reference, and
+  closes a drawing or the music window left open over the one it leaves.
+- **3D views draw again after a graphics reset.** A driver update or reset left
+  the scene and model views blank until the page was reloaded. They now say what
+  happened and draw again, or offer **Reopen view**. A still can no longer be
+  rendered blank while the view is lost.
+- **Imported reference pictures have readable names.** A picture brought in from
+  the authority library is named like `Remora · reference v1` instead of
+  `Library import · 1a2b3c4d`. Pictures already imported keep their names.
 - **Stand-ins of one kind no longer share a colour.** Stand-in colours came
   from a running sum of the name, which put "Box 1" and "Box 2" a degree
   apart. A mixed hash now spreads them across the wheel.

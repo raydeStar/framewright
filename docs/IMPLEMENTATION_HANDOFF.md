@@ -1,5 +1,34 @@
 # Framewright implementation handoff
 
+## 3D views come back after a graphics reset (2026-12-19)
+
+- **Why.** A driver update, a driver reset or WebKit evicting an old context
+  takes a view's WebGL context away. Three.js already asks for it back and
+  rebuilds its own state, but the model and scene views draw only on demand, so
+  the stage stayed blank until the view was reopened, and the model view's
+  room (a render target) was gone for good.
+- **Restore.** `src/graphicsReset.ts` listens on each view's canvas, prevents
+  the loss, and reports `lost`, then `stalled` after 3 s. On restore
+  `ModelViewer` draws its room again and redraws; `SceneViewport` redraws.
+  Both draw from the model, materials, camera, look and selection still in the
+  page, and neither fetches the model again.
+- **Reopen.** While stalled, `GraphicsResetNotice` offers **Reopen view**: a new
+  renderer and canvas for the same scene graph and camera; the scene's handles
+  move to the new canvas. A refused new context says so and keeps the button.
+  The lost canvas is hidden, so the stage stays dark rather than white.
+- **Honesty.** A scene still is refused while its context is lost instead of
+  encoding a blank PNG. The views stop listening before the unmount's
+  `forceContextLoss()`, which still runs only on unmount.
+- **Proof.** `graphics-reset.spec.ts`, desktop Chromium and iPad WebKit, with
+  `WEBGL_lose_context`: picture, camera, light, selection, handle position and
+  drag, no model download, and a count of every `loseContext()` call. On the
+  original views it fails in both browsers, whose stages stayed blank after
+  the context came back. `unit/graphicsReset.test.ts` covers the watcher.
+- **Not covered.** The shared poster renderer (`modelPoster.ts`) has no such
+  handling, and a poster made while its context is lost may be stored blank.
+  A real driver reset was not reproduced; the loss is the browser's own
+  synthetic one, which sends the same events.
+
 ## A long scene name no longer pushes the iPad stage off screen (2026-12-19)
 
 - **Defect.** The list of scenes in the scene header is as wide as its longest
@@ -375,6 +404,74 @@ An actor with a clip binding can be given a performance from the scene's Motion 
   still asks the local ComfyUI read-only questions only on Review, Check again
   and Generate.
 
+## A ComfyUI job resumed while ComfyUI is still starting (2026-12-11)
+
+Job `7241dcc1` (Skychasers - Blockout to Frame) was Running with its ComfyUI
+prompt id saved when Framewright restarted ahead of ComfyUI. Both ComfyUI
+adapters checked `/queue` before looking at the saved prompt id, so the resumed
+job failed with "ComfyUI is not reachable … Nothing was submitted.", and the
+manifest recorded `ProviderCallMade = false`. Both statements were false, and
+the dock offered a Retry that would have sent the prompt a second time.
+
+**Decision: wait and reconnect, bounded; then an honest unknown outcome.**
+
+- A job holding a prompt id reconnects before any reachability check. Only a
+  fresh submission, which has sent nothing yet, can say "nothing was submitted".
+- When ComfyUI does not answer at all (still starting, or closed), the job keeps
+  asking for `Integrations:ComfyUi:ReconnectWaitSeconds` (default 300). Its
+  phase reads `Waiting for ComfyUI to answer`, and a job `Warning` names the
+  prompt and says it will not be sent again. The same applies when ComfyUI stops
+  answering partway through a render. Once ComfyUI answers, ordinary owned-ID
+  recovery runs: a finished prompt is collected from its history, a queued or
+  running one is waited for, and one in neither is reported lost after
+  `LostPromptGraceSeconds`.
+- If ComfyUI never answers, the job fails with the phase
+  `Outcome unknown: the provider did not answer` and an error that names the
+  prompt id. The prompt id is kept and `ProviderCallMade` stays true.
+- Retry of such a job (shot or library image) queues an attempt that carries the
+  same prompt id. It asks ComfyUI about that prompt first and collects it if
+  ComfyUI still has it. Only ComfyUI's answer that the prompt is gone or failed
+  leaves the next Retry to render again, from the same frozen packet.
+- Independently of the adapters, a failed shot job that holds a provider id
+  always records `ProviderCallMade = true`, whatever stopped it, for example
+  ComfyUI images being switched off before the restart.
+
+Why wait rather than fail at once: ComfyUI usually finishes starting after
+Framewright, and the prompt may still be queued or finished there; failing on
+the first refused connection discarded work that could be collected. Why the
+wait is bounded: the generation worker runs one job at a time, so an
+open-ended wait for a ComfyUI the artist closed on purpose would hold voice,
+music and model jobs behind it. Why Retry reconnects instead of refusing: the
+artist's way forward stays one button, and the button cannot pay for a render
+ComfyUI still holds.
+
+Evidence: `ComfyUiResumeAfterRestartTests` runs the real application and its
+generation worker against a stand-in ComfyUI on a random loopback port, where
+"down" is that port with nothing listening. A Running job with a saved prompt
+id, restarted with ComfyUI down, waits and then collects its prompt once the
+stand-in comes up, with no `POST`. Kept down, it fails as an unknown outcome with
+the provider call recorded, and its Retry collects the prompt without a `POST`,
+for both shot and library-image jobs. A Retry that finds the prompt gone says
+so, and only the next Retry renders, exactly once. A resume stopped by ComfyUI
+images being switched off keeps the provider call on record. The video adapter
+and a mid-render silence are covered at adapter level. Breaking each of the
+eight guards in turn failed its intended tests. The backend suite passed 451 of
+451.
+
+Added on 2026-12-22: Follow blockout motion, Cut out and New angle checked
+reachability first in the same way, so a resumed job of theirs also stopped with
+"Nothing was submitted". They now reconnect first too. Two adapter-level tests
+run all three with ComfyUI coming back (collected with no `POST`) and never
+answering (unknown outcome, prompt id kept); all six cases failed before the
+change.
+
+Not covered yet: Retry after a ComfyUI timeout ("did not return a … within N
+minutes") still sends a fresh prompt while the old one may be running; a resume
+stopped by the Production setup switch or by generation admission is recorded
+as a provider call, but its Retry renders afresh; and a `/view` download that
+fails because ComfyUI vanished after the prompt finished is not yet marked as
+an unknown outcome.
+
 ## Follow blockout motion (2026-12-10), and its Max pass (2026-12-11)
 
 - **Follow the animated blockout take (experimental)** in Generate video
@@ -657,9 +754,11 @@ now has a check that failed before its fix.
 
 Seen and left as they are (older design choices, not faults in this work):
 
-- Workspaces replace the address rather than adding a history entry
-  (`showRoute`), so the browser's Back button leaves the studio instead of
-  stepping back a workspace.
+- Workspaces replaced the address rather than adding a history entry, so the
+  browser's Back button left the studio. Changed on 2026-12-22: moving to
+  another workspace, shot or reference adds a step, and Back and Forward follow
+  it. Whatever was open over the place being left (a drawing, the music window)
+  closes with it. `workspace-history.spec.ts` covers it.
 - Sounds opens with "No sound list is chosen yet" in the error style before
   any list has been chosen.
 
@@ -1204,7 +1303,7 @@ The local product is production-capable. External render routes have explicit, i
 - No adapter may clear or interrupt an existing ComfyUI queue.
 - No test makes a paid request or touches the active production render system.
 - Every provider launch now has a deterministic server preflight. It names the exact allowlisted workflow, declared capabilities, reference capacity, endpoint support, and delivery contract; a blocked preflight cannot mutate a provider queue.
-- Generation jobs persist attempts, heartbeats, provider prompt IDs, and retry lineage. A restart resumes an already-submitted ComfyUI prompt through `/history/{prompt_id}` rather than paying for or queuing it twice.
+- Generation jobs persist attempts, heartbeats, provider prompt IDs, and retry lineage. A restart resumes an already-submitted ComfyUI prompt through `/history/{prompt_id}` rather than paying for or queuing it twice, waiting up to `ReconnectWaitSeconds` for a ComfyUI that is still starting. A prompt whose fate stays unknown keeps its id and provider call on record, and its Retry asks ComfyUI about that prompt before rendering anything new.
 
 This is the correct production boundary: product state and contracts can be proven without silently commissioning external infrastructure.
 
