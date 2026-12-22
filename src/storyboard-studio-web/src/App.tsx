@@ -326,7 +326,7 @@ export default function App() {
   const ratify = async () => {
     if (!selected || actionBusy) return
     setActionBusy(true)
-    try { await studioApi.ratify(selected.id, selected.version); setToast(`${selected.code} v${selected.version} is approved and protected.`); await refresh() }
+    try { await studioApi.ratify(selected.id, selected.version); setToast(`${selected.code} v${selected.version} is approved.`); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not approve this version.') }
     finally { setActionBusy(false) }
   }
@@ -342,7 +342,7 @@ export default function App() {
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save the comment.') }
   }
   const resolveComment = async (commentId: string) => {
-    try { await studioApi.resolveComment(commentId); setToast('Feedback resolved. The approval gate has been updated.'); await refresh() }
+    try { await studioApi.resolveComment(commentId); setToast('Feedback resolved.'); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not resolve the comment.') }
   }
   const moveComment = async (commentId: string, x: number, y: number) => {
