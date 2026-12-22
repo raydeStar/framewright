@@ -39,7 +39,7 @@ test('a fresh import becomes the exact video source, then reaches 3D without a r
     expect(preview.x + preview.width).toBeLessThan(caption.x)
     await page.getByLabel('What moves in the shot?').fill('The camera lifts above the harbor.')
     await button(page, 'Add shot and set up video').click()
-    await expect(page.getByLabel('Motion and directing brief')).toHaveValue(/above the harbor/)
+    await expect(page.getByLabel('What moves, and how')).toHaveValue(/above the harbor/)
     const [source] = await (await page.request.get('/api/assets')).json()
     const saved = await (await page.request.get('/api/studio')).json()
     expect(saved.shots).toHaveLength(1)

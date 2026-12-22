@@ -76,7 +76,7 @@ test('a camera move sets both video endpoints from one image without generating 
 
     // The next video brief describes the same move.
     await page.getByRole('button', { name: 'Generate video from this image' }).click()
-    await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Motion and directing brief' })).toHaveValue(/Slow lateral truck right at constant framing/)
+    await expect(page.getByRole('dialog').getByRole('textbox', { name: 'What moves, and how' })).toHaveValue(/Slow lateral truck right at constant framing/)
   } finally {
     await restoreProject(page, original.id, name)
   }

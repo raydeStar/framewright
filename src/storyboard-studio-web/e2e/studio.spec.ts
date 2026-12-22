@@ -1693,11 +1693,11 @@ test('ratified finals expose a visual-only video handoff', async ({ page }) => {
   const dialog = page.getByRole('dialog', { name: 'Generate SH-040 video' })
   await expect(dialog.getByText('START FRAME · REQUIRED', { exact: true })).toBeVisible()
   await expect(dialog.getByText('END FRAME · OPTIONAL', { exact: true })).toBeVisible()
-  await expect(dialog.getByText(/Any selected image revision can start the shot; an ending frame remains optional/i)).toBeVisible()
+  await expect(dialog.getByText(/Starts from the picture you choose. A picture to end on is optional/i)).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Start frame' })).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'End frame' })).toHaveValue('')
   await expect(dialog.locator('input[type="file"]')).toHaveCount(0)
-  await expect(dialog.getByText(/explicitly excludes music, dialogue, voices/i)).toBeVisible()
+  await expect(dialog.getByText(/made without music, dialogue, voices/i)).toBeVisible()
   // The real adapter is wired but remains protected in the browser sandbox.
   // The invariant above also proves the frozen brief excludes audio, and a
   // final must be imported before anything can be dispatched.
@@ -1943,11 +1943,11 @@ test('generate authority revision uses the exact selected revision as its visibl
     return box ? box.width / box.height : 0
   }).toBeCloseTo(1, 1)
   await expect(page.getByText(`${name} v1 is the base`)).toBeVisible()
-  await expect(page.getByText('Its approved image is sent directly to the selected image-edit provider.')).toBeVisible()
+  await expect(page.getByText('Its approved picture is sent to the image engine you choose.')).toBeVisible()
   await expect(page.getByText('ComfyUI Current Frame Edit · Current frame edit')).toBeVisible()
   await expect(page.getByText('Text to image')).toHaveCount(0)
   await page.getByRole('button', { name: 'Precision image' }).click()
-  await expect(page.getByText('High-fidelity image-guided pass')).toBeVisible()
+  await expect(page.getByText('Slower and more detailed, guided by your pictures')).toBeVisible()
   await page.getByRole('button', { name: 'Fast Draft' }).click()
   await page.getByRole('button', { name: 'Generate revision in ComfyUI' }).click()
   await expect.poll(() => generationBody).toMatchObject({ compositionAssetId: sourceAsset.id, adapterId: 'comfyui-fast-draft', authorityTarget: { referenceId: created.id, expectedVersion: 2 } })
