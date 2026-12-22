@@ -77,7 +77,7 @@ public sealed class ProductionExportService(
 
         var unratified = shots.Where(x => x.Approval != nameof(ApprovalState.Ratified)).Select(x => x.Code).ToArray();
         if (unratified.Length > 0)
-            blockers.Add($"Ratify the current version of {unratified.Length} shot(s): {string.Join(", ", unratified)}.");
+            blockers.Add($"Approve the current version of {unratified.Length} shot(s): {string.Join(", ", unratified)}.");
 
         var corruptManifests = generationManifests.Where(manifest => !ManifestEvidenceIsValid(manifest)).ToArray();
         if (corruptManifests.Length > 0)
@@ -98,15 +98,15 @@ public sealed class ProductionExportService(
             .Select(shot => shot.Code)
             .ToArray();
         if (missingCurrentAuthority.Length > 0)
-            blockers.Add($"Re-ratify {missingCurrentAuthority.Length} shot(s) whose current approval has no exact immutable archive: {string.Join(", ", missingCurrentAuthority)}.");
+            blockers.Add($"Approve {missingCurrentAuthority.Length} shot(s) again; the current approval has no exact immutable archive: {string.Join(", ", missingCurrentAuthority)}.");
 
         var missingFrames = shots.Where(x => x.CurrentAssetId is null).Select(x => x.Code).ToArray();
         if (missingFrames.Length > 0)
-            blockers.Add($"Attach a delivered frame to {missingFrames.Length} shot(s): {string.Join(", ", missingFrames)}.");
+            blockers.Add($"Make a picture for {missingFrames.Length} shot(s): {string.Join(", ", missingFrames)}.");
 
         var missingVideos = shots.Where(x => x.Stage != nameof(ShotStage.Video)).Select(x => x.Code).ToArray();
         if (missingVideos.Length > 0)
-            blockers.Add($"Approve a production video for {missingVideos.Length} shot(s): {string.Join(", ", missingVideos)}.");
+            blockers.Add($"Make and approve a video for {missingVideos.Length} shot(s): {string.Join(", ", missingVideos)}.");
 
         var validVideoAssets = assetRecords.Where(x => x.Kind == nameof(AssetKind.Video)).Select(x => x.Id).ToHashSet();
         var invalidVideoBindings = shots.Where(shot =>
@@ -121,17 +121,17 @@ public sealed class ProductionExportService(
                 !ProductionVideoContract.IsMaxForProject(manifest, project, shot);
         }).Select(x => x.Code).ToArray();
         if (invalidVideoBindings.Length > 0)
-            blockers.Add($"Bind a completed Max-quality video take matching the current project delivery format to {invalidVideoBindings.Length} shot(s): {string.Join(", ", invalidVideoBindings)}.");
+            blockers.Add($"Make a Max-quality video in the current project delivery format for {invalidVideoBindings.Length} shot(s): {string.Join(", ", invalidVideoBindings)}.");
 
         var silentDeliveryClips = timeline
             .Where(x => (x.Track == nameof(TimelineTrackKind.Voice) || x.Track == nameof(TimelineTrackKind.Music) || x.Track == nameof(TimelineTrackKind.Effects)) && x.AssetId is null)
             .Select(x => x.Label)
             .ToArray();
         if (silentDeliveryClips.Length > 0)
-            blockers.Add($"Attach rendered media to {silentDeliveryClips.Length} voice, music or effects cue(s): {string.Join(", ", silentDeliveryClips)}.");
+            blockers.Add($"Add a sound file to {silentDeliveryClips.Length} voice, music or effects cue(s): {string.Join(", ", silentDeliveryClips)}.");
 
         if (openNotes > 0) blockers.Add($"Resolve {openNotes} open review note(s).");
-        if (activeJobs > 0) blockers.Add($"Wait for {activeJobs} active generation job(s) to reach a terminal state.");
+        if (activeJobs > 0) blockers.Add($"Wait for {activeJobs} generation job(s) to finish.");
 
         var corruptAssets = await FindMissingOrCorruptAssetsAsync(assetRecords, cancellationToken);
         if (corruptAssets.Count > 0)
@@ -139,7 +139,7 @@ public sealed class ProductionExportService(
 
         var guideDialogue = timeline.Count(x => x.Track == nameof(TimelineTrackKind.Dialogue) && x.AssetId is null);
         if (guideDialogue > 0)
-            warnings.Add($"{guideDialogue} dialogue guide cue(s) have no recorded media; they remain editorial text only.");
+            warnings.Add($"{guideDialogue} dialogue line(s) have no recording; they are included as text only.");
 
         return new ProductionExportReadiness(
             blockers.Count == 0,
