@@ -416,12 +416,25 @@ music and model jobs behind it. Why Retry reconnects instead of refusing: the
 artist's way forward stays one button, and the button cannot pay for a render
 ComfyUI still holds.
 
-Not covered here (see the follow-ups in the hand-over note): Retry after a
-ComfyUI timeout ("did not return a … within N minutes") still sends a fresh
-prompt while the old one may be running; a resume stopped by the Production
-setup switch or by generation admission is recorded as a provider call but its
-Retry renders afresh; and a `/view` download that fails because ComfyUI
-vanished after the prompt finished is not yet marked as an unknown outcome.
+Evidence: `ComfyUiResumeAfterRestartTests` runs the real application and its
+generation worker against a stand-in ComfyUI on a random loopback port, where
+"down" is that port with nothing listening. A Running job with a saved prompt
+id, restarted with ComfyUI down, waits and then collects its prompt once the
+stand-in comes up, with no `POST`. Kept down, it fails as an unknown outcome with
+the provider call recorded, and its Retry collects the prompt without a `POST`,
+for both shot and library-image jobs. A Retry that finds the prompt gone says
+so, and only the next Retry renders, exactly once. A resume stopped by ComfyUI
+images being switched off keeps the provider call on record. The video adapter
+and a mid-render silence are covered at adapter level. Breaking each of the
+eight guards in turn failed its intended tests. The backend suite passed 451 of
+451.
+
+Not covered yet: Retry after a ComfyUI timeout ("did not return a … within N
+minutes") still sends a fresh prompt while the old one may be running; a resume
+stopped by the Production setup switch or by generation admission is recorded
+as a provider call, but its Retry renders afresh; and a `/view` download that
+fails because ComfyUI vanished after the prompt finished is not yet marked as
+an unknown outcome.
 
 ## Follow blockout motion (2026-12-10), and its Max pass (2026-12-11)
 
