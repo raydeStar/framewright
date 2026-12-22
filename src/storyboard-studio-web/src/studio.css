@@ -1047,6 +1047,7 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
 .setup-section + .setup-section { margin-top: 14px; }
 .setup-section > .settings-card, .setup-section > .pairing-card { margin: 0; }
 .setup-section-title { margin: 0; color: var(--muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.setting-group-title { margin: 6px 0 0; padding-top: 12px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: var(--text-sm); font-weight: 650; }
 .setup-section-note { margin: 0 0 4px; color: var(--quiet); font-size: var(--text-xs); line-height: 1.5; }
 .integration-card:has(.generation-setting-controls, .credential-controls) { grid-template-columns: 40px minmax(0, 1fr); }
 .generation-settings { display: grid; gap: 8px; }
