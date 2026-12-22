@@ -776,7 +776,9 @@ h1, h2, h3, p { text-wrap: pretty; }
 .review-workspace { overflow: hidden; display: grid; grid-template-rows: 58px minmax(260px, 1fr) 220px; background: var(--surface-sunken); }
 .review-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 18px; border-bottom: 1px solid var(--line); background: var(--surface-1); }
 .review-header .eyebrow { margin: 0 0 2px; }
-.review-header h1 { font-size: var(--text-md); margin: 0; }
+.review-header > div:first-child { min-width: 0; }
+.review-header h1 { font-size: var(--text-md); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.single-review-label { color: var(--muted); font-size: var(--text-xs); }
 .linked { justify-self: end; color: var(--muted); display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); }
 .compare-target { justify-self: end; min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--quiet); }
 .compare-target select { max-width: 190px; min-height: 31px; padding: 0 27px 0 8px; border: 1px solid var(--line-control); border-radius: 6px; background: var(--surface-inset); color: var(--muted); font-size: var(--text-xs); }
@@ -784,6 +786,8 @@ h1, h2, h3, p { text-wrap: pretty; }
 .compare-view { position: relative; min-height: 0; background: var(--surface-void); display: grid; overflow: hidden; }
 .compare-stack { position: absolute; inset: 18px 5%; }
 .compare-stack.wipe-interactive { cursor: ew-resize; touch-action: none; }
+/* A review is of the whole frame, so nothing is cropped to fill the space. */
+.compare-view .shot-asset { object-fit: contain; background: var(--surface-void); }
 .compare-stack > .artwork, .compare-current { position: absolute; inset: 0; }
 .compare-current .artwork { height: 100%; }
 .compare-side-by-side { grid-template-columns: 1fr 1fr; gap: 2px; padding: 18px 3%; }
@@ -807,9 +811,10 @@ h1, h2, h3, p { text-wrap: pretty; }
 .authority-lock { display: inline-flex; align-items: center; gap: 6px; color: var(--authority); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .08em; }
 .decision-panel h2 { font: 600 var(--text-xl) var(--font-display); margin: 13px 0 6px; }.decision-panel p { color: var(--muted); font-size: var(--text-sm); line-height: 1.45; margin: 0; }
 .decision-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 7px; }
-.decision-actions .danger { min-height: 40px; padding: 0 11px; border: 1px solid var(--red-line); border-radius: 6px; background: var(--red-bg); color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 650; cursor: pointer; }
+.decision-actions .danger { min-height: 40px; padding: 0 11px; border: 1px solid var(--red-line); border-radius: 6px; background: var(--red-bg); color: var(--text); display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: var(--text-xs); font-weight: 650; cursor: pointer; }
 .decision-actions .danger:hover:not(:disabled) { border-color: var(--red); }
-.decision-actions.revision-actions { grid-template-columns: auto auto minmax(170px, 1fr); }
+.decision-actions.revision-actions { display: flex; flex-wrap: wrap; }
+.decision-actions.revision-actions .primary { flex: 1 1 auto; }
 .decision-actions.revision-actions button { white-space: nowrap; }
 
 /* Pixel-aware shot reconciliation */
@@ -1319,7 +1324,7 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
   .shot-toolbar-actions button:first-child, .shot-toolbar-actions .compare-action { display: flex; }
   .sketch-toolbar-actions button { display: grid !important; width: 44px; height: 44px; padding: 0; }
   .sketch-workspace .shot-center { padding-bottom: 310px; }.sketch-workspace .shot-inspector { height: 310px; grid-template-rows: minmax(0,1fr) auto; }.sketch-inspector > header { display: none; }.sketch-inspector .inspector-scroll { display: grid; grid-template-columns: minmax(240px,.9fr) minmax(330px,1.1fr); gap: 14px; overflow-x: auto; }.sketch-inspector .prompt-helper { align-self: end; }.sketch-inspector .route-section { grid-column: 2; grid-row: 1 / span 2; margin: 0; padding: 0; border: 0; }.sketch-inspector .packet-preview { display: none; }.route-card { min-height: 67px; }.sketch-submit { grid-template-columns: 1fr auto auto; align-items: center; }.sketch-submit > p { margin: 0; }.sketch-submit button { min-height: 44px; }.sketch-controls { overflow-x: auto; }.sketch-controls > button { flex: 0 0 auto; }.sketch-stage-shell { padding: 12px; }.sketch-stage { width: 100%; }
-  .review-workspace { grid-template-rows: 54px minmax(250px,1fr) 280px; }.review-header { grid-template-columns: 1fr auto; }.review-header .linked { display: none; }.review-header > .segmented button { padding: 0 7px; font-size: var(--text-2xs); }.review-bottom { grid-template-columns: 1fr 1fr; }.decision-panel { position: absolute; left: 0; right: 0; bottom: 0; height: 90px; background: var(--surface-2); border-top: 1px solid var(--line); flex-direction: row; align-items: center; overflow: hidden; }.decision-panel h2 { font-size: var(--text-lg); margin: 5px 0; }.decision-panel p { display: none; }.decision-actions { min-width: 260px; }.feedback-panel, .continuity-panel { padding-bottom: 95px; }
+  .review-workspace { grid-template-rows: auto minmax(250px,1fr) auto; }.review-header { min-height: 58px; grid-template-columns: minmax(0,1fr) auto auto; gap: 10px; padding: 7px 14px; }.compare-target select { max-width: 150px; }.review-header .linked { display: none; }.review-header > .segmented button { padding: 0 7px; font-size: var(--text-2xs); }.review-bottom { grid-template-columns: 1fr 1fr; grid-template-rows: 190px auto; }.decision-panel { grid-column: 1 / -1; gap: 14px; padding: 11px 14px; background: var(--surface-2); border-top: 1px solid var(--line); flex-direction: row; align-items: center; overflow: visible; }.decision-panel h2 { font-size: var(--text-lg); margin: 4px 0; }.decision-actions { flex: none; min-width: 260px; }
   .sequence-workspace { grid-template-rows: 60px minmax(170px,.7fr) minmax(330px,1.3fr); }.sequence-header { padding: 0 13px; }.sequence-header h1 { font-size: var(--text-xl); }.sequence-policy small { display: none; }.sequence-export > summary span { max-width: 104px; overflow: hidden; text-overflow: ellipsis; }.viewer-row { padding: 12px; grid-template-columns: 1fr; }.sequence-notes { display: none; }.timeline-shell { grid-template-rows: 48px 44px minmax(0,1fr); }.timeline-toolbar > button { width: 44px; height: 44px; }.overview-track { padding-left: 92px; }.timeline-grid { grid-template-columns: 92px minmax(0,1fr); }.playhead { left: calc(92px + (100% - 92px) * var(--playhead-ratio)); }.track-header { padding: 0 6px; }
   .jobs-dock { bottom: 68px; right: 10px; }.jobs-dock.idle { display: none; }.workspace-shot .jobs-dock { bottom: 338px; right: 10px; }.workspace-shot .jobs-queue { bottom: 338px; right: 10px; }.toast { bottom: 70px; }
 }
@@ -1330,7 +1335,7 @@ dialog.command-backdrop::backdrop { background: rgba(5,7,6,.72); }
   .shot-wall,.authority-wall { grid-template-columns: 1fr; }.sequence-metrics { display: grid; grid-template-columns: repeat(4,1fr); }.metric strong { font-size: var(--text-lg); }.metric { padding: 9px 6px; }
   .canvas-title em { display: none; }.toolbar-actions button { font-size: 0; }
   .sketch-workspace .shot-center { padding-bottom: 320px; }.sketch-workspace .shot-inspector { height: 320px; }.sketch-inspector .inspector-scroll { grid-template-columns: minmax(260px,1fr); }.sketch-inspector .route-section { grid-column: 1; grid-row: auto; }.sketch-inspector .prompt-brief, .sketch-inspector .prompt-helper { display: none; }.sketch-submit { grid-template-columns: 1fr 1fr; }.sketch-submit > p { grid-column: 1 / -1; }.sketch-submit button { padding-inline: 7px; font-size: var(--text-2xs); }.sketch-controls .control-group > span, .sketch-controls > button { font-size: 0; }.save-state { display: none; }.sketch-stage-meta span:last-child { display: none; }.route-modal { max-height: calc(100vh - 20px); }.route-backdrop { padding: 10px; }.manifest-grid { grid-template-columns: 1fr; }
-  .review-bottom { grid-template-columns: 1fr; }.continuity-panel { display: none; }.decision-panel { padding: 10px; }.decision-panel > div:first-child { display: none; }.decision-actions { width: 100%; min-width: 0; }
+  .review-header { grid-template-columns: minmax(0,1fr) auto; }.review-bottom { grid-template-columns: 1fr; }.continuity-panel { display: none; }.decision-panel { padding: 10px; }.decision-panel > div:first-child { display: none; }.decision-actions { width: 100%; min-width: 0; }
   .setup-drawer { width: 100%; }.setup-drawer > header, .integration-list { padding-left: 17px; padding-right: 17px; }.safety-banner, .pairing-card, .setup-codex { margin-left: 17px; margin-right: 17px; }
   .jobs-dock { min-width: 190px; max-width: calc(100vw - 20px); }.jobs-dock .job-progress { display: none; }.jobs-dock.active { grid-template-columns: 22px 1fr auto 16px; }
   .command-backdrop, dialog.command-backdrop[open] { padding: 8px; align-items: center; }.command-palette { max-height: calc(100vh - 16px); border-radius: 9px; }.command-palette > footer span:nth-child(2) { display: none; }
@@ -1650,8 +1655,6 @@ dialog.studio-dialog.edit-dialog.film-export-dialog[open] { grid-template-column
   .selected-draft-actions { margin-left: auto; overflow-x: auto; }
   .review-direction { grid-template-columns: minmax(0, 1fr); }
   .review-actions { justify-content: flex-end; }
-  .decision-actions.revision-actions { grid-template-columns: 1fr 1fr; }
-  .decision-actions.revision-actions .primary { grid-column: 1 / -1; }
 }
 
 /* ── Music library ────────────────────────────────────────────────────────
