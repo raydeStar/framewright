@@ -161,7 +161,7 @@ test('a first shot needs only a sentence and starts from an honest empty frame',
     // is a picture to start a video from.
     await expect(page.getByTestId('shot-workspace').getByTestId('empty-frame').first()).toBeVisible()
     await expect(page.getByTestId('shot-workspace').locator('.artwork:not(.artwork-empty)')).toHaveCount(0)
-    await expect(page.getByRole('region', { name: 'Video endpoints' })).toHaveCount(0)
+    await expect(page.getByRole('region', { name: 'Video frames' })).toHaveCount(0)
 
     // The empty frame itself says what to do next, and its main button does it.
     const first = page.getByTestId('first-picture')

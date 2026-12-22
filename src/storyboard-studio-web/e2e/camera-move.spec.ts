@@ -70,7 +70,7 @@ test('a camera move sets both video endpoints from one image without generating 
       // 25% travel crops each window to 80% of the 1280x720 source.
       expect([window.width, window.height]).toEqual([1024, 576])
     }
-    const strip = page.getByRole('region', { name: 'Video endpoints' })
+    const strip = page.getByRole('region', { name: 'Video frames' })
     await expect(strip.getByLabel('Shot Start Frame')).toHaveValue(start.id)
     await expect(strip.getByLabel('Shot Last Frame')).toHaveValue(last.id)
 
