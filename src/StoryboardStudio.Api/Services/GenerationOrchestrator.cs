@@ -277,6 +277,11 @@ public sealed class GenerationOrchestrator(
 
         var now = timeProvider.GetUtcNow();
         var nextAttempt = await db.Jobs.Where(x => x.ManifestId == manifest.Id).MaxAsync(x => (int?)x.Attempt, cancellationToken) ?? 0;
+        // The provider may still hold the request whose outcome is unknown.
+        // The new attempt reconnects to it, so a request the provider still has
+        // is collected, never duplicated; only an answer that it is gone or
+        // failed leaves the next Retry to render again.
+        var reconnectTo = ReconnectableRequest(failed, adapter);
         var retry = new JobRecord
         {
             Id = Guid.NewGuid(),
@@ -284,8 +289,8 @@ public sealed class GenerationOrchestrator(
             ShotCode = failed.ShotCode,
             Kind = failed.Kind,
             State = JobState.Queued.ToString(),
-            Progress = 0,
-            Phase = "Retry queued from the frozen packet",
+            Progress = reconnectTo is null ? 0 : 35,
+            Phase = reconnectTo is null ? "Retry queued from the frozen packet" : "Retry asks the provider about the earlier request first",
             Backend = descriptor.Name,
             CreatedAt = now,
             Attempt = nextAttempt + 1,
@@ -293,12 +298,13 @@ public sealed class GenerationOrchestrator(
             LastHeartbeatAt = now,
             ManifestId = manifest.Id,
             AdapterId = descriptor.Id,
-            IdempotencyKey = ShotIdempotencyKey(manifest.Id, descriptor.Id)
+            IdempotencyKey = ShotIdempotencyKey(manifest.Id, descriptor.Id),
+            ProviderRequestId = reconnectTo
         };
         db.Jobs.Add(retry);
         manifest.State = ManifestState.Dispatched.ToString();
-        manifest.ProviderCallMade = false;
-        AddAudit("GenerationRetried", "GenerationManifest", manifest.Id.ToString(), new { retry.Id, retry.Attempt, retry.RetryOfJobId, adapter = descriptor.Id });
+        manifest.ProviderCallMade = reconnectTo is not null;
+        AddAudit("GenerationRetried", "GenerationManifest", manifest.Id.ToString(), new { retry.Id, retry.Attempt, retry.RetryOfJobId, adapter = descriptor.Id, reconnectsTo = reconnectTo });
         ConsumeApproval(approval, retry, manifest);
         await db.SaveChangesAsync(cancellationToken);
         return RepositoryResult<JobSummary>.Ok(MapJob(retry));
@@ -593,7 +599,7 @@ public sealed class GenerationOrchestrator(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (GenerationDispatchException ex)
         {
-            await FailAsync(job, manifest, ex.Message, ex.ProviderCallMade, ex.ProviderRequestId, cancellationToken);
+            await FailAsync(job, manifest, ex.Message, ex.ProviderCallMade, ex.ProviderRequestId, cancellationToken, ex.OutcomeUnknown);
         }
         catch (Exception ex)
         {
@@ -1038,11 +1044,16 @@ public sealed class GenerationOrchestrator(
         return source[start..end].Trim();
     }
 
-    private async Task FailAsync(JobRecord job, GenerationManifestRecord? manifest, string error, bool providerCallMade, string? providerRequestId, CancellationToken cancellationToken)
+    private async Task FailAsync(JobRecord job, GenerationManifestRecord? manifest, string error, bool providerCallMade, string? providerRequestId, CancellationToken cancellationToken, bool outcomeUnknown = false)
     {
-        job.State = JobState.Failed.ToString(); job.Progress = 100; job.Phase = "Generation failed"; job.Error = error; job.Warning = null; job.ProviderRequestId = providerRequestId ?? job.ProviderRequestId; job.CompletedAt = timeProvider.GetUtcNow(); job.LastHeartbeatAt = job.CompletedAt;
+        job.State = JobState.Failed.ToString(); job.Progress = 100; job.Error = error; job.Warning = null; job.ProviderRequestId = providerRequestId ?? job.ProviderRequestId; job.CompletedAt = timeProvider.GetUtcNow(); job.LastHeartbeatAt = job.CompletedAt;
+        // The phase is read back by Retry, so it can ask about the request first.
+        job.Phase = outcomeUnknown && !string.IsNullOrWhiteSpace(job.ProviderRequestId) ? GenerationJobPhases.OutcomeUnknown : "Generation failed";
+        // A persisted provider id means the provider accepted this job's
+        // request. Whatever stops the job later cannot undo that call.
+        providerCallMade = providerCallMade || !string.IsNullOrWhiteSpace(job.ProviderRequestId);
         if (manifest is not null) { manifest.State = ManifestState.Failed.ToString(); manifest.ProviderCallMade = providerCallMade; }
-        AddAudit("GenerationFailed", manifest is null ? "Job" : "GenerationManifest", manifest?.Id.ToString() ?? job.Id.ToString(), new { job.Id, error, providerCallMade, providerRequestId });
+        AddAudit("GenerationFailed", manifest is null ? "Job" : "GenerationManifest", manifest?.Id.ToString() ?? job.Id.ToString(), new { job.Id, error, providerCallMade, providerRequestId = job.ProviderRequestId, outcomeUnknown });
         await db.SaveChangesAsync(cancellationToken);
     }
 
@@ -1096,6 +1107,16 @@ public sealed class GenerationOrchestrator(
 
     private static string ShotIdempotencyKey(Guid manifestId, string adapterId)
         => $"shot:{manifestId:N}:{adapterId.Trim().ToLowerInvariant()}";
+
+    /// <summary>The provider request a retry must ask about before rendering
+    /// again: one whose outcome is unknown, on an adapter that can reconnect.</summary>
+    internal static string? ReconnectableRequest(JobRecord failed, IGenerationAdapter adapter)
+        => failed.Phase == GenerationJobPhases.OutcomeUnknown
+            && failed.ProviderRequestId is { Length: > 0 } request
+            && adapter is IRecoverableGenerationAdapter resumable
+            && resumable.CanResume(request)
+                ? request
+                : null;
 
     private static void ApplyVideoEndpointIntent(ShotRecord shot, CandidateVersionRecord candidate, GenerationManifestRecord manifest)
     {

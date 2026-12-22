@@ -375,6 +375,54 @@ An actor with a clip binding can be given a performance from the scene's Motion 
   still asks the local ComfyUI read-only questions only on Review, Check again
   and Generate.
 
+## A ComfyUI job resumed while ComfyUI is still starting (2026-12-11)
+
+Job `7241dcc1` (Skychasers - Blockout to Frame) was Running with its ComfyUI
+prompt id saved when Framewright restarted ahead of ComfyUI. Both ComfyUI
+adapters checked `/queue` before looking at the saved prompt id, so the resumed
+job failed with "ComfyUI is not reachable … Nothing was submitted.", and the
+manifest recorded `ProviderCallMade = false`. Both statements were false, and
+the dock offered a Retry that would have sent the prompt a second time.
+
+**Decision: wait and reconnect, bounded; then an honest unknown outcome.**
+
+- A job holding a prompt id reconnects before any reachability check. Only a
+  fresh submission, which has sent nothing yet, can say "nothing was submitted".
+- When ComfyUI does not answer at all (still starting, or closed), the job keeps
+  asking for `Integrations:ComfyUi:ReconnectWaitSeconds` (default 300). Its
+  phase reads `Waiting for ComfyUI to answer`, and a job `Warning` names the
+  prompt and says it will not be sent again. The same applies when ComfyUI stops
+  answering partway through a render. Once ComfyUI answers, ordinary owned-ID
+  recovery runs: a finished prompt is collected from its history, a queued or
+  running one is waited for, and one in neither is reported lost after
+  `LostPromptGraceSeconds`.
+- If ComfyUI never answers, the job fails with the phase
+  `Outcome unknown: the provider did not answer` and an error that names the
+  prompt id. The prompt id is kept and `ProviderCallMade` stays true.
+- Retry of such a job (shot or library image) queues an attempt that carries the
+  same prompt id. It asks ComfyUI about that prompt first and collects it if
+  ComfyUI still has it. Only ComfyUI's answer that the prompt is gone or failed
+  leaves the next Retry to render again, from the same frozen packet.
+- Independently of the adapters, a failed shot job that holds a provider id
+  always records `ProviderCallMade = true`, whatever stopped it, for example
+  ComfyUI images being switched off before the restart.
+
+Why wait rather than fail at once: ComfyUI usually finishes starting after
+Framewright, and the prompt may still be queued or finished there; failing on
+the first refused connection discarded work that could be collected. Why the
+wait is bounded: the generation worker runs one job at a time, so an
+open-ended wait for a ComfyUI the artist closed on purpose would hold voice,
+music and model jobs behind it. Why Retry reconnects instead of refusing: the
+artist's way forward stays one button, and the button cannot pay for a render
+ComfyUI still holds.
+
+Not covered here (see the follow-ups in the hand-over note): Retry after a
+ComfyUI timeout ("did not return a … within N minutes") still sends a fresh
+prompt while the old one may be running; a resume stopped by the Production
+setup switch or by generation admission is recorded as a provider call but its
+Retry renders afresh; and a `/view` download that fails because ComfyUI
+vanished after the prompt finished is not yet marked as an unknown outcome.
+
 ## Follow blockout motion (2026-12-10), and its Max pass (2026-12-11)
 
 - **Follow the animated blockout take (experimental)** in Generate video
@@ -1204,7 +1252,7 @@ The local product is production-capable. External render routes have explicit, i
 - No adapter may clear or interrupt an existing ComfyUI queue.
 - No test makes a paid request or touches the active production render system.
 - Every provider launch now has a deterministic server preflight. It names the exact allowlisted workflow, declared capabilities, reference capacity, endpoint support, and delivery contract; a blocked preflight cannot mutate a provider queue.
-- Generation jobs persist attempts, heartbeats, provider prompt IDs, and retry lineage. A restart resumes an already-submitted ComfyUI prompt through `/history/{prompt_id}` rather than paying for or queuing it twice.
+- Generation jobs persist attempts, heartbeats, provider prompt IDs, and retry lineage. A restart resumes an already-submitted ComfyUI prompt through `/history/{prompt_id}` rather than paying for or queuing it twice, waiting up to `ReconnectWaitSeconds` for a ComfyUI that is still starting. A prompt whose fate stays unknown keeps its id and provider call on record, and its Retry asks ComfyUI about that prompt before rendering anything new.
 
 This is the correct production boundary: product state and contracts can be proven without silently commissioning external infrastructure.
 
