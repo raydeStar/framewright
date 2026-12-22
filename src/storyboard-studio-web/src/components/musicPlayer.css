@@ -23,7 +23,7 @@
 .record-sleeve button {position:absolute;bottom:10px;right:10px;border-radius:6px;background:#0f1215e8;color:#fff;padding:9px 11px;font-size:12px;border:1px solid #ffffff52}
 .record-sleeve button:hover {background:#172129}
 .record-info {min-width:0;overflow-wrap:anywhere}
-.record-info h1 {text-wrap:balance;font:500 clamp(25px,2.6vw,45px)/1.09 Georgia,serif;letter-spacing:-.035em;margin:8px 0 10px;color:var(--text)}
+.record-info h1 {text-wrap:balance;font: 600 clamp(25px,2.6vw,45px)/1.09 var(--font-display);letter-spacing:-.035em;margin:8px 0 10px;color:var(--text)}
 .record-meta,.record-times {display:flex;align-items:center;justify-content:space-between;gap:10px;font:12px/1.4 Consolas,monospace;color:var(--muted);margin:0}
 .record-info .record-meta,.record-meta b {color:var(--accent);text-transform:uppercase;font-weight:600;letter-spacing:.07em}
 .record-desc {font-size:15px;line-height:1.45;color:var(--muted);margin:0;text-wrap:pretty;white-space:pre-line}
@@ -58,7 +58,7 @@
 .record-lines button:hover,.record-roll button:hover {color:var(--text);background:var(--surface-2)}
 .record-lines button[aria-current=true] {color:var(--text);box-shadow:inset 3px 0 var(--accent);background:var(--accent-bg)}
 .record-lines button[aria-current=true] small,.record-meta a {color:var(--accent)}
-.record-lines .record-lyric {font:500 clamp(18px,1.7vw,27px)/1.25 Georgia,serif;padding-block:16px}
+.record-lines .record-lyric {font: 600 clamp(18px,1.7vw,27px)/1.25 var(--font-display);padding-block:16px}
 .record-lines .record-lyric[aria-current=true] {color:var(--accent-strong)}
 .record-lines .record-section {flex-direction:column;align-items:stretch;gap:6px;padding:16px;font-size:16px;line-height:1.5;text-wrap:pretty}
 .record-lines small {flex:none}
@@ -72,7 +72,7 @@
 .record-roll rect.sounding {fill:var(--text)}
 .record-roll path {stroke:var(--accent-strong);stroke-width:1.25}
 dialog.studio-dialog.record-picker[open] {display:block;margin:auto;height:auto;width:min(670px,95vw);max-height:90vh;overflow:auto;padding:22px;border-radius:10px;border:1px solid var(--line);background:var(--surface-1);color:var(--text)}
-.record-picker h2 {font:25px Georgia,serif;margin:0}
+.record-picker h2 {font:25px var(--font-display);margin:0}
 .record-picker p {color:var(--muted);font-size:14px}
 .record-picker input {width:100%;padding:11px;background:var(--surface-sunken);color:var(--text);border:1px solid var(--line);border-radius:6px}
 .record-picker section {display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;max-height:49vh;overflow:auto;margin:14px 0}
