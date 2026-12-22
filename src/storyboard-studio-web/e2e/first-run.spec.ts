@@ -162,6 +162,17 @@ test('a first shot needs only a sentence and starts from an honest empty frame',
     await expect(page.getByTestId('shot-workspace').getByTestId('empty-frame').first()).toBeVisible()
     await expect(page.getByTestId('shot-workspace').locator('.artwork:not(.artwork-empty)')).toHaveCount(0)
     await expect(page.getByRole('region', { name: 'Video endpoints' })).toHaveCount(0)
+
+    // The empty frame itself says what to do next, and its main button does it.
+    const first = page.getByTestId('first-picture')
+    await expect(first.getByRole('heading', { name: 'Give this shot its first picture' })).toBeVisible()
+    await expect(first.getByRole('button', { name: 'Set up image generation' })).toBeVisible()
+    // It steps aside for the note and pencil tools, which work on an empty frame too.
+    await page.getByRole('button', { name: 'Place comment' }).click()
+    await expect(first).toHaveCount(0)
+    await page.getByRole('button', { name: 'Select and pan' }).click()
+    await first.getByRole('button', { name: 'Sketch this shot' }).click()
+    await expect(page.locator('.sketch-workspace')).toBeVisible()
   } finally {
     await restoreProject(page, original.id, name)
   }

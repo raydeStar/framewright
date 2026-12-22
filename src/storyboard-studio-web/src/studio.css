@@ -395,6 +395,13 @@ h1, h2, h3, p { text-wrap: pretty; }
 .artwork-empty > span { display: grid; justify-items: center; gap: 6px; color: var(--quiet); }
 .artwork-empty > span svg { width: 26px; height: 26px; opacity: .7; }
 .artwork-empty > span small { font-size: var(--text-xs); }
+/* What to do about an empty shot, said where the picture will be. */
+.first-picture { position: absolute; inset: 0; z-index: 3; padding: 14px; display: grid; justify-items: center; align-content: safe center; gap: 10px; overflow-y: auto; text-align: center; }
+.first-picture h2 { margin: 0; color: var(--text); font: 600 var(--text-xl) var(--font-display); }
+.first-picture p { max-width: 46ch; margin: 0; color: var(--muted); font-size: var(--text-md); line-height: 1.5; }
+.first-picture > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin: 6px 0; }
+.first-picture small { color: var(--muted); font-size: var(--text-xs); }
+.shot-canvas:has(.first-picture) .artwork-empty > span { visibility: hidden; }
 .artwork-muted { filter: saturate(.62) contrast(.92); }
 
 /* Shot workspace */
@@ -630,6 +637,8 @@ h1, h2, h3, p { text-wrap: pretty; }
 .generation-panel button { min-width: 0; }
 .generation-action-stack { display: grid; gap: 7px; }
 .generation-action-stack > button { width: 100%; }
+/* The tablet sheet is wide and short: side by side, the approval button is in view with the rest. */
+@media (min-width: 561px) and (max-width: 860px) { .generation-action-stack { grid-template-columns: 1fr 1fr; } }
 .generation-setup-notice { margin-top: 10px; padding: 10px 11px; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px 9px; align-items: start; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--muted); }
 .generation-setup-notice.is-blocking { border-color: var(--amber-line); background: var(--amber-bg); }
 .generation-setup-notice > svg { margin-top: 1px; color: var(--amber); }
@@ -637,8 +646,6 @@ h1, h2, h3, p { text-wrap: pretty; }
 .generation-setup-notice strong { color: var(--text); font-size: var(--text-xs); }
 .generation-setup-notice small { color: var(--muted); font-size: var(--text-xs); line-height: 1.45; }
 .generation-setup-notice > button { grid-column: 2; justify-self: start; }
-/* The tablet sheet is wide and short: side by side, the approval button is in view with the rest. */
-@media (min-width: 561px) and (max-width: 860px) { .generation-action-stack { grid-template-columns: 1fr 1fr; } }
 /* Where the inspector is a short bottom sheet, the notice is one line so it
    never crowds out the controls above it; its full reason lives in setup. */
 @media (max-width: 860px) { .shot-inspector > .generation-panel { max-height: 150px; overflow-y: auto; overscroll-behavior: contain; } .generation-setup-notice { margin-top: 4px; padding: 6px 8px; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; } .generation-setup-notice small { display: none; } .generation-setup-notice > button { grid-column: auto; } }

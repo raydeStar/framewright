@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { Aperture, ArrowLeft, ArrowRight, AudioWaveform, BadgeCheck, Check, CircleAlert, Clapperboard, Cpu, Download, Film, ImagePlus, Layers3, Library, LoaderCircle, LockKeyhole, Maximize2, MessageCircle, Mic, Minimize2, Music2, Pause, PenLine, Play, Plus, Redo2, RotateCcw, Scan, Sparkles, Trash2, Undo2, Volume2, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { canvasToPngBlob } from '../canvasExport'
+import { SampleArtContext } from '../sampleArt'
 import { getSupersededJobIds } from '../jobState'
 import { laneTemplate, MIN_CLIP_SHARE, stackClips, type LaneStack } from '../timelineLanes'
 import { blockoutPairEndpoints, describeBlockoutPair } from '../sceneBlocking'
@@ -488,6 +489,9 @@ export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comm
   const blockedEngines = (['comfyui-fast-draft', 'codex-imagegen'] as const).filter(engineBlocked)
   const [sketchPurpose, setSketchPurpose] = useState<'Draft' | 'Final'>('Draft')
   const [candidates, setCandidates] = useState<CandidateVersionSummary[]>([])
+  // The sample's shots are drawn for it, so only an artist's own shot can be waiting for a first picture.
+  const sampleArt = useContext(SampleArtContext)
+  const awaitingFirstPicture = !sampleArt && !shot.currentAssetUrl && !candidates.some(candidate => candidate.assetUrl)
   const [videoOpen, setVideoOpen] = useState(false)
   useEffect(() => {
     if (videoLaunch?.shot !== shot.id) return
@@ -796,13 +800,24 @@ export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comm
       </div>
       <div className="canvas-stage">
         <ShotCanvas shot={shot} comments={displayedComments} references={studio.references} displayVersion={displayedVersion} readOnly={archivedPreview} tool={tool} placingReference={pinningReference} referenceDrop={draggingReference} onAddComment={(x, y) => { onAddComment(x, y, pinningReference); setPinningReference(undefined) }} onMoveComment={onMoveComment} onResolveComment={onResolveReferencePin} onMarkupReady={setMarkupReady} onMarkupGuideReady={rememberMarkupGuide} onCompositionGuideReady={rememberCompositionGuide} deliveryWidth={studio.project.deliveryWidth} deliveryHeight={studio.project.deliveryHeight} videoUrl={currentVideoUrl}
-          previewCandidate={preview} peeking={peeking} activeJob={activeJob} />
+          previewCandidate={preview} peeking={peeking} activeJob={activeJob}
+          firstPicture={awaitingFirstPicture ? <>
+            <h2>Give this shot its first picture</h2>
+            <p>{blockedEngines.length === 2
+              ? 'Sketch it yourself now, or set up image generation to have it drawn from your description.'
+              : 'Sketch it yourself, or use the Generate buttons to have it drawn from your description.'}</p>
+            <div>
+              <button type="button" className={blockedEngines.length === 2 ? 'primary' : 'secondary'} onClick={() => openSketch('Draft')}><PenLine size={17} />Sketch this shot</button>
+              {blockedEngines.length === 2 && <button type="button" className="secondary" onClick={onOpenSetup}><WandSparkles size={17} />Set up image generation</button>}
+            </div>
+            <small>Already have a picture? Add a new shot with it from the Board.</small>
+          </> : undefined} />
       </div>
       <VideoEndpointStrip shot={shot} candidates={candidates} busy={endpointBusy || generationBusy} error={endpointError} onChange={saveVideoEndpoints}
         onView={candidate => { setPreviewId(candidate.isCurrent ? undefined : candidate.id); setPeeking(false); setTool('select') }}
         onCreateLastFrame={() => setLastFrameOpen(true)} />
       <CandidateReviewBar
-        shot={shot} candidates={candidates} selectedId={previewId} onSelect={setPreviewId}
+        shot={shot} candidates={candidates} selectedId={previewId} onSelect={setPreviewId} awaitingFirstPicture={awaitingFirstPicture}
         onPeek={setPeeking} generationBusy={generationBusy}
         onRedirect={redirect} onDelete={requestDeleteCandidate} onPromote={promoteCandidate} onCompare={candidateId => onOpenReview(candidateId)} onComment={() => { setPinningReference(undefined); setTool('comment') }}
         busy={redirectBusy || candidateBusy} error={reviewError} onDismissError={() => setReviewError(undefined)} />
@@ -841,7 +856,7 @@ export function ShotWorkspace({ studio, shot, videoLaunch, onVideoConsumed, comm
           {draftWorkflow && ((!activeJob && shot.stage === 'Sketch') || activeJob?.adapterId === 'comfyui-fast-draft') && <div className={`workflow-badge ${activeJob ? 'running' : ''}`} title={draftWorkflow.summary}><Cpu size={15} /><span><small>Fast local workflow</small><strong>{draftWorkflow.name}</strong></span><em>{draftWorkflow.mode}</em></div>}
           {activeJob?.adapterId === 'codex-imagegen' && <div className="workflow-badge running" title="High-fidelity image generation through your Codex ChatGPT login"><Sparkles size={15} /><span><small>Precision image engine</small><strong>Codex ImageGen</strong></span><em>ChatGPT login</em></div>}
           {activeJob && <div className={`active-job-note${activeJob.warning ? ' has-warning' : ''}`} role="status">{activeJob.warning ? <CircleAlert size={14} /> : <LoaderCircle className="spin" size={14} />}{activeJob.phase}</div>}
-          {shot.stage === 'Sketch' && <p className="inspector-footnote">Generate from the description now, or add a sketch when composition needs tighter control.</p>}
+          {shot.stage === 'Sketch' && blockedEngines.length < 2 && <p className="inspector-footnote">Generate from the description now, or add a sketch when composition needs tighter control.</p>}
           {shot.stage === 'Sketch' ? <div className="generation-action-stack initial-draft-actions"><button className="primary" onClick={() => void generateInitialDraft('comfyui-fast-draft')} disabled={generationBusy || Boolean(quickGenerating) || engineBlocked('comfyui-fast-draft')}><WandSparkles size={18} />{quickGenerating === 'comfyui-fast-draft' ? 'Starting ComfyUI…' : 'Generate fast draft'}</button><button className="secondary" onClick={() => void generateInitialDraft('codex-imagegen')} disabled={generationBusy || Boolean(quickGenerating) || engineBlocked('codex-imagegen')}><Sparkles size={17} />{quickGenerating === 'codex-imagegen' ? 'Starting Codex ImageGen…' : 'Generate with Codex'}</button></div>
             : shot.stage === 'Video' && latestVideoTake ? <div className="video-take-actions"><div className="video-quality-status"><Film size={16} /><span><strong>{currentVideoQuality ?? 'Low'} quality take</strong><small>{currentVideoQuality === 'Max' ? shot.approval === 'Ratified' ? 'Immutable production video · approved' : 'Maximum production pass ready for approval' : 'Review motion, then promote this exact take or try another pass'}</small></span></div>{currentVideoQuality === 'Max' ? shot.approval === 'Ratified' ? <button className="primary" disabled><BadgeCheck size={18} />Max video approved</button> : <button className="primary" onClick={onRatify} disabled={generationBusy}><BadgeCheck size={18} />Approve max video</button> : <button className="primary" onClick={() => void promoteLatestVideo()} disabled={generationBusy || videoPromoting}><WandSparkles size={18} />{videoPromoting ? 'Promoting to max…' : `Promote ${currentVideoQuality ?? 'Low'} take to Max`}</button>}<button className="secondary" onClick={() => setVideoOpen(true)} disabled={generationBusy || videoPromoting}><Film size={17} />Generate another pass</button></div>
             : <div className="generation-action-stack">
@@ -898,8 +913,8 @@ export function MusicLibraryDialog({ jobs, framesPerSecond, onClose, onPlaced, o
  * The whole point is that giving an opinion costs one keystroke. Anything that
  * makes you navigate, wait, or re-find your place defeats it.
  */
-function CandidateReviewBar({ shot, candidates, selectedId, onSelect, onPeek, onRedirect, onDelete, onPromote, onCompare, onComment, busy, generationBusy, error, onDismissError }: {
-  shot: ShotSummary; candidates: CandidateVersionSummary[]; selectedId?: string
+function CandidateReviewBar({ shot, candidates, selectedId, awaitingFirstPicture, onSelect, onPeek, onRedirect, onDelete, onPromote, onCompare, onComment, busy, generationBusy, error, onDismissError }: {
+  shot: ShotSummary; candidates: CandidateVersionSummary[]; selectedId?: string; awaitingFirstPicture: boolean
   onSelect: (id: string | undefined) => void; onPeek: (peeking: boolean) => void
   onRedirect: (direction: string) => Promise<boolean>; onDelete: (id: string) => void; onPromote: (id: string) => void; onCompare: (id: string) => void; onComment: () => void
   busy: boolean; generationBusy: boolean; error?: string; onDismissError: () => void
@@ -971,7 +986,7 @@ function CandidateReviewBar({ shot, candidates, selectedId, onSelect, onPeek, on
       </div>
       <div className={`review-strip-meta ${selected && !selected.isCurrent ? 'has-decision' : ''}`}>
         {selected && <><strong>v{selected.version}</strong><small>{selected.isCurrent ? 'Live' : 'Superseded'} · {selected.stage}</small></>}
-        <kbd>←</kbd><kbd>→</kbd><span>flip</span><kbd>\</kbd><span>peek live</span>
+        {ordered.length > 1 && <><kbd>←</kbd><kbd>→</kbd><span>flip</span><kbd>\</kbd><span>peek live</span></>}
         {selected && !selected.isCurrent && <div className="selected-draft-actions"><button type="button" className="compare-selected" onClick={() => onCompare(selected.id)} disabled={busy || generationBusy}><Layers3 size={14} />Compare to latest</button><button type="button" className="promote-selected" onClick={() => onPromote(selected.id)} disabled={busy || generationBusy || !selected.assetId}><BadgeCheck size={14} />Promote draft</button><button type="button" className="delete-selected" onClick={() => onDelete(selected.id)} disabled={busy || generationBusy || selected.approval === 'Ratified'} title={selected.approval === 'Ratified' ? 'Approved history cannot be deleted' : `Delete draft v${selected.version}`}><Trash2 size={14} />Delete draft</button></div>}
       </div>
     </div>
@@ -980,7 +995,7 @@ function CandidateReviewBar({ shot, candidates, selectedId, onSelect, onPeek, on
       <label htmlFor="redirect-input" className="sr-only">What should change?</label>
       <textarea
         id="redirect-input" ref={input} rows={1} value={direction} disabled={busy || generationBusy || reviewingArchived}
-        placeholder={reviewingArchived ? 'Promote this draft to make changes' : generationBusy ? 'A render is already running…' : 'Describe one change, then apply it to generate the next revision — press N'}
+        placeholder={reviewingArchived ? 'Promote this draft to make changes' : generationBusy ? 'A render is already running…' : awaitingFirstPicture ? 'Once this shot has a sketch or a picture, describe changes to it here' : 'Describe one change, then apply it to generate the next revision — press N'}
         onChange={event => setDirection(event.target.value)}
         onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send() } }} />
       <div className="review-actions">
@@ -1041,8 +1056,8 @@ function CandidateArtwork({ candidate, fallbackVariant, muted = false }: { candi
 
 /**
  * Says, next to the buttons it affects, which image engines cannot run and
- * where to fix that. Sketching and dropping in an image never need an engine,
- * so the artist is told those remain open.
+ * where to fix that. Sketching, and starting a shot from a picture, never need
+ * an engine, so the artist is told those remain open.
  */
 function GenerationSetupNotice({ engines, blocked, onOpenSetup }: { engines: GenerationAdapterSummary[]; blocked: readonly string[]; onOpenSetup: () => void }) {
   if (blocked.length === 0) return null
@@ -1053,7 +1068,7 @@ function GenerationSetupNotice({ engines, blocked, onOpenSetup }: { engines: Gen
     <CircleAlert size={16} />
     <span>
       <strong>{all ? 'No image generator is set up yet' : `${names[0]} isn't set up yet`}</strong>
-      <small>{all ? 'You can still sketch this shot, or drop in an image you already have.' : reason}</small>
+      <small>{all ? 'You can still sketch this shot. To use a picture you already have, add a new shot with it from the Board.' : reason}</small>
     </span>
     <button type="button" className="secondary compact" onClick={onOpenSetup}>Set up image generation</button>
   </div>
@@ -1763,7 +1778,7 @@ function videoProxyCanvas(deliveryWidth: number, deliveryHeight: number, quality
 }
 
 
-function ShotCanvas({ shot, comments, references, displayVersion, readOnly, tool, placingReference, referenceDrop, onAddComment, onMoveComment, onResolveComment, onMarkupReady, onMarkupGuideReady, onCompositionGuideReady, deliveryWidth, deliveryHeight, videoUrl, previewCandidate, peeking = false, activeJob }: { shot: ShotSummary; comments: CommentSummary[]; references: ReferenceSummary[]; displayVersion: number; readOnly: boolean; tool: 'select' | 'draw' | 'comment'; placingReference?: ReferenceSummary; referenceDrop?: ReferenceSummary; onAddComment: (x: number, y: number) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveComment: (id: string) => void; onMarkupReady: (ready: boolean) => void; onMarkupGuideReady: (guide?: { revision: number; exportAsset: () => Promise<string> }) => void; onCompositionGuideReady: (guide?: { exportAsset: () => Promise<string> }) => void; deliveryWidth: number; deliveryHeight: number; videoUrl?: string; previewCandidate?: CandidateVersionSummary; peeking?: boolean; activeJob?: JobSummary }) {
+function ShotCanvas({ shot, comments, references, displayVersion, readOnly, tool, placingReference, referenceDrop, onAddComment, onMoveComment, onResolveComment, onMarkupReady, onMarkupGuideReady, onCompositionGuideReady, deliveryWidth, deliveryHeight, videoUrl, previewCandidate, peeking = false, activeJob, firstPicture }: { shot: ShotSummary; comments: CommentSummary[]; references: ReferenceSummary[]; displayVersion: number; readOnly: boolean; tool: 'select' | 'draw' | 'comment'; placingReference?: ReferenceSummary; referenceDrop?: ReferenceSummary; onAddComment: (x: number, y: number) => void; onMoveComment: (id: string, x: number, y: number) => Promise<void>; onResolveComment: (id: string) => void; onMarkupReady: (ready: boolean) => void; onMarkupGuideReady: (guide?: { revision: number; exportAsset: () => Promise<string> }) => void; onCompositionGuideReady: (guide?: { exportAsset: () => Promise<string> }) => void; deliveryWidth: number; deliveryHeight: number; videoUrl?: string; previewCandidate?: CandidateVersionSummary; peeking?: boolean; activeJob?: JobSummary; firstPicture?: React.ReactNode }) {
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [activeComment, setActiveComment] = useState<string>()
@@ -1929,6 +1944,8 @@ function ShotCanvas({ shot, comments, references, displayVersion, readOnly, tool
       : videoUrl && shot.stage === 'Video'
         ? <video className="shot-video" src={videoUrl} controls playsInline aria-label={`${shot.code} current video version ${shot.version}`} />
         : <ShotArtwork shot={shot} label={`${shot.code} current ${shot.stage} version ${shot.version}`} />}
+    {/* Only while the pointer tool is chosen: a pin or a pencil stroke may still go anywhere on the frame. */}
+    {firstPicture && !activeJob && !previewCandidate && tool === 'select' && comments.length === 0 && <div className="first-picture" data-testid="first-picture">{firstPicture}</div>}
     {activeJob && <div className={`frame-generation-state${activeJob.warning ? ' has-warning' : ''}`} role="status" aria-live="polite" data-testid="frame-generation-state">
       <div className="generation-orbit">{activeJob.warning ? <CircleAlert /> : <><LoaderCircle className="spin" /><Sparkles /></>}</div>
       <p className="eyebrow">{activeJob.backend}</p><h2>{activeJob.warning ? 'The render has stopped moving' : activeJob.kind === 'Final still' ? 'Building the production frame' : activeJob.kind === 'Video' ? 'Rendering motion' : 'Generating a new draft'}</h2>
