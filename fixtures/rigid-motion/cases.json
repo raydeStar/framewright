@@ -28,7 +28,8 @@
         "fromRadians": 0,
         "toRadians": 1.5708,
         "seconds": 2,
-        "pingPong": false
+        "pingPong": false,
+        "motionVersion": 2
       },
       "time": 2,
       "expected": {
@@ -72,7 +73,8 @@
         "fromRadians": 0,
         "toRadians": 1.5708,
         "seconds": 2,
-        "pingPong": false
+        "pingPong": false,
+        "motionVersion": 2
       },
       "time": 2,
       "expected": {
@@ -116,7 +118,8 @@
         "fromRadians": 0,
         "toRadians": 1.5708,
         "seconds": 2,
-        "pingPong": false
+        "pingPong": false,
+        "motionVersion": 2
       },
       "time": 1,
       "expected": {
@@ -160,7 +163,8 @@
         "fromRadians": 0,
         "toRadians": 1.5708,
         "seconds": 2,
-        "pingPong": false
+        "pingPong": false,
+        "motionVersion": 2
       },
       "time": 2,
       "expected": {
@@ -204,7 +208,8 @@
         "fromRadians": -0.5,
         "toRadians": 1.2,
         "seconds": 3,
-        "pingPong": true
+        "pingPong": true,
+        "motionVersion": 2
       },
       "time": 0.7,
       "expected": {
@@ -248,7 +253,8 @@
         "fromRadians": -0.6,
         "toRadians": 0.6,
         "seconds": 3,
-        "pingPong": true
+        "pingPong": true,
+        "motionVersion": 2
       },
       "time": 1.5,
       "expected": {
@@ -292,7 +298,8 @@
         "fromRadians": 0,
         "toRadians": 1.2,
         "seconds": 2,
-        "pingPong": false
+        "pingPong": false,
+        "motionVersion": 2
       },
       "time": 2,
       "expected": {
@@ -336,7 +343,8 @@
         "fromRadians": 0,
         "toRadians": 1,
         "seconds": 1,
-        "pingPong": false
+        "pingPong": false,
+        "motionVersion": 2
       },
       "time": 1,
       "expected": {

@@ -273,6 +273,9 @@ public sealed class PortableProjectImportService(
             row.SceneId = Required(sceneIds, row.SceneId, "scene"); row.AssetId = Optional(assetIds, row.AssetId, "model asset");
             row.ClipAssetId = Optional(assetIds, row.ClipAssetId, "clip asset"); row.SourcePlanId = Optional(planIds, row.SourcePlanId, "blockout plan");
             row.PlaceholderImageAssetId = Optional(assetIds, row.PlaceholderImageAssetId, "card image");
+            // A package made before a hinge was the object's own gets the same
+            // conversion a saved scene did, so it swings here as it did there.
+            SceneService.AdoptOwnHinge(row);
         }
         foreach (var row in package.SceneAnnotations)
         {

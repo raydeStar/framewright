@@ -1,6 +1,16 @@
 import type { SceneRigidMotionSummary } from './types'
 
 /**
+ * The rules a swing plays under, as RigidMotionSampler.cs has them:
+ * - 1, saved before the hinge was the object's own: the pivot is an offset
+ *   along the scene's axes, and the angle is added to one saved turn. A motion
+ *   that names no version is one of these.
+ * - 2, the object's own hinge. Every new swing gets it.
+ */
+export const legacyRigidMotionVersion = 1
+export const currentRigidMotionVersion = 2
+
+/**
  * Where a rigid part is drawn at one playhead, given where the artist placed
  * it. The pivot and the axis are the object's own: the pivot is a point in its
  * local space, before its scale, and the axis is one of its own X, Y, or Z. So
@@ -17,6 +27,13 @@ export function rigidMotionAt(motion: SceneRigidMotionSummary, position: readonl
   const eased = motion.pingPong ? (ratio <= 0.5 ? ratio * 2 : (1 - ratio) * 2) : ratio
   const angle = motion.fromRadians + (motion.toRadians - motion.fromRadians) * eased
   const index = motion.axis === 'X' ? 0 : motion.axis === 'Y' ? 1 : 2
+  const naive = [rotation[0], rotation[1], rotation[2]]
+  naive[index] += angle
+
+  if ((motion.motionVersion ?? legacyRigidMotionVersion) < currentRigidMotionVersion) {
+    const swung = apply(axisTurn(index, angle), motion.pivot)
+    return { angle, position: position.map((value, axis) => value + motion.pivot[axis] - swung[axis]), rotation: naive }
+  }
 
   const placed = eulerMatrix(rotation)
   const swing = axisTurn(index, angle)
@@ -28,8 +45,6 @@ export function rigidMotionAt(motion: SceneRigidMotionSummary, position: readonl
   const swungHinge = apply(swing, hinge)
   const offset = apply(placed, [hinge[0] - swungHinge[0], hinge[1] - swungHinge[1], hinge[2] - swungHinge[2]])
 
-  const naive = [rotation[0], rotation[1], rotation[2]]
-  naive[index] += angle
   return {
     angle,
     position: [position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]],

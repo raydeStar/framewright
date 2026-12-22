@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace StoryboardStudio.Api.Services;
 
 /// <summary>
@@ -11,6 +13,14 @@ namespace StoryboardStudio.Api.Services;
 /// Like every other sampler here, this is pure arithmetic: it stores nothing,
 /// and a static prop with no declared motion is never touched by it.
 ///
+/// A motion says which rules it plays under:
+/// - 1, saved before the hinge was the object's own: the pivot is an offset
+///   along the scene's axes that neither turns nor scales with the object, and
+///   the swing adds its angle to one of the object's saved turns. Finished
+///   stills, and the scenes no own hinge can reproduce, keep these rules so
+///   they play exactly as they were drawn.
+/// - 2, the object's own hinge, as above. Everything new gets it.
+///
 /// The viewport's rigidMotion.ts is the same arithmetic, step for step, and
 /// fixtures/rigid-motion/cases.json holds both sides to the same numbers.
 /// </summary>
@@ -19,7 +29,11 @@ public static class RigidMotionSampler
     public const double MaxSeconds = 600;
     public static readonly string[] Axes = ["X", "Y", "Z"];
 
-    public sealed record Motion(double[] Pivot, string Axis, double FromRadians, double ToRadians, double Seconds, bool PingPong);
+    /// <summary>The rules of a motion saved before the hinge was the object's own, or with no version at all.</summary>
+    public const int LegacyVersion = 1;
+    public const int CurrentVersion = 2;
+
+    public sealed record Motion(double[] Pivot, string Axis, double FromRadians, double ToRadians, double Seconds, bool PingPong, int Version);
 
     public sealed record SampleResult(bool Ok, string? Error, double[] Position, double[] Rotation, double Angle);
 
@@ -41,6 +55,7 @@ public static class RigidMotionSampler
         if (motion.PingPong) ratio = ratio <= 0.5 ? ratio * 2 : (1 - ratio) * 2;
         var angle = motion.FromRadians + (motion.ToRadians - motion.FromRadians) * ratio;
         var index = motion.Axis switch { "X" => 0, "Y" => 1, _ => 2 };
+        if (motion.Version < CurrentVersion) return SampleLegacy(motion, position, rotation, index, angle);
 
         var placed = EulerMatrix(rotation);
         var swing = AxisTurn(index, angle);
@@ -60,6 +75,69 @@ public static class RigidMotionSampler
         var turned = NearestEuler(Multiply(placed, swing), naive);
 
         return new SampleResult(true, null, Round(moved), Round(turned), Math.Round(angle, 4));
+    }
+
+    /// <summary>
+    /// The first version's arithmetic, kept to the letter, single precision and
+    /// all: a finished still is described in words worked out from these numbers.
+    /// </summary>
+    private static SampleResult SampleLegacy(Motion motion, double[] position, double[] rotation, int index, double angle)
+    {
+        var axis = index switch { 0 => Vector3.UnitX, 1 => Vector3.UnitY, _ => Vector3.UnitZ };
+        var turn = Matrix4x4.CreateFromAxisAngle(axis, (float)angle);
+        var pivot = new Vector3((float)motion.Pivot[0], (float)motion.Pivot[1], (float)motion.Pivot[2]);
+        var correction = pivot - Vector3.Transform(pivot, turn);
+
+        var placed = new Vector3((float)position[0], (float)position[1], (float)position[2]) + correction;
+        if (!float.IsFinite(placed.X) || !float.IsFinite(placed.Y) || !float.IsFinite(placed.Z))
+            return new SampleResult(false, "This motion puts the object somewhere that is not a finite position.", [], [], 0);
+
+        double[] turned = [rotation[0], rotation[1], rotation[2]];
+        turned[index] += angle;
+        return new SampleResult(true, null,
+            [Math.Round(placed.X, 4), Math.Round(placed.Y, 4), Math.Round(placed.Z, 4)],
+            [Math.Round(turned[0], 4), Math.Round(turned[1], 4), Math.Round(turned[2], 4)],
+            Math.Round(angle, 4));
+    }
+
+    /// <summary>
+    /// The pivot that makes a first-version motion swing just as it does now
+    /// when read as the object's own hinge, or null when there is none.
+    ///
+    /// Carrying the old scene-axes offset back through the object's turn and
+    /// scale names the same point, and it is the whole answer when the object is
+    /// turned only about its swing axis. On an object tilted off that axis the
+    /// old motion usually turned about no fixed line of its own, so no pivot
+    /// reproduces it. Rather than reason about which is which, the two motions
+    /// are compared through the whole swing, and a pivot is offered only when
+    /// neither the place nor the turns differ past the last reported digit.
+    /// </summary>
+    public static double[]? OwnHinge(Motion legacy, double[] position, double[] rotation, double[] scale)
+    {
+        if (Validate(legacy) is not null || rotation is not { Length: 3 } || scale is not { Length: 3 }) return null;
+        var m = EulerMatrix(rotation);
+        var back = Apply([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]], legacy.Pivot);
+        // To the micrometre, so the pivot fields show a number a person can read.
+        double[] own = [.. back.Select((value, index) => Math.Round(value / scale[index], 6) + 0)];
+        // The saved numbers come first: an unturned door's hinge should not be rewritten.
+        return ((double[][])[legacy.Pivot, own]).FirstOrDefault(pivot =>
+            SwingsAlike(legacy, legacy with { Pivot = pivot, Version = CurrentVersion }, position, rotation, scale));
+    }
+
+    private static bool SwingsAlike(Motion legacy, Motion current, double[] position, double[] rotation, double[] scale)
+    {
+        const int steps = 32;
+        for (var step = 0; step <= steps; step++)
+        {
+            var time = legacy.Seconds * step / steps;
+            var before = Sample(legacy, position, rotation, scale, time);
+            var after = Sample(current, position, rotation, scale, time);
+            if (!before.Ok || !after.Ok) return false;
+            for (var axis = 0; axis < 3; axis++)
+                if (Math.Abs(before.Position[axis] - after.Position[axis]) > 0.00015
+                    || Math.Abs(before.Rotation[axis] - after.Rotation[axis]) > 0.00015) return false;
+        }
+        return true;
     }
 
     public static string? Validate(Motion motion)

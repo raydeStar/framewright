@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Box, Check, Copy, Image, LoaderCircle, Maximize2, MessageCirclePlus, Minimize2, Pause, Play, Plus, Save, Trash2, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { clipDefaults } from '../sceneMotion'
+import { currentRigidMotionVersion, legacyRigidMotionVersion } from '../rigidMotion'
 import SceneLightingControls from './SceneLightingControls'
 import ScenePerformancePanel, { type PerformanceDraft } from './ScenePerformancePanel'
 import MotionCandidatePanel from './MotionCandidatePanel'
@@ -415,6 +416,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
   }, [proposalSignal, scene, loadDirection])
 
   const selected = useMemo(() => scene?.instances.find(item => item.id === selectedId), [scene, selectedId])
+  const legacySwing = !!selected?.motion && (selected.motion.motionVersion ?? legacyRigidMotionVersion) < currentRigidMotionVersion
   const savedActor = savedScene?.id === scene?.id ? savedScene?.instances.find(item => item.id === selectedId) : undefined
   const reference = useMemo(() => references.find(asset => asset.id === referenceId), [references, referenceId])
   // Revisions of one picture share its name, so a picture in a stack says
@@ -560,7 +562,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
     editInstance(selected.id, instance => ({
       ...instance,
       clip: null,
-      motion: { pivot: [0, 0, 0], axis: 'Y', fromRadians: 0, toRadians: 1.5708, seconds: 2, pingPong: false },
+      motion: { pivot: [0, 0, 0], axis: 'Y', fromRadians: 0, toRadians: 1.5708, seconds: 2, pingPong: false, motionVersion: currentRigidMotionVersion },
     }))
   }
 
@@ -1012,7 +1014,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
                   ? <button type="button" data-testid="scene-add-motion" onClick={bindMotion}>Turn about a pivot</button>
                   : <div data-testid="scene-motion-track">
                       <div className="scene-vector">
-                        <span>Pivot (metres, in this object's own space)</span>
+                        <span>{legacySwing ? 'Pivot (metres, along the scene\'s axes)' : 'Pivot (metres, in this object\'s own space)'}</span>
                         <div>
                           {axes.map((axis, index) => <label key={axis}>{axis}
                             <input type="number" step={0.1} aria-label={`pivot ${axis}`} value={selected.motion!.pivot[index]}
@@ -1037,6 +1039,10 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
                       </div>
                       <label className="scene-check"><input type="checkbox" checked={selected.motion!.pingPong}
                         onChange={event => editMotion({ pingPong: event.target.checked })} />Swing back again</label>
+                      {legacySwing && <p className="model-note" data-testid="scene-motion-legacy">
+                        Saved before a hinge belonged to its object, so it swings exactly as it was drawn: the pivot does not turn or stretch with the object. Changing over can move the swing; nothing is kept until you save.{' '}
+                        <button type="button" onClick={() => editMotion({ motionVersion: currentRigidMotionVersion })}>Use the object's own hinge</button>
+                      </p>}
                       <button type="button" onClick={() => editInstance(selected.id, instance => ({ ...instance, motion: null }))}>Clear motion</button>
                     </div>}
                 <p className="model-note">A rigid part needs no skeleton. The pivot is the one point the swing leaves where it is.</p>

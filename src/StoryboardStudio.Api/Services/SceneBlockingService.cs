@@ -101,14 +101,16 @@ public sealed class SceneBlockingService(StudioDbContext db, AssetStore assets)
     /// <summary>
     /// An object as a still at <paramref name="time"/> shows it. One turning on
     /// a pivot is placed where its motion has it then, holding its end pose
-    /// once the motion is over, exactly as the viewport draws it. Anything else
-    /// is returned as saved.
+    /// once the motion is over, exactly as the viewport draws it. A still frozen
+    /// before a hinge was the object's own names no motion version, and is read
+    /// under the rules it was drawn with. Anything else is returned as saved.
     /// </summary>
     internal static SceneInstanceSummary AtTime(SceneInstanceSummary instance, double time)
     {
         if (instance.Motion is not { } motion) return instance;
         var sampled = RigidMotionSampler.Sample(
-            new RigidMotionSampler.Motion(motion.Pivot, motion.Axis, motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong),
+            new RigidMotionSampler.Motion(motion.Pivot, motion.Axis, motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong,
+                motion.MotionVersion ?? RigidMotionSampler.LegacyVersion),
             instance.Position, instance.Rotation, instance.Scale, Math.Clamp(time, 0, motion.Seconds));
         return sampled.Ok ? instance with { Position = sampled.Position, Rotation = sampled.Rotation } : instance;
     }

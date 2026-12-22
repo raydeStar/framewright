@@ -245,6 +245,10 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             record.MotionTo = instance.Motion?.ToRadians ?? 0;
             record.MotionSeconds = instance.Motion?.Seconds ?? 0;
             record.MotionPingPong = instance.Motion?.PingPong ?? false;
+            // A swing that names no version came from a page opened before there
+            // were any, which draws every swing, new or old, by the first rules.
+            record.MotionVersion = instance.Motion is null ? RigidMotionSampler.CurrentVersion
+                : instance.Motion.MotionVersion ?? RigidMotionSampler.LegacyVersion;
             record.UpdatedAt = now;
             kept.Add(record.Id);
         }
@@ -402,8 +406,28 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
         row.MotionAxis is { } axis
             ? new SceneRigidMotionSummary(
                 [row.MotionPivotX, row.MotionPivotY, row.MotionPivotZ],
-                axis, row.MotionFrom, row.MotionTo, row.MotionSeconds, row.MotionPingPong)
+                axis, row.MotionFrom, row.MotionTo, row.MotionSeconds, row.MotionPingPong, row.MotionVersion)
             : null;
+
+    /// <summary>
+    /// Moves a swing saved before the hinge was the object's own onto its own
+    /// hinge, when a pivot exists that plays it just as before. One with no such
+    /// pivot is left alone and keeps the rules it was saved under. Used once on
+    /// each saved scene and on each project package made before this.
+    /// </summary>
+    internal static bool AdoptOwnHinge(SceneInstanceRecord row)
+    {
+        if (row.MotionAxis is not { } axis || row.MotionVersion != RigidMotionSampler.LegacyVersion) return false;
+        if (RigidMotionSampler.OwnHinge(
+                new RigidMotionSampler.Motion([row.MotionPivotX, row.MotionPivotY, row.MotionPivotZ],
+                    axis, row.MotionFrom, row.MotionTo, row.MotionSeconds, row.MotionPingPong, row.MotionVersion),
+                [row.PositionX, row.PositionY, row.PositionZ],
+                [row.RotationX, row.RotationY, row.RotationZ],
+                [row.ScaleX, row.ScaleY, row.ScaleZ]) is not { } pivot) return false;
+        (row.MotionPivotX, row.MotionPivotY, row.MotionPivotZ) = (pivot[0], pivot[1], pivot[2]);
+        row.MotionVersion = RigidMotionSampler.CurrentVersion;
+        return true;
+    }
 
     /// <summary>
     /// A clip may only be bound to an object whose rig it actually fits. The
@@ -551,8 +575,11 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
         if (instance.Motion is { } motion)
         {
             if (instance.Clip is not null) return "An object plays a clip or turns about a pivot, not both at once.";
+            if (motion.MotionVersion is not (null or RigidMotionSampler.LegacyVersion or RigidMotionSampler.CurrentVersion))
+                return "A pivot's motion version must be 1, along the scene's axes, or 2, the object's own hinge.";
             if (RigidMotionSampler.Validate(new RigidMotionSampler.Motion(
-                motion.Pivot, motion.Axis ?? "", motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong)) is { } motionError)
+                motion.Pivot, motion.Axis ?? "", motion.FromRadians, motion.ToRadians, motion.Seconds, motion.PingPong,
+                RigidMotionSampler.CurrentVersion)) is { } motionError)
                 return motionError;
         }
         if (instance.Position is not { Length: 3 } || instance.Rotation is not { Length: 3 } || instance.Scale is not { Length: 3 })

@@ -67,7 +67,7 @@ public sealed class SceneMotionService(Persistence.StudioDbContext db, AssetStor
         {
             var motion = new RigidMotionSampler.Motion(
                 [instance.MotionPivotX, instance.MotionPivotY, instance.MotionPivotZ],
-                axis, instance.MotionFrom, instance.MotionTo, instance.MotionSeconds, instance.MotionPingPong);
+                axis, instance.MotionFrom, instance.MotionTo, instance.MotionSeconds, instance.MotionPingPong, instance.MotionVersion);
             // The scene holds a finished turn at its end pose, as the viewport draws it.
             var at = mode == SceneMotion.Mode.Scene && double.IsFinite(time) && time >= 0 ? Math.Min(time, instance.MotionSeconds) : time;
             var swung = RigidMotionSampler.Sample(motion, position, rotation, scale, at);

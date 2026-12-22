@@ -1,5 +1,38 @@
 # Framewright implementation handoff
 
+## A turned part swings on its own hinge, and saved swings stay as they were (2026-12-22)
+
+- **Defect.** A rigid part's pivot is entered in the object's own space, but the
+  viewport and the service both read it along the scene's axes, so a turned or
+  stretched door swung about a point off its face.
+- **Rule.** `RigidMotionSampler.cs` and `rigidMotion.ts` read the pivot and the
+  axis as the object's own (`motionVersion` 2). The viewport, the motion sample
+  and evaluation, and a still's blocking contract all use it.
+- **Saved scenes.** Migration `20261222-rigid-part-own-hinge-v39`, with a
+  pre-migration backup, adds `SceneInstances.MotionVersion` (existing rows 1) and
+  carries each swing over with `RigidMotionSampler.OwnHinge`: the pivot turned and
+  scaled back into the object's space, kept only if both versions agree at 33 times
+  through the swing. That is the usual result for an object turned only about its
+  swing axis, stretched or not. A swing with no such pivot, on an object tilted off that
+  axis, stays version 1 and keeps the old arithmetic. Scene versions are not raised,
+  because an approved still can only be rendered while its scene's version matches.
+- **Packages.** An import runs the same conversion. The package schema is unchanged.
+- **Finished stills.** `SceneShotBindings.SnapshotJson` is never rewritten. A frozen
+  swing with no version is version 1, so its blocking words do not change.
+- **Editing.** The Motion inspector labels a version 1 pivot as along the scene's
+  axes and offers **Use the object's own hinge**, which can move the swing and is
+  kept only by a save. A save that omits the version is version 1, since it comes
+  from a page opened before the upgrade, which draws every swing that way.
+- **Proof.** `RigidHingeUpgradeTests` (old-schema upgrade, package import, save rules,
+  a still of a turned and stretched door) and `RigidMotionPivotTests`, against numbers
+  and words recorded from the build before the change; `rigidMotion.test.ts`; and two
+  journeys in `scenes.spec.ts` on desktop and iPad.
+- **Limits.** A package made by this version and opened in an older Framewright plays
+  a turned or scaled object's swing under the old reading. A page left open across the
+  upgrade does the same if it reads a converted scene again before it is reloaded, so
+  a still rendered from it then would show the swing in the wrong place. The service
+  cannot tell such a page from a new one; reloading is the cure.
+
 ## 3D views come back after a graphics reset (2026-12-19)
 
 - **Why.** A driver update, a driver reset or WebKit evicting an old context

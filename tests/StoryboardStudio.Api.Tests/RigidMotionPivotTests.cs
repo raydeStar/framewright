@@ -15,7 +15,7 @@ public sealed class RigidMotionPivotTests
     public void APivotOnATurnedObjectStaysAtTheObjectsOwnPoint()
     {
         // Turned a quarter about Y, hinged one metre along its own X.
-        var motion = new RigidMotionSampler.Motion([1, 0, 0], "Y", 0, Math.PI / 2, 2, false);
+        var motion = new RigidMotionSampler.Motion([1, 0, 0], "Y", 0, Math.PI / 2, 2, false, RigidMotionSampler.CurrentVersion);
         double[] position = [0, 0, 0], rotation = [0, Math.PI / 2, 0], scale = [1, 1, 1];
         foreach (var time in (double[])[0, 0.5, 1, 2])
         {
@@ -74,7 +74,7 @@ public sealed class RigidMotionPivotTests
         // Before the pivot was read in the object's own space it was an offset
         // in scene axes. With no turn and no scale the two readings are the
         // same point, so these motions are unchanged.
-        var motion = new RigidMotionSampler.Motion([-1, 0.5, 0.25], "Z", 0.2, 1.4, 3, true);
+        var motion = new RigidMotionSampler.Motion([-1, 0.5, 0.25], "Z", 0.2, 1.4, 3, true, RigidMotionSampler.CurrentVersion);
         var sampled = RigidMotionSampler.Sample(motion, [4, 1, -2], [0, 0, 0], [1, 1, 1], 1.2);
         var angle = 0.2 + 1.2 * 0.8;
         double[] before =
@@ -87,30 +87,104 @@ public sealed class RigidMotionPivotTests
         AssertNear([0, 0, angle], sampled.Rotation);
     }
 
+    /// <summary>
+    /// A finished still names no version, and is described from these numbers.
+    /// They were recorded from the arithmetic that drew it, so they are held
+    /// exactly, not nearly.
+    /// </summary>
+    [Fact]
+    public void ASwingSavedBeforeItsHingeWasItsOwnPlaysExactlyAsItWasDrawn()
+    {
+        foreach (var item in LegacyCases())
+            foreach (var (time, position, rotation, angle) in item.Samples)
+            {
+                var sampled = RigidMotionSampler.Sample(item.Motion, item.Position, item.Rotation, item.Scale, time);
+                Assert.True(sampled.Ok, $"{item.Name}: {sampled.Error}");
+                Assert.True(position.SequenceEqual(sampled.Position), $"{item.Name} at {time} s: position [{string.Join(", ", sampled.Position)}]");
+                Assert.True(rotation.SequenceEqual(sampled.Rotation), $"{item.Name} at {time} s: rotation [{string.Join(", ", sampled.Rotation)}]");
+                Assert.Equal(angle, sampled.Angle);
+            }
+    }
+
+    [Fact]
+    public void AnOldSwingMovesToItsOwnHingeOnlyWhereThatPlaysTheSameSwing()
+    {
+        foreach (var item in LegacyCases())
+        {
+            var own = RigidMotionSampler.OwnHinge(item.Motion, item.Position, item.Rotation, item.Scale);
+            if (item.OwnHinge is null)
+            {
+                Assert.True(own is null, $"{item.Name}: no pivot plays this, but [{string.Join(", ", own ?? [])}] was offered.");
+                continue;
+            }
+            Assert.True(own is not null, $"{item.Name}: it has a hinge of its own, but none was offered.");
+            Assert.True(item.OwnHinge.SequenceEqual(own), $"{item.Name}: hinge [{string.Join(", ", own)}]");
+            // Across the whole swing, at times the conversion itself never tried.
+            var carried = item.Motion with { Pivot = own, Version = RigidMotionSampler.CurrentVersion };
+            for (var step = 0; step <= 97; step++)
+            {
+                var time = item.Motion.Seconds * step / 97;
+                var before = RigidMotionSampler.Sample(item.Motion, item.Position, item.Rotation, item.Scale, time);
+                var after = RigidMotionSampler.Sample(carried, item.Position, item.Rotation, item.Scale, time);
+                for (var axis = 0; axis < 3; axis++)
+                {
+                    Assert.True(Math.Abs(before.Position[axis] - after.Position[axis]) < 0.00015, $"{item.Name} at {time} s: [{string.Join(", ", before.Position)}] became [{string.Join(", ", after.Position)}]");
+                    Assert.True(Math.Abs(before.Rotation[axis] - after.Rotation[axis]) < 0.00015, $"{item.Name} at {time} s: turned [{string.Join(", ", before.Rotation)}] became [{string.Join(", ", after.Rotation)}]");
+                }
+            }
+        }
+    }
+
     [Fact]
     public void AnObjectWithNoThreeAxisScaleIsRefused()
     {
-        var motion = new RigidMotionSampler.Motion([0, 0, 0], "Y", 0, 1, 1, false);
+        var motion = new RigidMotionSampler.Motion([0, 0, 0], "Y", 0, 1, 1, false, RigidMotionSampler.CurrentVersion);
         Assert.False(RigidMotionSampler.Sample(motion, [0, 0, 0], [0, 0, 0], [1, 1], 0.5).Ok);
     }
 
     private sealed record Case(string Name, double[] Position, double[] Rotation, double[] Scale, RigidMotionSampler.Motion Motion, double Time,
         double[] ExpectedPosition, double[] ExpectedRotation, double ExpectedAngle);
 
-    private static List<Case> Cases()
+    private sealed record LegacyCase(string Name, double[] Position, double[] Rotation, double[] Scale, RigidMotionSampler.Motion Motion, double[]? OwnHinge,
+        (double Time, double[] Position, double[] Rotation, double Angle)[] Samples);
+
+    private static List<LegacyCase> LegacyCases()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Fixture("legacy-cases.json")));
+        var cases = document.RootElement.GetProperty("cases").EnumerateArray().Select(item =>
+        {
+            var motion = item.GetProperty("motion");
+            return new LegacyCase(item.GetProperty("name").GetString()!, Numbers(item, "position"), Numbers(item, "rotation"), Numbers(item, "scale"),
+                new RigidMotionSampler.Motion(Numbers(motion, "pivot"), motion.GetProperty("axis").GetString()!, motion.GetProperty("fromRadians").GetDouble(),
+                    motion.GetProperty("toRadians").GetDouble(), motion.GetProperty("seconds").GetDouble(), motion.GetProperty("pingPong").GetBoolean(), RigidMotionSampler.LegacyVersion),
+                item.GetProperty("ownHinge").ValueKind == JsonValueKind.Null ? null : Numbers(item, "ownHinge"),
+                [.. item.GetProperty("samples").EnumerateArray().Select(sample => (sample.GetProperty("time").GetDouble(),
+                    Numbers(sample, "position"), Numbers(sample, "rotation"), sample.GetProperty("angle").GetDouble()))]);
+        }).ToList();
+        Assert.Contains(cases, item => item.OwnHinge is null);
+        Assert.Contains(cases, item => item.OwnHinge is not null);
+        return cases;
+    }
+
+    private static double[] Numbers(JsonElement element, string name) => [.. element.GetProperty(name).EnumerateArray().Select(x => x.GetDouble())];
+
+    private static string Fixture(string name)
     {
         var probe = new DirectoryInfo(AppContext.BaseDirectory);
-        while (probe is not null && !File.Exists(Path.Combine(probe.FullName, "fixtures", "rigid-motion", "cases.json"))) probe = probe.Parent;
-        var path = Path.Combine(probe?.FullName ?? throw new InvalidOperationException("The shared rigid-motion cases were not found."), "fixtures", "rigid-motion", "cases.json");
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
-        double[] Numbers(JsonElement element, string name) => [.. element.GetProperty(name).EnumerateArray().Select(x => x.GetDouble())];
+        while (probe is not null && !File.Exists(Path.Combine(probe.FullName, "fixtures", "rigid-motion", name))) probe = probe.Parent;
+        return Path.Combine(probe?.FullName ?? throw new InvalidOperationException("The shared rigid-motion cases were not found."), "fixtures", "rigid-motion", name);
+    }
+
+    private static List<Case> Cases()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Fixture("cases.json")));
         var cases = document.RootElement.GetProperty("cases").EnumerateArray().Select(item =>
         {
             var motion = item.GetProperty("motion");
             var expected = item.GetProperty("expected");
             return new Case(item.GetProperty("name").GetString()!, Numbers(item, "position"), Numbers(item, "rotation"), Numbers(item, "scale"),
                 new RigidMotionSampler.Motion(Numbers(motion, "pivot"), motion.GetProperty("axis").GetString()!, motion.GetProperty("fromRadians").GetDouble(),
-                    motion.GetProperty("toRadians").GetDouble(), motion.GetProperty("seconds").GetDouble(), motion.GetProperty("pingPong").GetBoolean()),
+                    motion.GetProperty("toRadians").GetDouble(), motion.GetProperty("seconds").GetDouble(), motion.GetProperty("pingPong").GetBoolean(), motion.GetProperty("motionVersion").GetInt32()),
                 item.GetProperty("time").GetDouble(), Numbers(expected, "position"), Numbers(expected, "rotation"), expected.GetProperty("angle").GetDouble());
         }).ToList();
         Assert.NotEmpty(cases);

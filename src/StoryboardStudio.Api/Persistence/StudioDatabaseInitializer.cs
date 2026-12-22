@@ -48,6 +48,7 @@ public static class StudioDatabaseInitializer
     // v35 and v36 are taken by other directed-performance branches; P05 uses v37.
     private const string PerformanceProposalMigration = "20261217-performance-proposals-v37";
     private const string MotionPackageExportMigration = "20261218-motion-package-exports-v38";
+    private const string RigidHingeMigration = "20261222-rigid-part-own-hinge-v39";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -569,6 +570,26 @@ public static class StudioDatabaseInitializer
                 () => EnsureMotionPackageExportTableAsync(db, cancellationToken), cancellationToken);
         }
 
+        // V39 reads a rigid part's pivot in the object's own space. Every swing
+        // already saved is version 1, and is moved to its own hinge only where a
+        // pivot plays it just as before; the rest stay version 1 and keep the old
+        // rules. Scene versions are not raised, because nothing an artist sees
+        // changes and an approved still must still match its scene. The scenes
+        // frozen inside finished stills are never touched.
+        if (!await HasMigrationAsync(db, RigidHingeMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, RigidHingeMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, RigidHingeMigration, async () =>
+            {
+                await EnsureColumnAsync(db, "SceneInstances", "MotionVersion", "INTEGER NOT NULL DEFAULT 1", cancellationToken);
+                await AdoptOwnHingesAsync(db, cancellationToken);
+            }, cancellationToken);
+        }
+
         await RestoreActiveProjectAsync(db, scope.ServiceProvider, cancellationToken);
         await SeedReferencesAsync(db, cancellationToken);
 
@@ -735,6 +756,7 @@ public static class StudioDatabaseInitializer
             PerformanceProposalMigration => "project-scoped-actor-and-range-bound-performance-proposals-with-base-state-token-applied-only-through-the-performance-save",
             MotionCandidateMigration => "owned-motion-candidate-attempts-with-frozen-requests-receipts-and-final-decisions-existing-performances-have-none",
             MotionPackageExportMigration => "immutable-versioned-motion-package-exports-of-approved-candidates-existing-candidates-and-shipments-have-none",
+            RigidHingeMigration => "scene-instance-swings-record-their-pivot-rules-and-move-to-their-own-hinge-only-where-a-pivot-plays-them-just-as-before",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",
             _ => throw new InvalidOperationException($"Schema migration '{migrationId}' has no frozen checksum contract.")
@@ -2191,6 +2213,34 @@ public static class StudioDatabaseInitializer
     {
         var canonical = JsonSerializer.Serialize(new { id, version, description, constraint, assetHash });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Every project's saved swings, whichever project is open. Only the columns
+    /// this needs are read, so a column added by a later migration cannot stop an
+    /// older workspace from upgrading through here.
+    /// </summary>
+    private static async Task AdoptOwnHingesAsync(StudioDbContext db, CancellationToken cancellationToken)
+    {
+        var swings = await db.SceneInstances.IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.MotionAxis != null)
+            .Select(x => new SceneInstanceRecord
+            {
+                Id = x.Id, Name = x.Name, MotionAxis = x.MotionAxis, MotionVersion = x.MotionVersion,
+                MotionPivotX = x.MotionPivotX, MotionPivotY = x.MotionPivotY, MotionPivotZ = x.MotionPivotZ,
+                MotionFrom = x.MotionFrom, MotionTo = x.MotionTo, MotionSeconds = x.MotionSeconds, MotionPingPong = x.MotionPingPong,
+                PositionX = x.PositionX, PositionY = x.PositionY, PositionZ = x.PositionZ,
+                RotationX = x.RotationX, RotationY = x.RotationY, RotationZ = x.RotationZ,
+                ScaleX = x.ScaleX, ScaleY = x.ScaleY, ScaleZ = x.ScaleZ,
+            })
+            .ToArrayAsync(cancellationToken);
+        foreach (var swing in swings.Where(Services.SceneService.AdoptOwnHinge))
+            await db.SceneInstances.IgnoreQueryFilters().Where(x => x.Id == swing.Id)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(x => x.MotionPivotX, swing.MotionPivotX)
+                    .SetProperty(x => x.MotionPivotY, swing.MotionPivotY)
+                    .SetProperty(x => x.MotionPivotZ, swing.MotionPivotZ)
+                    .SetProperty(x => x.MotionVersion, swing.MotionVersion), cancellationToken);
     }
 
     private static async Task EnsureColumnAsync(StudioDbContext db, string table, string column, string definition, CancellationToken cancellationToken)

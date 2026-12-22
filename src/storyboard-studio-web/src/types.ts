@@ -549,6 +549,11 @@ export interface SceneClipBindingSummary {
 export interface SceneRigidMotionSummary {
   pivot: number[]; axis: 'X' | 'Y' | 'Z'
   fromRadians: number; toRadians: number; seconds: number; pingPong: boolean
+  /**
+   * The rules the swing plays under: 1 for one saved before the hinge was the object's own, 2 for
+   * its own hinge. A scene always reports it. Left out, in a snapshot or a save, it is 1.
+   */
+  motionVersion?: 1 | 2
 }
 /** Where one object sits at one exact time, calculated by the service. */
 export interface SceneMotionSampleSummary {

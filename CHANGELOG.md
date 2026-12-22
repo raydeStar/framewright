@@ -155,9 +155,16 @@
   turn and scale. A door turned a quarter about Y swung about a point a metre
   off its face, and its real edge travelled two metres. The pivot and the
   swing axis are now the object's own, in the view, in stills and takes, and
-  in the motion sample. Swings on objects with no turn and a scale of 1 are
-  unchanged; saved swings on turned or scaled objects now pivot where the
-  pivot fields say.
+  in the motion sample.
+- **Saved scenes and finished stills keep the swings they have.** Opening a
+  workspace or importing a project package from before this change moves each
+  saved swing onto its object's own hinge only where a pivot plays it just as
+  before, so the pivot fields can show new numbers for the same movement. A
+  swing no pivot reproduces keeps the old rules, says so under its pivot, and
+  has **Use the object's own hinge** for when you want to change it. Finished
+  stills are never rewritten and are described in the same words. The database
+  is backed up first. Reload any Framewright page left open during the update,
+  because the old page would draw some of these swings in the wrong place.
 - **Stand-ins of one kind no longer share a colour.** Stand-in colours came
   from a running sum of the name, which put "Box 1" and "Box 2" a degree
   apart. A mixed hash now spreads them across the wheel.

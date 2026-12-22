@@ -384,7 +384,7 @@ public sealed class SceneMotionApiTests
         {
             id = doorId, assetId = propId, name = "Door", position = (double[])[4d, 0d, 0d],
             rotation = (double[])[0d, 1.5707963268, 0d], scale = (double[])[2d, 1d, 1d],
-            motion = new { pivot = (double[])[-1d, 0d, 0d], axis = "Y", fromRadians = 0d, toRadians = 1.5707963268, seconds = 2d, pingPong = false },
+            motion = new { pivot = (double[])[-1d, 0d, 0d], axis = "Y", fromRadians = 0d, toRadians = 1.5707963268, seconds = 2d, pingPong = false, motionVersion = 2 },
         }]);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
 
