@@ -137,16 +137,17 @@ public sealed class ComfyUiNewAngleAdapter(IHttpClientFactory clients, IConfigur
             throw new GenerationDispatchException("A new angle needs the picture and the view it was frozen with.");
         var endpoint = Endpoint!;
         var client = clients.CreateClient("comfyui-generation");
-        await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
 
+        // Already submitted: reconnect first, never "nothing was submitted".
         if (context.ExistingProviderRequestId is { Length: > 0 } existingPromptId)
         {
-            await context.ReportAsync(40, "Reconnected to the existing ComfyUI new angle", cancellationToken);
+            await context.ReportAsync(40, "Reconnecting to the existing ComfyUI new angle", cancellationToken);
             await using var resumed = progress?.Watch(endpoint, ComfyUiWorkflowNodes.ClientIdFor(context.JobId), new Dictionary<string, ComfyUiNodeInfo>());
             resumed?.Track(existingPromptId);
             return await DownloadAsync(client, endpoint, existingPromptId, context, resumed, cancellationToken);
         }
 
+        await ComfyUi.EnsureReachableAsync(client, endpoint, cancellationToken);
         var workflowPath = WorkflowPath!;
         if (new FileInfo(workflowPath).Length > ComfyUi.MaxWorkflowBytes)
             throw new GenerationDispatchException("The new-angle workflow exceeds the 5 MB safety limit.");

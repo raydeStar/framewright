@@ -458,6 +458,13 @@ and a mid-render silence are covered at adapter level. Breaking each of the
 eight guards in turn failed its intended tests. The backend suite passed 451 of
 451.
 
+Added on 2026-12-22: Follow blockout motion, Cut out and New angle checked
+reachability first in the same way, so a resumed job of theirs also stopped with
+"Nothing was submitted". They now reconnect first too. Two adapter-level tests
+run all three with ComfyUI coming back (collected with no `POST`) and never
+answering (unknown outcome, prompt id kept); all six cases failed before the
+change.
+
 Not covered yet: Retry after a ComfyUI timeout ("did not return a … within N
 minutes") still sends a fresh prompt while the old one may be running; a resume
 stopped by the Production setup switch or by generation admission is recorded

@@ -233,6 +233,73 @@ public sealed class ComfyUiResumeAfterRestartTests
         finally { DeleteDataRoot(root); }
     }
 
+    /// <summary>The routes added beside the image and video ones hold the same promise.</summary>
+    [Theory]
+    [InlineData("follow-motion", "video")]
+    [InlineData("cut-out", "image")]
+    [InlineData("new-angle", "image")]
+    public async Task EveryOtherComfyUiRouteAlsoWaitsForComfyUiAndCollectsItsOwnPrompt(string route, string kind)
+    {
+        var port = ReservePort();
+        var promptId = Guid.NewGuid().ToString();
+        var root = DataRoot(route + "-back");
+        try
+        {
+            var adapter = RouteAdapter(route, root, port, reconnectWaitSeconds: 60);
+            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = await RouteContextAsync(route, root, promptId, (_, phase, _, _) =>
+            {
+                if (phase == WaitingPhase) waiting.TrySetResult();
+                return Task.CompletedTask;
+            });
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+            var run = adapter.ExecuteAsync(context, limit.Token);
+            var first = await Task.WhenAny(run, waiting.Task).WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.True(first == waiting.Task, $"The resumed {route} job stopped instead of waiting for ComfyUI: {run.Exception?.InnerException?.Message}");
+
+            await using var comfy = await StandInComfyUi.StartAsync(port, kind, promptId);
+            var result = await run;
+            await using var output = result.Content;
+
+            Assert.True(result.ProviderCallMade);
+            Assert.Equal(promptId, result.ProviderRequestId);
+            Assert.Equal(kind == "video" ? StandInComfyUi.Mp4 : PixelPng, await ReadAllAsync(output));
+            Assert.Contains($"GET /history/{promptId}", comfy.Requests);
+            Assert.DoesNotContain(comfy.Requests, request => request.StartsWith("POST", StringComparison.Ordinal));
+        }
+        finally { DeleteDataRoot(root); }
+    }
+
+    [Theory]
+    [InlineData("follow-motion")]
+    [InlineData("cut-out")]
+    [InlineData("new-angle")]
+    public async Task EveryOtherComfyUiRouteEndsAsOutcomeUnknownWhenComfyUiNeverAnswers(string route)
+    {
+        var port = ReservePort();
+        var promptId = Guid.NewGuid().ToString();
+        var root = DataRoot(route + "-silent");
+        try
+        {
+            var adapter = RouteAdapter(route, root, port, reconnectWaitSeconds: 1);
+            var context = await RouteContextAsync(route, root, promptId, (_, _, _, _) => Task.CompletedTask);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            var failure = await Assert.ThrowsAsync<GenerationDispatchException>(() => adapter.ExecuteAsync(context, limit.Token));
+
+            Assert.DoesNotContain("Nothing was submitted", failure.Message);
+            Assert.True(failure.ProviderCallMade);
+            Assert.True(failure.OutcomeUnknown);
+            Assert.Equal(promptId, failure.ProviderRequestId);
+            // Retry reads this phase and asks about the same prompt, so the
+            // route must be one a Retry can reconnect through.
+            var failed = new JobRecord { ShotCode = "SH-VID", Kind = "Draft", State = nameof(JobState.Failed), Backend = "ComfyUI", Phase = GenerationJobPhases.OutcomeUnknown, ProviderRequestId = promptId };
+            Assert.Equal(promptId, GenerationOrchestrator.ReconnectableRequest(failed, adapter));
+        }
+        finally { DeleteDataRoot(root); }
+    }
+
     [Fact]
     public async Task AFreshPromptWhoseComfyUiStopsAnsweringMidRenderEndsAsOutcomeUnknown()
     {
@@ -394,6 +461,39 @@ public sealed class ComfyUiResumeAfterRestartTests
             "A slow drift.", new string('b', 64), asset, imagePath, [],
             Report: report, VideoFramesPerSecond: 24, VideoFrameCount: 48, ExistingProviderRequestId: promptId);
     }
+
+    private static IGenerationAdapter RouteAdapter(string route, string root, int port, int reconnectWaitSeconds)
+    {
+        // A resumed job never reads its workflow again; the file only has to be there.
+        var workflowPath = Path.Combine(root, "workflow.json");
+        File.WriteAllText(workflowPath, "{}");
+        var configuration = Configuration(new Dictionary<string, string?>
+        {
+            [BlockoutMotion.EnabledKey] = "true",
+            [BlockoutMotion.WorkflowKey] = workflowPath,
+            [GenerationSettingsStore.ComfyUiCutoutKey] = "true",
+            [ComfyUiCutoutAdapter.WorkflowKey] = workflowPath,
+            [NewAngle.EnabledKey] = "true",
+            [NewAngle.WorkflowKey] = workflowPath,
+            ["Integrations:ComfyUi:Endpoint"] = $"http://127.0.0.1:{port}",
+            ["Integrations:ComfyUi:PollIntervalMilliseconds"] = "250",
+            ["Integrations:ComfyUi:ReconnectWaitSeconds"] = reconnectWaitSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Integrations:ComfyUi:LostPromptGraceSeconds"] = "0"
+        });
+        return route switch
+        {
+            "follow-motion" => new ComfyUiBlockoutMotionAdapter(new LoopbackFactory(), configuration),
+            "cut-out" => new ComfyUiCutoutAdapter(new LoopbackFactory(), configuration),
+            _ => new ComfyUiNewAngleAdapter(new LoopbackFactory(), configuration)
+        };
+    }
+
+    private static async Task<GenerationExecutionContext> RouteContextAsync(string route, string root, string promptId, GenerationProgressReporter report)
+        => await VideoContextAsync(root, promptId, report) with
+        {
+            Purpose = route switch { "follow-motion" => GenerationPurpose.Video, "cut-out" => GenerationPurpose.Cutout, _ => GenerationPurpose.NewAngle },
+            NewAnglePrompt = route == "new-angle" ? "Turn the camera to the left." : null
+        };
 
     /// <summary>A loopback port nothing listens on: ComfyUI, not yet started.</summary>
     private static int ReservePort()
