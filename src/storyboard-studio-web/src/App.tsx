@@ -201,9 +201,15 @@ export default function App() {
       const route = parseRoute(window.location.pathname, window.location.search)
       if (route.shotId) setSelectedId(route.shotId)
       if (route.authorityId) setSelectedAuthorityId(route.authorityId)
-      // A finished job points the library at its result for the next visit.
-      // The entry being returned to names its own place, so that wins.
-      if (route.workspace === 'assets') setAssetLandingId(undefined)
+      // What was open over the last place stays behind with it: a drawing, a
+      // library launch, the music window unless this address names one. A
+      // finished job points the library at its result for the next visit, but
+      // the entry being returned to names its own place, so that wins.
+      setAssetGenerationDraft(undefined)
+      setAuthorityGeneration(undefined)
+      setLibraryLaunch(undefined)
+      setAssetLandingId(undefined)
+      setMusicDialog(new URLSearchParams(window.location.search).get('music') === 'local')
       setWorkspace(route.workspace)
     }
     window.addEventListener('popstate', follow)

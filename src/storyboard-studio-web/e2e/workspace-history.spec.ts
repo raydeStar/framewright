@@ -130,3 +130,42 @@ test('a deep link opens its workspace, and a reload keeps the place', async ({ p
   await page.goBack()
   await expectWorkspace(page, 'Board')
 })
+
+test('Back closes the music window with the place it was opened over', async ({ page }) => {
+  const editor = page.getByRole('dialog', { name: 'Music composition' })
+  await page.goto('/')
+  await railButton(page, 'Sequence').click()
+  await expectWorkspace(page, 'Sequence')
+  await expect.poll(() => pathOf(page)).toBe('/sequence')
+  await page.getByRole('button', { name: 'Music library', exact: true }).click()
+  await expect(editor).toHaveCount(1)
+
+  await page.goBack()
+  await expectWorkspace(page, 'Board')
+  await expect(page.getByTestId('board-workspace')).toBeVisible()
+  await expect(editor).toHaveCount(0)
+  await page.goForward()
+  await expectWorkspace(page, 'Sequence')
+  await expect(editor).toHaveCount(0)
+})
+
+test('Back from drawing a reference returns to the library, not to the drawing', async ({ page }, testInfo) => {
+  const name = `Drawn token ${testInfo.project.name} ${Date.now()}`
+  const created = await page.request.post('/api/references', { data: { name, category: 'Prop', description: 'A square token for the history journey.', lockedConstraint: 'The token stays square.', accent: '#7a8e9c' } })
+  expect(created.ok()).toBe(true)
+  const reference = await created.json() as { id: string }
+  const drawing = page.getByRole('region', { name: 'Selected revision source' })
+
+  await page.goto('/assets/authorities')
+  await expect(libraryView(page, /^References/)).toHaveClass(/active/)
+  await page.locator('.authority-library-grid article').filter({ hasText: name }).getByRole('button').first().click()
+  await expect.poll(() => pathOf(page)).toBe(`/authority/${reference.id}`)
+  await page.getByRole('button', { name: 'Generate new revision' }).click()
+  await expect(drawing).toBeVisible()
+
+  await page.goBack()
+  await expectWorkspace(page, 'Assets')
+  await expect.poll(() => pathOf(page)).toBe('/assets/authorities')
+  await expect(libraryView(page, /^References/)).toHaveClass(/active/)
+  await expect(drawing).toHaveCount(0)
+})

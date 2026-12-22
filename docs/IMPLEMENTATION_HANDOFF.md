@@ -754,9 +754,11 @@ now has a check that failed before its fix.
 
 Seen and left as they are (older design choices, not faults in this work):
 
-- Workspaces replace the address rather than adding a history entry
-  (`showRoute`), so the browser's Back button leaves the studio instead of
-  stepping back a workspace.
+- Workspaces replaced the address rather than adding a history entry, so the
+  browser's Back button left the studio. Changed on 2026-12-22: moving to
+  another workspace, shot or reference adds a step, and Back and Forward follow
+  it. Whatever was open over the place being left (a drawing, the music window)
+  closes with it. `workspace-history.spec.ts` covers it.
 - Sounds opens with "No sound list is chosen yet" in the error style before
   any list has been chosen.
 
