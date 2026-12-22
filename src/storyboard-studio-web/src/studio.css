@@ -2323,7 +2323,9 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
 .scene-header-actions select{min-width:0;min-height:40px;padding:0 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--text)}
 .scene-header-actions button{flex:none;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .scene-layout{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 330px}
-.scene-stage-shell{min-width:0;min-height:0;display:grid;padding:16px}
+.scene-stage-shell{position:relative;min-width:0;min-height:0;display:grid;padding:16px}
+.scene-stage-hint{position:absolute;z-index:2;inset:34% 24px auto;margin:0 auto;max-width:360px;display:grid;gap:4px;color:var(--muted);font-size:var(--text-sm);line-height:1.5;text-align:center;pointer-events:none}
+.scene-stage-hint strong{color:var(--text);font-size:var(--text-md)}
 .scene-viewport{min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:8px}
 .scene-stage{min-height:240px;border:1px solid var(--line);border-radius:10px;background:var(--surface-void);overflow:hidden;touch-action:none;cursor:grab}
 .scene-stage-frame{position:relative;min-width:0;min-height:0;display:grid;border-radius:10px;overflow:hidden}

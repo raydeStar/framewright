@@ -700,6 +700,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
         </section></div>
       : <div className="scene-layout">
           <section className="scene-stage-shell">
+            {scene.instances.length === 0 && !directorMode && <p className="scene-stage-hint" data-testid="scene-stage-hint"><strong>An empty stage</strong>Add a Person, Box or Floor under Objects to start blocking out your shot.</p>}
             <Suspense fallback={<div className="asset-loading"><LoaderCircle className="spin" /><span>Opening the scene view…</span></div>}>
               <SceneViewport
                 instances={scene.instances}
@@ -746,9 +747,9 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
                   </button>
                 </li>)}
               </ul>
-              {scene.instances.length === 0 && <p className="model-note">No objects yet. Add a model below.</p>}
+              {scene.instances.length === 0 && <p className="model-note">Nothing here yet. Start with a stand-in, then swap in a picture or model later.</p>}
               <div className="scene-standin-kit" data-testid="scene-standin-kit" role="group" aria-label="Stand-in kit">
-                <span>Block out with stand-ins</span>
+                <span>Add a stand-in</span>
                 <div>
                   {STAND_IN_KIT.map(kind => <button type="button" key={kind.key} disabled={busy}
                     aria-label={`Add ${kind.label.toLowerCase()} stand-in`} onClick={() => addStandIn(kind)}>
@@ -959,7 +960,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
                   <input type="range" min={0} max={runtime} step={0.05} aria-label="Playback time" value={Math.min(playhead, runtime)}
                     onChange={event => { setPlaying(false); setPlayhead(Number(event.target.value)) }} /></label>
               </div>
-              <p className="model-note">Playback draws only. Nothing here changes an object until you save it.</p>
+              <p className="model-note">Playing only shows the motion. Nothing changes until you save.</p>
 
               {!selected && <p className="model-note">Select an object to give it a clip or a pivot.</p>}
               {selected && !selected.placeholder && <>
