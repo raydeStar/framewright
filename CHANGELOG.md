@@ -6,6 +6,27 @@
 - Framewright is now licensed under the MIT License, with matching .NET and
   npm package metadata.
 
+### Easier to start with
+- **Empty screens say what to do next.** A shot with no picture offers to
+  sketch it or set up image generation. The empty References board, 3D stage
+  and Asset library each name their first step.
+- **World warns about its starter text.** New projects begin with World text
+  written for one particular film, and it is sent with every picture. World
+  says so until you change it, and an empty Board links there.
+- **Plainer names.** *Local studio* is **Settings**, *Edit intent* is **Edit
+  shot**, *Version stack* is **All versions**, *Video endpoints* is **Video
+  frames**, *Continuity preflight* is **Checks before approval**, *Project
+  contract* is **Film format**, and a reference has a **Description** and a
+  detail that **Must never change**. The approval checks and the delivery to-do
+  list say what is missing in ordinary words. What they check is unchanged.
+- **Settings says which generator to pick**: where each one runs, how you sign
+  in, and which one charges for each picture.
+- **Asking for a change starts with an empty box.** It used to hold a stand-in
+  sentence that would have been sent as your instruction.
+- **Nothing cut off.** Review shows the whole picture and every button on an
+  iPad. Dialogs keep their buttons in view, and codes, counts and headings no
+  longer fall back to a serif font on Windows.
+
 ### Review
 - **Quick review.** The asset library's **Quick review** button opens one
   asset at a time, Pending first. **A** approves and **X** sends back, each
