@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Aperture, ArrowLeft, ArrowRight, AudioWaveform, BadgeCheck, Check, CircleAlert, Clapperboard, Cpu, Download, Film, ImagePlus, Layers3, Library, LoaderCircle, LockKeyhole, Maximize2, MessageCircle, Mic, Minimize2, Music2, Pause, PenLine, Play, Plus, Redo2, RotateCcw, Scan, Sparkles, Trash2, Undo2, Volume2, WandSparkles, X } from 'lucide-react'
+import { Aperture, ArrowLeft, ArrowRight, AudioWaveform, BadgeCheck, Check, CircleAlert, Clapperboard, Cpu, Download, Film, Globe2, ImagePlus, Layers3, Library, LoaderCircle, LockKeyhole, Maximize2, MessageCircle, Mic, Minimize2, Music2, Pause, PenLine, Play, Plus, Redo2, RotateCcw, Scan, Sparkles, Trash2, Undo2, Volume2, WandSparkles, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { canvasToPngBlob } from '../canvasExport'
 import { SampleArtContext } from '../sampleArt'
@@ -21,7 +21,7 @@ const SketchWorkspace = lazy(() => import('./SketchWorkspace'))
 
 const approvalWords: Record<ShotSummary['approval'], string> = { Working: 'Working', NeedsWork: 'Needs work', Ratified: 'Approved' }
 
-export function BoardWorkspace({ studio, selectedId, initialView, banner, shortcuts, onViewChange, onSelect, onOpen, onCreateShot, onCreateAuthority, onEditAuthority, onOpenLibrary, onChanged }: { studio: StudioSnapshot; selectedId: string; banner?: React.ReactNode; shortcuts: React.ReactNode; initialView?: 'shots' | 'authorities'; onViewChange?: (view: 'shots' | 'authorities') => void; onSelect: (id: string) => void; onOpen: (id: string) => void; onCreateShot: (image?: File) => void; onCreateAuthority: () => void; onEditAuthority: (reference: ReferenceSummary) => void; onOpenLibrary: () => void; onChanged: (message?: string) => void }) {
+export function BoardWorkspace({ studio, selectedId, initialView, banner, shortcuts, onViewChange, onSelect, onOpen, onCreateShot, onCreateAuthority, onEditAuthority, onOpenLibrary, onOpenWorld, onChanged }: { studio: StudioSnapshot; selectedId: string; banner?: React.ReactNode; shortcuts: React.ReactNode; initialView?: 'shots' | 'authorities'; onViewChange?: (view: 'shots' | 'authorities') => void; onSelect: (id: string) => void; onOpen: (id: string) => void; onCreateShot: (image?: File) => void; onCreateAuthority: () => void; onEditAuthority: (reference: ReferenceSummary) => void; onOpenLibrary: () => void; onOpenWorld: () => void; onChanged: (message?: string) => void }) {
   const [view, setView] = useState<'shots' | 'authorities'>(initialView ?? 'shots')
   const [fileDragging, setFileDragging] = useState(false)
   const fileDragDepth = useRef(0)
@@ -64,7 +64,7 @@ export function BoardWorkspace({ studio, selectedId, initialView, banner, shortc
       icon={<Clapperboard />}
       title="No shots in this sequence yet"
       body="Start with a sentence about what happens. You can sketch it, generate it, or drop in an image you already have."
-      action={<button type="button" className="primary" onClick={() => onCreateShot()}><Plus size={17} />Add your first shot</button>}
+      action={<><button type="button" className="primary" onClick={() => onCreateShot()}><Plus size={17} />Add your first shot</button><button type="button" className="secondary" onClick={onOpenWorld}><Globe2 size={17} />Set the look in World</button></>}
       note="Tip: dropping an image anywhere on this board starts a shot from it." />
     : view === 'authorities' && studio.references.length === 0 ? <EmptyBoard board="authorities"
       icon={<LockKeyhole />}
