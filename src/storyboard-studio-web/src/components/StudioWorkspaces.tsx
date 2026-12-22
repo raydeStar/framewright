@@ -39,10 +39,10 @@ export function BoardWorkspace({ studio, selectedId, initialView, banner, shortc
     onDragOver={event => { if (!acceptsFiles(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }}
     onDragLeave={event => { if (!fileDragging) return; event.preventDefault(); fileDragDepth.current = Math.max(0, fileDragDepth.current - 1); if (fileDragDepth.current === 0) setFileDragging(false) }}
     onDrop={event => { if (!acceptsFiles(event)) return; event.preventDefault(); fileDragDepth.current = 0; setFileDragging(false); const image = Array.from(event.dataTransfer.files).find(file => ['image/png', 'image/jpeg'].includes(file.type)); if (image) onCreateShot(image) }}>
-    {fileDragging && <div className="board-drop-overlay" role="status"><ImagePlus size={34} /><strong>Drop image to add a shot</strong><span>The new-card form opens with this image attached.</span></div>}
+    {fileDragging && <div className="board-drop-overlay" role="status"><ImagePlus size={34} /><strong>Drop image to add a shot</strong><span>The new shot form opens with this picture attached.</span></div>}
     {banner}
     <section className="board-heading">
-      <div><p className="eyebrow">{studio.project.sequenceCode} · {studio.project.sequenceName}</p><h1>{view === 'shots' ? 'Shot board' : 'Reference board'}</h1><p className="lede">{view === 'shots' ? 'The whole sequence at a glance. Select a frame to move from intent to approved production.' : 'Approved identity, world, wardrobe, prop, and style truth. Shots cite exact versions without changing canon.'}</p></div>
+      <div><p className="eyebrow">{studio.project.sequenceCode} · {studio.project.sequenceName}</p><h1>{view === 'shots' ? 'Shot board' : 'Reference board'}</h1><p className="lede">{view === 'shots' ? 'Every shot in order. Open one to describe it, make its picture and approve it.' : 'The approved look of each character, place, prop and style. Shots that use one are asked to match it.'}</p></div>
       <div className="board-heading-tools">
         <button className="primary board-create" onClick={() => view === 'shots' ? onCreateShot() : onCreateAuthority()}><Plus size={17} />{view === 'shots' ? 'Add shot' : 'Add reference'}</button>
         {/* Only on the authority board: the library trades in authorities, so it
@@ -67,15 +67,16 @@ export function BoardWorkspace({ studio, selectedId, initialView, banner, shortc
     : view === 'authorities' && studio.references.length === 0 ? <EmptyBoard board="authorities"
       icon={<LockKeyhole />}
       title="No approved references yet"
-      body="References are the immutable truth for identity, wardrobe, location, props, and style. Shots cite exact versions of them."
-      note="Create one with Add reference, or use Import reference to bring in a proven reference from the global library." />
+      body="A reference is a picture and a short description of a character, place, prop or look. Add it to a shot and new pictures are asked to match it."
+      action={<button type="button" className="primary" onClick={onCreateAuthority}><Plus size={17} />Add your first reference</button>}
+      note="Already made one in another project? Import reference copies it here from your library." />
     : view === 'shots' ? <ShotBoard studio={studio} selectedId={selectedId} onSelect={onSelect} onOpen={onOpen} onCreateShot={onCreateShot} onChanged={onChanged} />
     : <section id="authority-board-panel" className="authority-wall" role="tabpanel" aria-labelledby="authorities-board-tab" data-testid="reference-board">
       {studio.references.map(reference => <button type="button" className={`authority-card category-${reference.category.toLowerCase()}`} key={reference.id} style={{ '--authority-accent': reference.accent } as React.CSSProperties} onClick={() => onEditAuthority(reference)} aria-label={`Open ${reference.name}, ${reference.category}, approved version ${reference.version}`}>
         <div className="authority-image">{reference.imageUrl ? <img src={reference.imageUrl} alt={`${reference.name} approved reference`} /> : <Artwork variant={reference.visualVariant} label={`${reference.name} approved reference`} />}<span>{reference.category}</span><i><LockKeyhole size={13} />v{reference.version}</i></div>
-        <div className="authority-body"><div><p>{reference.status}</p><h2>{reference.name}</h2></div><BadgeCheck size={18} /><p>{reference.description}</p><div className="locked-truth"><LockKeyhole size={14} /><span>{reference.lockedConstraint}</span></div></div>
+        <div className="authority-body"><div><p>{reference.status === 'Authority' ? 'Approved' : reference.status}</p><h2>{reference.name}</h2></div><BadgeCheck size={18} /><p>{reference.description}</p><div className="locked-truth"><LockKeyhole size={14} /><span>{reference.lockedConstraint}</span></div></div>
       </button>)}
-      <button type="button" className="new-shot-card new-authority-card" onClick={onCreateAuthority}><Plus size={26} /><span>Add reference</span><small>Approve immutable visual truth</small></button>
+      <button type="button" className="new-shot-card new-authority-card" onClick={onCreateAuthority}><Plus size={26} /><span>Add reference</span><small>Keep a character, place or look consistent</small></button>
     </section>}
   </main>
 }

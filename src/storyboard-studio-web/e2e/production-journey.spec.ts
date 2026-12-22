@@ -93,9 +93,9 @@ test('real ComfyUI canary renders and revises a draft, then places generated mus
   const authorityDialog = page.getByRole('dialog', { name: 'Add reference' })
   await authorityDialog.getByLabel('Name').fill(AUTHORITY)
   await authorityDialog.getByLabel('Category').selectOption('Prop')
-  await authorityDialog.getByLabel('Identity and context').fill(
+  await authorityDialog.getByLabel('Description', { exact: true }).fill(
     'A hand-carried brass signal lantern with an amber lens and a worn leather strap.')
-  await authorityDialog.getByLabel('Locked constraint').fill(
+  await authorityDialog.getByLabel('Must never change').fill(
     'Exactly three brass ribs around the lens. The strap is always on the left shoulder.')
   await authorityDialog.getByRole('button', { name: 'Create reference' }).click()
   await expect(page.getByRole('button', { name: new RegExp(`Open ${AUTHORITY}`) })).toBeVisible()
