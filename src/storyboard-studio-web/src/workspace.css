@@ -41,8 +41,8 @@ button.primary { font-weight: 650; }
 .context-bar { background: var(--surface-toolbar); grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); padding-inline: 16px; }
 .context-actions { gap: 10px; }
 .context-actions .studio-find { display:flex; justify-content: center; min-width: 40px; border-color: var(--line); background: var(--surface-inset); }
-.context-actions .connection-button { color: var(--muted); background: transparent; border-color: transparent; }
-.context-actions .connection-button:hover { color: var(--text); background: var(--surface-3); }
+.context-actions :is(.connection-button,.agent-button) { height: 34px; padding: 0 10px; color: var(--muted); background: transparent; border-color: transparent; }
+.context-actions :is(.connection-button,.agent-button):hover { color: var(--text); background: var(--surface-3); }
 .studio-create { min-height: 37px; gap: 6px; }
 .context-center { letter-spacing: .01em; }
 .brand .brand-glyph { background: var(--accent); border-radius: 7px; transform: rotate(-6deg); }
@@ -53,6 +53,7 @@ button.primary { font-weight: 650; }
 .workspace-rail nav button svg { stroke-width: 1.8; }
 .rail-bottom { border-top-color: var(--line-soft); }
 .rail-bottom .rail-tools { background: var(--surface-2); color: var(--text); }
+.rail-bottom .rail-tools span { font-size: var(--text-2xs); white-space: nowrap; }
 .board-workspace { padding: 25px clamp(22px,3.2vw,68px) 84px; background: var(--surface-0); }
 .board-workspace .sample-welcome { margin-bottom: 22px; padding: 13px 48px 13px 18px; gap: 16px; background: linear-gradient(100deg,var(--accent-bg),var(--surface-card)); }
 .sample-welcome-copy h2 { font-size: var(--text-lg); margin: 1px 0; }
@@ -181,7 +182,7 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
   .picture-source-actions .tool-search { flex-basis: 100%; }
 }
 @media (pointer: coarse) {
-  .context-actions .studio-find,.toolbox header button,.tool-groups button { min-height: 44px; min-width: 44px; }
+  .context-actions :is(.studio-find,.agent-button,.connection-button),.toolbox header button,.tool-groups button { min-height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { button, .shot-card { transition:none; } }
 

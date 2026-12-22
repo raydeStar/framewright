@@ -131,7 +131,7 @@ test('Muse Video 2 uploads only what the artist approved, polls the stand-in to 
 
   // Production setup: the switch, saved with the generation settings, and the key in its own slot.
   await page.reload()
-  await page.getByRole('button', { name: 'Local studio' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const drawer = page.getByTestId('setup-drawer')
   const card = drawer.getByTestId('meta-muse-setup')
   await expect(card).toContainText('Off · planning only')

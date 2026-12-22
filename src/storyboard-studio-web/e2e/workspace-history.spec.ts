@@ -93,7 +93,7 @@ test('a reference opened from the board is a place Back returns from', async ({ 
   await page.getByRole('tab', { name: /References/ }).click()
   await page.getByRole('button', { name: new RegExp(`^Open ${name},`) }).click()
   await expect(context).toContainText(name)
-  await expect(context).toContainText('Authority')
+  await expect(context).toContainText('Reference')
   await expect.poll(() => pathOf(page)).toBe(`/authority/${reference.id}`)
 
   await page.goBack()
@@ -103,7 +103,7 @@ test('a reference opened from the board is a place Back returns from', async ({ 
   await expect(context).toContainText(name)
   await page.reload()
   await expect(context).toContainText(name)
-  await expect(context).toContainText('Authority')
+  await expect(context).toContainText('Reference')
 })
 
 test('a deep link opens its workspace, and a reload keeps the place', async ({ page }) => {

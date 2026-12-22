@@ -136,7 +136,7 @@ test('service-managed OpenAI credentials never expose unsupported browser contro
   }) }))
 
   await page.goto('/')
-  await page.getByRole('button', { name: 'Local studio' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const drawer = page.getByTestId('setup-drawer')
   await expect(drawer.getByText('Configure the service environment')).toBeVisible()
   await expect(drawer.getByText(/Set OPENAI_API_KEY in the service or container environment/)).toBeVisible()
@@ -384,7 +384,7 @@ test('one click generates a ComfyUI draft while manifest work stays behind the s
 test('command palette supports keyboard and touch entry', async ({ page }, testInfo) => {
   const verifyConsole = failOnConsoleErrors(page)
   await page.goto('/')
-  if (testInfo.project.name === 'tablet') await page.getByRole('button', { name: 'Open command palette' }).click()
+  if (testInfo.project.name === 'tablet') await page.getByRole('button', { name: 'Search studio' }).click()
   else await page.keyboard.press('Control+K')
   await expect(page.getByTestId('command-palette')).toBeVisible()
   await page.getByRole('combobox', { name: 'Find a shot or workspace' }).fill('Assets')
@@ -392,7 +392,7 @@ test('command palette supports keyboard and touch entry', async ({ page }, testI
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: 'Asset library' })).toBeVisible()
 
-  if (testInfo.project.name === 'tablet') await page.getByRole('button', { name: 'Open command palette' }).click()
+  if (testInfo.project.name === 'tablet') await page.getByRole('button', { name: 'Search studio' }).click()
   else await page.keyboard.press('Control+K')
   await page.getByRole('combobox', { name: 'Find a shot or workspace' }).fill('SH-050')
   await page.keyboard.press('Enter')
@@ -831,7 +831,7 @@ test('a successful retry replaces the failed attempt in current status', async (
 test('connection surface reports safe workstation boundaries', async ({ page }) => {
   const verifyConsole = failOnConsoleErrors(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /Local studio/ }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
 
   await expect(page.getByTestId('setup-drawer')).toBeVisible()
   // Generation comes first; workstation health is folded into Diagnostics.
