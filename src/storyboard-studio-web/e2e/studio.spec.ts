@@ -1400,6 +1400,14 @@ test('a ratified final reopens as a ComfyUI working revision before precision pr
 
   const dialog = page.getByRole('dialog', { name: 'Regenerate from feedback' })
   await expect(dialog.getByRole('radio', { name: /ComfyUI fast draft.*selected ComfyUI workflow/ })).toHaveAttribute('aria-checked', 'true')
+  // The box starts empty: a stand-in sentence would be sent to the engine as the requested change.
+  const change = dialog.getByRole('textbox', { name: 'Feedback regeneration instructions' })
+  await expect(change).toHaveValue('')
+  await expect(dialog.getByRole('button', { name: 'Say what should change' })).toBeDisabled()
+  await change.fill('Make the guards stand further apart.')
+  await expect(dialog.getByRole('button', { name: 'Regenerate with ComfyUI fast draft' })).toBeEnabled()
+  // Both dialog buttons stay in view while the middle scrolls.
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport({ ratio: 1 })
   await expect(dialog.getByRole('radio', { name: /Codex ImageGen.*runs in Framewright/ })).toBeVisible()
   await expect(dialog.getByRole('radio', { name: /OpenAI GPT Image.*Direct (?:edit|draft)/ })).toBeVisible()
   await expect(dialog.getByText('1 · Iterate')).toBeVisible()
