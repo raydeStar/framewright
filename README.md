@@ -39,13 +39,13 @@ It isn't a prompt box, and you never have to touch a node graph. Your projects s
       <br><strong>See the whole sequence.</strong> Every shot, how far along it is, and what it needs next.
     </td>
     <td width="50%">
-      <img alt="The sketch page, with two stick figures and the picture options beside them" src="docs/screenshots/framewright-sketch-to-image.jpg">
+      <img alt="The sketch page, with two posed figures, an arrow between them, and the picture options beside them" src="docs/screenshots/framewright-sketch-to-image.jpg">
       <br><strong>Start from a scribble.</strong> Rough shapes set the composition. Your characters, camera, and rules go along with them.
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <img alt="A shot with its versions down the left side and its approved first and last frames below" src="docs/screenshots/framewright-shot-video-endpoints.jpg">
+      <img alt="A shot with its versions down the left side and two numbered notes pinned to the picture" src="docs/screenshots/framewright-shot.jpg">
       <br><strong>Keep every version.</strong> Compare takes, pin notes to a spot on the picture, and approve the one that works. Nothing approved is ever overwritten.
     </td>
     <td width="50%">
@@ -55,17 +55,17 @@ It isn't a prompt box, and you never have to touch a node graph. Your projects s
   </tr>
   <tr>
     <td width="50%">
-      <img alt="A 3D scene with a rigged character beside a sword" src="docs/screenshots/framewright-3d-scene.jpg">
+      <img alt="A 3D scene with two stand-in figures, a platform, and two pillars" src="docs/screenshots/framewright-3d-scene.jpg">
       <br><strong>Block it in 3D.</strong> Turn pictures into props, rig a character, place the camera, and render a still or a moving take.
     </td>
     <td width="50%">
-      <img alt="The asset library, with pictures, 3D models, and references" src="docs/screenshots/framewright-asset-library.jpg">
-      <br><strong>Reuse your work.</strong> Pictures, models, references, music, and takes in one searchable library.
+      <img alt="The sequence page, with the shots in order and dialogue, effects, and music clips below them" src="docs/screenshots/framewright-sequence.jpg">
+      <br><strong>Cut it together.</strong> Play the shots in order, with dialogue, voices, effects, and music on their own tracks. <strong>Export film</strong> turns the cut into one MP4.
     </td>
   </tr>
 </table>
 
-There's also a sound timeline with separate dialogue, voice, effects, and music lanes. **Export film** turns the finished cut into one MP4. The [full feature list](docs/FEATURES.md) covers the rest.
+Pictures, models, references, music, and takes all live in one searchable library, so you can use them again. The [full feature list](docs/FEATURES.md) covers the rest.
 
 ## What it can look like
 
@@ -156,7 +156,7 @@ It's built with .NET 10, React 19, and SQLite. [Architecture](docs/ARCHITECTURE.
 
 **Does it run on macOS or Linux?** Not yet. Version 0.1.0 supports Windows only.
 
-**What's in this repository?** The app, its tests, its guides, and small workflow templates. It has no model files, credentials, or private projects. The screenshots and the clip at the top show a made-up test project, and the vault fight is a short excerpt from a finished film.
+**What's in this repository?** The app, its tests, its guides, and small workflow templates. It has no model files, credentials, or private projects. The screenshots show the sample project that comes with the app. The clip at the top is from a made-up test project, and the vault fight is a short excerpt from a finished film.
 
 ## License
 

@@ -557,7 +557,7 @@ function CreateAssetLauncher({ hasTimeline, references, onOpenMusic, onClose, on
   const [route, setRoute] = useState<'fast' | 'precision'>('fast')
   const openImageLab = () => onOpenGeneration({ id: crypto.randomUUID(), name: name.trim(), initialPrompt: prompt.trim(), route, references })
   return <Dialog className="edit-dialog create-asset-dialog" onClose={onClose} labelledBy="create-asset-title">
-    <header><div><p className="eyebrow">Asset library</p><h2 id="create-asset-title">New asset</h2></div><button onClick={onClose} aria-label="Close asset creator">×</button></header>
+    <header><div><p className="eyebrow">Asset library</p><h2 id="create-asset-title">New asset</h2></div><button onClick={onClose} aria-label="Close asset creator"><X size={18} /></button></header>
     <div className="edit-dialog-body">
       <div className="create-asset-tabs" role="tablist"><button role="tab" aria-selected={mode === 'image'} onClick={() => setMode('image')}><ImagePlus />Image</button><button role="tab" aria-selected={mode === 'music'} onClick={() => setMode('music')}><Music2 />Music</button><button onClick={onImport}><Upload />Import</button></div>
       {mode === 'image' ? <div className="image-workshop">

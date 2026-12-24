@@ -199,7 +199,7 @@ export default function MusicCompositionWorkspace({ jobs, framesPerSecond, onPla
         <p className="asset-creation-note"><BadgeCheck size={15} />Codex drafts the lyrics and structure, YuE2 plans the melody and chords, and you can change all of it before anything is recorded.</p>
         <label>Song title<input value={title} maxLength={160} onChange={event => setTitle(event.target.value)} /></label>
         <label>Song description <small>an example, replace it with your own</small><textarea rows={4} value={description} onChange={event => setDescription(event.target.value)} /></label>
-        <label>Lyrics <small>optional — Codex can draft original lyrics</small><textarea rows={6} value={lyrics} onChange={event => setLyrics(event.target.value)} placeholder="[Verse]\nYour words here…" /></label>
+        <label>Lyrics <small>optional — Codex can draft original lyrics</small><textarea rows={6} value={lyrics} onChange={event => setLyrics(event.target.value)} placeholder={'[Verse]\nYour words here…'} /></label>
         <div className="music-field-grid"><label>Key<input value={songKey} onChange={event => setSongKey(event.target.value)} /></label><label>Tempo<input type="number" min={30} max={300} value={tempo} onChange={event => setTempo(Number(event.target.value))} /></label><label>Meter<input value={meter} onChange={event => setMeter(event.target.value)} /></label></div>
         <label>Style and instruments<textarea rows={3} value={style} onChange={event => setStyle(event.target.value)} /></label>
         <label>Performance direction<textarea rows={2} value={performancePrompt} onChange={event => setPerformancePrompt(event.target.value)} /></label>

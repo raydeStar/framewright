@@ -506,7 +506,7 @@ app.MapGet("/api/shots/{shotId:guid}/draft-workflow", async Task<IResult> (
     return Results.Ok(new DraftWorkflowSummary(
         entry?.Id ?? fallbackName.Replace(' ', '-').ToLowerInvariant(),
         entry?.Name ?? fallbackName,
-        useCurrentFrame == true ? "Current frame edit" : usesComposition ? "Sketch guided" : hasVisualReferences ? "Authority guided" : "Text to image",
+        useCurrentFrame == true ? "Current frame edit" : usesComposition ? "Sketch guided" : hasVisualReferences ? "Reference guided" : "Text to image",
         entry?.Summary ?? "Configured ComfyUI workflow.",
         usesComposition,
         entry?.Capabilities ?? [],

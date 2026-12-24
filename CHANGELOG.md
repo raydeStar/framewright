@@ -26,6 +26,16 @@
 - **Nothing cut off.** Review shows the whole picture and every button on an
   iPad. Dialogs keep their buttons in view, and codes, counts and headings no
   longer fall back to a serif font on Windows.
+- **Nothing covered up.** On an iPad, *Director Mode* no longer sits on top of
+  *Next* on the model page. A failed job's notice no longer covers the Quick
+  review buttons. With the iPad on its side, the shot page shows the box where
+  you describe a change, which used to be cut off.
+- **Easier to read.** Sound clips keep their name on one line, clear of the
+  waveform. The blank sketch page's hint shows up against its dark stage.
+  Search says *Approved* like every other screen. *Approved* is always green on
+  a reference card, and amber is kept for things that need you.
+- **Tidier.** Drop-downs, file pickers and close buttons look the same
+  everywhere, in every browser, and the Asset library's cards are quieter.
 
 ### Review
 - **Quick review.** The asset library's **Quick review** button opens one

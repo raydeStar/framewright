@@ -31,7 +31,7 @@ cd framewright
 .\scripts\start.ps1
 ```
 
-The launcher opens [http://127.0.0.1:5179](http://127.0.0.1:5179). It prefers the managed Docker runtime and falls back to the native Windows path when Docker Desktop is unavailable. Codex ImageGen, local voice, and every ComfyUI submission lane start off. Turn on ComfyUI images, ComfyUI video, or one-click Codex images in **Production setup → Image and video generation**, which also tests the ComfyUI address. `scripts/setup.ps1` remains available for voice, music, and scripted setup.
+The launcher opens [http://127.0.0.1:5179](http://127.0.0.1:5179). It prefers the managed Docker runtime and falls back to the native Windows path when Docker Desktop is unavailable. Codex ImageGen, local voice, and every ComfyUI submission lane start off. Turn on ComfyUI images, ComfyUI video, or one-click Codex images in **Settings**, under **Image and video generation**, which also tests the ComfyUI address. `scripts/setup.ps1` remains available for voice, music, and scripted setup.
 
 ```powershell
 .\scripts\start.ps1 -Rebuild  # rebuild after container or application changes

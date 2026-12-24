@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CircleAlert, Clapperboard, Download, Film, Image, LoaderCircle, Square } from 'lucide-react'
+import { CircleAlert, Clapperboard, Download, Film, Image, LoaderCircle, Square, X } from 'lucide-react'
 import { studioApi } from '../api'
 import type { FilmExportRequest, FilmExportStatus, FilmShotSource, JobSummary, StudioSnapshot } from '../types'
 import Dialog from './Dialog'
@@ -45,7 +45,7 @@ export default function FilmExportDialog({ studio, onClose, onJobQueued }: { stu
   const option = (key: keyof FilmExportRequest, label: string, detail: string) => <label className="film-option"><input type="checkbox" checked={options[key]} onChange={event => setOptions(current => ({ ...current, [key]: event.target.checked }))} /><span><strong>{label}</strong><small>{detail}</small></span></label>
 
   return <Dialog className="edit-dialog film-export-dialog" onClose={onClose} labelledBy="film-export-title">
-    <header><div><p className="eyebrow">Finished cut</p><h2 id="film-export-title">Export film</h2></div><button onClick={onClose} aria-label="Close film export">×</button></header>
+    <header><div><p className="eyebrow">Finished cut</p><h2 id="film-export-title">Export film</h2></div><button onClick={onClose} aria-label="Close film export"><X size={18} /></button></header>
     <div className="edit-dialog-body">
       {status ? <p className="film-summary"><Clapperboard size={16} /><span><strong>{studio.project.sequenceCode} · {studio.project.sequenceName}</strong><small>{seconds.toFixed(1)} s · {status.deliveryWidth} × {status.deliveryHeight} · {status.framesPerSecond} fps · {status.audioClips} audio {status.audioClips === 1 ? 'clip' : 'clips'} · {status.captions} {status.captions === 1 ? 'caption' : 'captions'}</small></span></p>
         : !error && <p className="film-summary"><LoaderCircle className="spin" size={16} /><span><strong>Checking the sequence</strong><small>Finding the best picture for every shot.</small></span></p>}

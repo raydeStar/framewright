@@ -17,7 +17,7 @@ Framewright sends image and video jobs to your own ComfyUI and ships no models. 
 | `minimax_h3_video_vae_fp16.safetensors` | `vae` | 4.9 | H3 video |
 | `minimax_h3_audio_vae_fp32.safetensors` | `vae` | 0.6 | Follow blockout motion (H3, optional; the node requires it though the take is silent) |
 
-The image routes need about 49 GB and H3 video about 39 GB, plus 0.6 GB for the optional follow-motion route. **Test connection** in Production setup asks ComfyUI, read-only, whether it has every node and model file each configured workflow uses, and names any missing file with the folder it belongs in. The video preflight runs the same check before a render is sent. To use other models, see the [workflow templates](../workflows/README.md).
+The image routes need about 49 GB and H3 video about 39 GB, plus 0.6 GB for the optional follow-motion route. **Test connection**, under **Settings**, asks ComfyUI, read-only, whether it has every node and model file each configured workflow uses, and names any missing file with the folder it belongs in. The video preflight runs the same check before a render is sent. To use other models, see the [workflow templates](../workflows/README.md).
 
 **H3 has its own license.** The MIT License covers Framewright, not the MiniMax H3 files. MiniMax offers those under the [MiniMax H3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE). The version dated August 2, 2026 does not cover use in the European Union, the United Kingdom, South Korea, or the United States, and that includes the videos H3 makes. MiniMax takes [license applications](https://platform.minimax.io/h3-license) from those places. Read the current license before you download the files.
 
@@ -25,4 +25,4 @@ The image routes need about 49 GB and H3 video about 39 GB, plus 0.6 GB for the 
 
 ## Turn it on
 
-Open **Production setup → Image and video generation** in Framewright, check the ComfyUI address, and switch on the routes you want. Every route starts switched off.
+Press **Settings** in Framewright, find **Image and video generation**, check the ComfyUI address, and switch on the routes you want. Every route starts switched off.

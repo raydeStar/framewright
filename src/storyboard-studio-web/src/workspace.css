@@ -62,6 +62,7 @@ button.primary { font-weight: 650; }
 .board-heading { align-items: center; gap: 16px; margin-bottom: 21px; }
 .board-heading h1, .asset-hero h1 { font: 620 clamp(1.75rem,2.4vw,2.375rem)/1.2 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif; letter-spacing: -.033em; }
 .board-heading .lede { display: none; }
+@media (min-width: 681px) { .board-heading h1 { white-space: nowrap; } }
 .board-heading .eyebrow { margin: 0 0 3px; }
 .board-heading-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 14px; margin: 0; }
 .board-view-switch { order: 1; }
@@ -69,7 +70,7 @@ button.primary { font-weight: 650; }
 .board-heading-tools .sequence-metrics { background: none; border: 0; }
 .board-heading-tools .metric { min-width: 72px; text-align: center; padding: 3px 12px; }
 .board-heading-tools .metric strong { font-size: var(--text-lg); font-weight: 550; }
-.board-heading-tools .metric span { font-size: var(--text-2xs); }
+.board-heading-tools .metric span { font-size: var(--text-2xs); white-space: nowrap; }
 .board-shortcuts { margin: 0 0 24px; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)) auto; background: var(--surface-1); border: 1px solid var(--line); border-radius: 11px; padding: 5px; gap: 4px; }
 .board-shortcuts button { display:flex; align-items:center; gap: 10px; min-height: 50px; padding: 6px 14px; background: transparent; font-weight: 600; font-size: var(--text-md); color: var(--text); border: 0; border-radius: 7px; text-align: left; }
 .board-shortcuts button:hover, .board-shortcuts button:focus-visible { background: var(--surface-3); }
@@ -168,7 +169,8 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
   .context-bar { padding-inline:10px; }
   .studio-create { min-height:44px; }
   .board-heading-tools .sequence-metrics { width:auto; }
-  .board-heading-tools .metric { min-width:60px; padding:4px; }
+  .board-heading-tools .metric { min-width:60px; padding:4px 6px; }
+  .board-heading-tools .metric span { letter-spacing:.02em; }
   .toolbox-card { padding:15px; }
 }
 @media (max-width: 680px) {
@@ -207,7 +209,7 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
   .image-revision-header { display:grid; grid-template-columns:auto minmax(130px,1fr) auto auto; gap:14px; align-items:center; padding-block:12px; }
   .image-revision-header-actions { justify-self:end; }
 }
-@media(min-width:861px) and (max-width:1249px) {
+@media(min-width:761px) and (max-width:1249px) {
   .image-revision-header { grid-template-columns:auto minmax(0,1fr) auto; gap:8px; }
   .image-revision-header-actions { grid-column:1 / -1; justify-content:flex-end; }
   .image-revision-header > div > p:last-child { display:none; }
@@ -235,9 +237,16 @@ dialog.studio-dialog.toolbox::backdrop { background: rgb(3 7 13 / 76%); backdrop
 .asset-thumbnail.image img { object-fit: contain; }
 .board-shortcuts button { justify-content: center; }
 .board-shortcuts button + button { box-shadow: -6px 0 0 -5px var(--line); }
-@media (max-width: 1080px) { .board-shortcuts button { justify-content: flex-start; } }
+@media (max-width: 1080px) {
+  .board-shortcuts button { justify-content: flex-start; }
+  .board-shortcuts button:nth-child(3n+1) { box-shadow: none; }
+}
+@media (max-width: 680px) {
+  .board-shortcuts button:nth-child(even) { box-shadow: -6px 0 0 -5px var(--line); }
+  .board-shortcuts button:nth-child(odd) { box-shadow: none; }
+}
 
-.sound-home { overflow: auto; background: var(--surface-app); }
+.sound-home { overflow: auto; background: var(--surface-0); }
 .sound-home > div { max-width: 1130px; margin: auto; padding: clamp(18px, 5vw, 78px) 26px; }
 .sound-home h1 { margin: 4px 0 26px; font-weight: 580; font-size: var(--text-3xl); letter-spacing: -.03em; }
 .sound-choices { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 18px; margin-bottom: 22px; }
@@ -316,3 +325,19 @@ dialog.music-composition-dialog { --surface-overlay: #1b1f1d; }
   .board-shelf > div { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .board-shelf header { align-items: flex-start; flex-direction: column; }
 }
+
+/* Drop-downs look the same in every browser. Safari otherwise paints its own
+   grey box, which ignores the width and height it is given. The arrow is drawn
+   from gradients so it can use the theme's colours. */
+:root select:not([multiple], [size]) {
+  appearance: none;
+  padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--quiet) 50%), linear-gradient(135deg, var(--quiet) 50%, transparent 50%);
+  background-position: right 14px center, right 9px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) { :root select:not([multiple], [size]) { appearance: auto; } }
+
+/* The sketch stage is dark. The paper's sheen on it reads as a smudge. */
+.sketch-workspace:not(.drawing-pad) .sketch-paper { background: none; }

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { flushSync } from 'react-dom'
 import { Aperture, ArrowLeft, AudioLines, ArrowRight, BadgeCheck, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleDot, CircleSlash, Clapperboard, Plus, Film, GalleryHorizontalEnd, Globe2, Grid2X2, Library, LoaderCircle, LockKeyhole, MessageCircle, RefreshCw, Search, Settings, Sparkles, WandSparkles, X } from 'lucide-react'
 import { ApiError, studioApi } from './api'
+import { approvalWords } from './approvalWords'
 import { drawingDraft } from './drawingFiles'
 import { getSupersededJobIds } from './jobState'
 import Dialog from './components/Dialog'
@@ -753,7 +754,7 @@ function CommandPalette({ studio, onClose, onWorkspace, onShot, onTool, onAsset 
         const index = i + workspaces.length
         return <button key={item.id} role="option" id={optionId(index)} aria-selected={index === activeIndex} className={index === activeIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(index)} onClick={() => onTool(item.id)}><item.icon /><span><strong>{item.label}</strong><small>{item.detail}</small></span><ArrowRight size={16} /></button>
       })}</div>}
-      {shots.length > 0 && <div className="command-group" role="group" aria-label={normalized ? 'Matching shots' : 'Shots'}><p>{normalized ? 'Matching shots' : 'Shots'}</p>{shots.slice(0, 6).map((shot, index) => { const actionIndex = workspaceCount + index; return <button key={shot.id} id={optionId(actionIndex)} role="option" aria-selected={activeIndex === actionIndex} className={activeIndex === actionIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(actionIndex)} onClick={() => onShot(shot.id)}><span className="command-code">{shot.code}</span><span><strong>{shot.title}</strong><small>{shot.stage} v{shot.version} · {shot.approval}</small></span><ArrowRight size={16} /></button> })}</div>}
+      {shots.length > 0 && <div className="command-group" role="group" aria-label={normalized ? 'Matching shots' : 'Shots'}><p>{normalized ? 'Matching shots' : 'Shots'}</p>{shots.slice(0, 6).map((shot, index) => { const actionIndex = workspaceCount + index; return <button key={shot.id} id={optionId(actionIndex)} role="option" aria-selected={activeIndex === actionIndex} className={activeIndex === actionIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(actionIndex)} onClick={() => onShot(shot.id)}><span className="command-code">{shot.code}</span><span><strong>{shot.title}</strong><small>{shot.stage} v{shot.version} · {approvalWords[shot.approval]}</small></span><ArrowRight size={16} /></button> })}</div>}
       {media.length > 0 && <div className="command-group" role="group" aria-label="Matching assets"><p>Assets</p>{media.map((asset, i) => {
         const index = i + mediaStart
         return <button key={asset.id} id={optionId(index)} role="option" aria-selected={activeIndex === index}
