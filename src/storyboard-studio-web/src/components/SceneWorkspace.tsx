@@ -701,7 +701,11 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
       : <div className="scene-layout">
           <section className="scene-stage-shell">
             {scene.instances.length === 0 && !directorMode && <p className="scene-stage-hint" data-testid="scene-stage-hint"><strong>An empty stage</strong>Add a Person, Box or Floor under Objects to start blocking out your shot.</p>}
-            <Suspense fallback={<div className="asset-loading"><LoaderCircle className="spin" /><span>Opening the scene view…</span></div>}>
+            {/* The same boxes the 3D view fills, so nothing below them moves when it arrives. */}
+            <Suspense fallback={<div className="scene-viewport waiting">
+              <div className="scene-stage-frame"><div className="scene-stage asset-loading"><LoaderCircle className="spin" /><span>Opening the scene view…</span></div></div>
+              <div className="scene-viewport-bar" />
+            </div>}>
               <SceneViewport
                 instances={scene.instances}
                 camera={lookThrough && shotCamera ? shotCamera : scene.camera}

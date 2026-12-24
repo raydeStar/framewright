@@ -149,3 +149,34 @@ test('a tablet on its side still shows the whole shot and sketch pages', async (
   const panel = page.locator('.sketch-inspector')
   await expectApart(panel.locator('> header > span'), panel.getByText('Creative brief', { exact: true }), 'The panel heading runs into the brief')
 })
+
+test('pages hold still while their 3D view loads, so a tap lands on what it was aimed at', async ({ page, request }, testInfo) => {
+  const scenes = await (await request.get('/api/scenes')).json() as unknown[]
+  if (scenes.length === 0) expect((await request.post('/api/scenes', { headers, data: { name: 'Slow stage' } })).ok()).toBeTruthy()
+
+  // Each 3D view arrives in its own file. Hold them back, the way a slow tablet does.
+  const release: Record<string, () => void> = {}
+  for (const view of ['SceneViewport', 'ModelViewer']) {
+    const held = new Promise<void>(resolve => { release[view] = resolve })
+    await page.route(new RegExp(`${view}[^/]*\\.js`), async route => { await held; await route.continue() })
+  }
+  const staysPut = async (view: string, below: Locator, arrived: Locator) => {
+    await expect(page.getByText(/^Opening the (scene|3D) view…$/)).toBeVisible()
+    const before = (await below.boundingBox())!
+    release[view]()
+    await expect(arrived).toBeVisible()
+    expect(Math.abs((await below.boundingBox())!.y - before.y), `${view} moved the page when it arrived`).toBeLessThanOrEqual(2)
+  }
+
+  await page.goto('/')
+  const workspaces = page.getByRole('navigation', { name: 'Production workspaces' })
+  await workspaces.getByRole('button', { name: 'Scene', exact: true }).click()
+  await staysPut('SceneViewport', page.getByTestId('scene-objects'), page.getByRole('button', { name: 'Frame all' }))
+
+  const label = `holds-still-${testInfo.project.name}`
+  await workspaces.getByRole('button', { name: 'Assets', exact: true }).click()
+  await page.locator('.asset-hero input[type="file"]').setInputFiles(ownModel(label))
+  await page.getByRole('button', { name: `Open ${label}` }).click()
+  const model = page.getByTestId('model-workspace')
+  await staysPut('ModelViewer', model.getByRole('heading', { name: 'Revisions' }), model.getByTestId('model-paint'))
+})
