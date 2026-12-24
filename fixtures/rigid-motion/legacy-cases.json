@@ -1,0 +1,746 @@
+{
+  "about": "Swings saved before a rigid part's hinge was its own, recorded from the arithmetic that drew them (main at ccf8510). RigidMotionSampler.cs and rigidMotion.ts must both still give these numbers when a motion names no version. ownHinge is the pivot, in the object's own space, that plays the same swing under version 2; null means none does and the swing stays version 1.",
+  "cases": [
+    {
+      "name": "An unturned door",
+      "position": [
+        4,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          -1,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1.5708,
+        "seconds": 2,
+        "pingPong": false
+      },
+      "ownHinge": [
+        -1,
+        0,
+        0
+      ],
+      "samples": [
+        {
+          "time": 0,
+          "position": [
+            4,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "angle": 0
+        },
+        {
+          "time": 0.5,
+          "position": [
+            3.9239,
+            0,
+            -0.3827
+          ],
+          "rotation": [
+            0,
+            0.3927,
+            0
+          ],
+          "angle": 0.3927
+        },
+        {
+          "time": 1,
+          "position": [
+            3.7071,
+            0,
+            -0.7071
+          ],
+          "rotation": [
+            0,
+            0.7854,
+            0
+          ],
+          "angle": 0.7854
+        },
+        {
+          "time": 1.6,
+          "position": [
+            3.309,
+            0,
+            -0.9511
+          ],
+          "rotation": [
+            0,
+            1.2566,
+            0
+          ],
+          "angle": 1.2566
+        },
+        {
+          "time": 2,
+          "position": [
+            3,
+            0,
+            -1
+          ],
+          "rotation": [
+            0,
+            1.5708,
+            0
+          ],
+          "angle": 1.5708
+        }
+      ]
+    },
+    {
+      "name": "An unturned door stretched to twice its width",
+      "position": [
+        4,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        2,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          -1,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1.5708,
+        "seconds": 2,
+        "pingPong": false
+      },
+      "ownHinge": [
+        -0.5,
+        0,
+        0
+      ],
+      "samples": [
+        {
+          "time": 0,
+          "position": [
+            4,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "angle": 0
+        },
+        {
+          "time": 0.5,
+          "position": [
+            3.9239,
+            0,
+            -0.3827
+          ],
+          "rotation": [
+            0,
+            0.3927,
+            0
+          ],
+          "angle": 0.3927
+        },
+        {
+          "time": 1,
+          "position": [
+            3.7071,
+            0,
+            -0.7071
+          ],
+          "rotation": [
+            0,
+            0.7854,
+            0
+          ],
+          "angle": 0.7854
+        },
+        {
+          "time": 1.6,
+          "position": [
+            3.309,
+            0,
+            -0.9511
+          ],
+          "rotation": [
+            0,
+            1.2566,
+            0
+          ],
+          "angle": 1.2566
+        },
+        {
+          "time": 2,
+          "position": [
+            3,
+            0,
+            -1
+          ],
+          "rotation": [
+            0,
+            1.5708,
+            0
+          ],
+          "angle": 1.5708
+        }
+      ]
+    },
+    {
+      "name": "A gate turned and stretched, swinging about its own upright",
+      "position": [
+        1.5,
+        0.4,
+        -2
+      ],
+      "rotation": [
+        0,
+        0.8,
+        0
+      ],
+      "scale": [
+        2,
+        1,
+        0.5
+      ],
+      "motion": {
+        "pivot": [
+          0.6,
+          0.2,
+          2.5
+        ],
+        "axis": "Y",
+        "fromRadians": -0.3,
+        "toRadians": 1.2,
+        "seconds": 4,
+        "pingPong": true
+      },
+      "ownHinge": [
+        -0.687683,
+        0.2,
+        4.344361
+      ],
+      "samples": [
+        {
+          "time": 0,
+          "position": [
+            2.2656,
+            0.4,
+            -2.0657
+          ],
+          "rotation": [
+            0,
+            0.5,
+            0
+          ],
+          "angle": -0.3
+        },
+        {
+          "time": 1,
+          "position": [
+            0.4723,
+            0.4,
+            -1.4901
+          ],
+          "rotation": [
+            0,
+            1.25,
+            0
+          ],
+          "angle": 0.45
+        },
+        {
+          "time": 2,
+          "position": [
+            -0.4475,
+            0.4,
+            0.1533
+          ],
+          "rotation": [
+            0,
+            2,
+            0
+          ],
+          "angle": 1.2
+        },
+        {
+          "time": 3.2,
+          "position": [
+            0.788,
+            0.4,
+            -1.711
+          ],
+          "rotation": [
+            0,
+            1.1,
+            0
+          ],
+          "angle": 0.3
+        },
+        {
+          "time": 4,
+          "position": [
+            2.2656,
+            0.4,
+            -2.0657
+          ],
+          "rotation": [
+            0,
+            0.5,
+            0
+          ],
+          "angle": -0.3
+        }
+      ]
+    },
+    {
+      "name": "A lantern leaning along its own swing",
+      "position": [
+        0,
+        2.4,
+        1
+      ],
+      "rotation": [
+        0.3,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          0,
+          1.5,
+          0
+        ],
+        "axis": "X",
+        "fromRadians": -0.4,
+        "toRadians": 0.4,
+        "seconds": 3,
+        "pingPong": true
+      },
+      "ownHinge": [
+        0,
+        1.433005,
+        -0.44328
+      ],
+      "samples": [
+        {
+          "time": 0,
+          "position": [
+            0,
+            2.5184,
+            1.5841
+          ],
+          "rotation": [
+            -0.1,
+            0,
+            0
+          ],
+          "angle": -0.4
+        },
+        {
+          "time": 0.75,
+          "position": [
+            0,
+            2.4,
+            1
+          ],
+          "rotation": [
+            0.3,
+            0,
+            0
+          ],
+          "angle": 0
+        },
+        {
+          "time": 1.5,
+          "position": [
+            0,
+            2.5184,
+            0.4159
+          ],
+          "rotation": [
+            0.7,
+            0,
+            0
+          ],
+          "angle": 0.4
+        },
+        {
+          "time": 2.4000000000000004,
+          "position": [
+            0,
+            2.4048,
+            1.1199
+          ],
+          "rotation": [
+            0.22,
+            0,
+            0
+          ],
+          "angle": -0.08
+        },
+        {
+          "time": 3,
+          "position": [
+            0,
+            2.5184,
+            1.5841
+          ],
+          "rotation": [
+            -0.1,
+            0,
+            0
+          ],
+          "angle": -0.4
+        }
+      ]
+    },
+    {
+      "name": "A turned part spinning on its own centre",
+      "position": [
+        2,
+        1,
+        -1
+      ],
+      "rotation": [
+        0,
+        1.1,
+        0
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.5
+      ],
+      "motion": {
+        "pivot": [
+          0,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 3,
+        "seconds": 2.5,
+        "pingPong": false
+      },
+      "ownHinge": [
+        0,
+        0,
+        0
+      ],
+      "samples": [
+        {
+          "time": 0,
+          "position": [
+            2,
+            1,
+            -1
+          ],
+          "rotation": [
+            0,
+            1.1,
+            0
+          ],
+          "angle": 0
+        },
+        {
+          "time": 0.625,
+          "position": [
+            2,
+            1,
+            -1
+          ],
+          "rotation": [
+            0,
+            1.85,
+            0
+          ],
+          "angle": 0.75
+        },
+        {
+          "time": 1.25,
+          "position": [
+            2,
+            1,
+            -1
+          ],
+          "rotation": [
+            0,
+            2.6,
+            0
+          ],
+          "angle": 1.5
+        },
+        {
+          "time": 2,
+          "position": [
+            2,
+            1,
+            -1
+          ],
+          "rotation": [
+            0,
+            3.5,
+            0
+          ],
+          "angle": 2.4
+        },
+        {
+          "time": 2.5,
+          "position": [
+            2,
+            1,
+            -1
+          ],
+          "rotation": [
+            0,
+            4.1,
+            0
+          ],
+          "angle": 3
+        }
+      ]
+    },
+    {
+      "name": "A hatch tilted off its swing axis",
+      "position": [
+        -1,
+        0.5,
+        2
+      ],
+      "rotation": [
+        0.5,
+        0.3,
+        0.2
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          1,
+          0,
+          0
+        ],
+        "axis": "Z",
+        "fromRadians": 0,
+        "toRadians": 1.2,
+        "seconds": 2,
+        "pingPong": false
+      },
+      "ownHinge": null,
+      "samples": [
+        {
+          "time": 0,
+          "position": [
+            -1,
+            0.5,
+            2
+          ],
+          "rotation": [
+            0.5,
+            0.3,
+            0.2
+          ],
+          "angle": 0
+        },
+        {
+          "time": 0.5,
+          "position": [
+            -0.9553,
+            0.2045,
+            2
+          ],
+          "rotation": [
+            0.5,
+            0.3,
+            0.5
+          ],
+          "angle": 0.3
+        },
+        {
+          "time": 1,
+          "position": [
+            -0.8253,
+            -0.0646,
+            2
+          ],
+          "rotation": [
+            0.5,
+            0.3,
+            0.8
+          ],
+          "angle": 0.6
+        },
+        {
+          "time": 1.6,
+          "position": [
+            -0.5735,
+            -0.3192,
+            2
+          ],
+          "rotation": [
+            0.5,
+            0.3,
+            1.16
+          ],
+          "angle": 0.96
+        },
+        {
+          "time": 2,
+          "position": [
+            -0.3624,
+            -0.432,
+            2
+          ],
+          "rotation": [
+            0.5,
+            0.3,
+            1.4
+          ],
+          "angle": 1.2
+        }
+      ]
+    },
+    {
+      "name": "A turned part swinging about the scene's X",
+      "position": [
+        3,
+        1,
+        0
+      ],
+      "rotation": [
+        0,
+        0.9,
+        0
+      ],
+      "scale": [
+        1,
+        2,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          0,
+          0.7,
+          0
+        ],
+        "axis": "X",
+        "fromRadians": 0,
+        "toRadians": 0.8,
+        "seconds": 2,
+        "pingPong": false
+      },
+      "ownHinge": null,
+      "samples": [
+        {
+          "time": 0,
+          "position": [
+            3,
+            1,
+            0
+          ],
+          "rotation": [
+            0,
+            0.9,
+            0
+          ],
+          "angle": 0
+        },
+        {
+          "time": 0.5,
+          "position": [
+            3,
+            1.014,
+            -0.1391
+          ],
+          "rotation": [
+            0.2,
+            0.9,
+            0
+          ],
+          "angle": 0.2
+        },
+        {
+          "time": 1,
+          "position": [
+            3,
+            1.0553,
+            -0.2726
+          ],
+          "rotation": [
+            0.4,
+            0.9,
+            0
+          ],
+          "angle": 0.4
+        },
+        {
+          "time": 1.6,
+          "position": [
+            3,
+            1.1385,
+            -0.418
+          ],
+          "rotation": [
+            0.64,
+            0.9,
+            0
+          ],
+          "angle": 0.64
+        },
+        {
+          "time": 2,
+          "position": [
+            3,
+            1.2123,
+            -0.5021
+          ],
+          "rotation": [
+            0.8,
+            0.9,
+            0
+          ],
+          "angle": 0.8
+        }
+      ]
+    }
+  ]
+}

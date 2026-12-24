@@ -937,9 +937,16 @@ public sealed record SceneClipBindingSummary(
 /// A rigid part turning about a declared pivot, with no skeleton involved. The
 /// pivot is a point in the object's own space, and it is the one point the
 /// motion leaves exactly where it is.
+///
+/// <paramref name="MotionVersion"/> is the version of the rules the swing plays
+/// under: 1 for one saved before the hinge was the object's own, whose pivot is
+/// an offset along the scene's axes; 2 for the object's own hinge. A scene
+/// always reports it. Left out, it is 1, in a save as in a snapshot: whatever
+/// wrote it did so before there were versions, and meant the first rules.
 /// </summary>
 public sealed record SceneRigidMotionSummary(
-    double[] Pivot, string Axis, double FromRadians, double ToRadians, double Seconds, bool PingPong);
+    double[] Pivot, string Axis, double FromRadians, double ToRadians, double Seconds, bool PingPong,
+    int? MotionVersion = null);
 
 /// <summary>
 /// Where one object sits at one exact time. Calculated, never stored.

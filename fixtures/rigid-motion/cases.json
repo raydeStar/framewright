@@ -1,0 +1,365 @@
+{
+  "about": "Where a rigid part is at one time. RigidMotionSampler.cs and rigidMotion.ts must both give these numbers to 4 decimals. The pivot and the axis are the object's own.",
+  "cases": [
+    {
+      "name": "An unturned door swings as it always has",
+      "position": [
+        4,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          -1,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1.5708,
+        "seconds": 2,
+        "pingPong": false,
+        "motionVersion": 2
+      },
+      "time": 2,
+      "expected": {
+        "position": [
+          3,
+          0,
+          -1
+        ],
+        "rotation": [
+          0,
+          1.5708,
+          0
+        ],
+        "angle": 1.5708
+      }
+    },
+    {
+      "name": "A door turned a quarter about Y keeps its own hinge",
+      "position": [
+        4,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        1.5708,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          -1,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1.5708,
+        "seconds": 2,
+        "pingPong": false,
+        "motionVersion": 2
+      },
+      "time": 2,
+      "expected": {
+        "position": [
+          3,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          3.1416,
+          0
+        ],
+        "angle": 1.5708
+      }
+    },
+    {
+      "name": "A turned door at twice the size is hinged at its scaled edge",
+      "position": [
+        4,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        1.5708,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        2
+      ],
+      "motion": {
+        "pivot": [
+          -1,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1.5708,
+        "seconds": 2,
+        "pingPong": false,
+        "motionVersion": 2
+      },
+      "time": 1,
+      "expected": {
+        "position": [
+          2.5858,
+          0,
+          0.5858
+        ],
+        "rotation": [
+          0,
+          2.3562,
+          0
+        ],
+        "angle": 0.7854
+      }
+    },
+    {
+      "name": "A part tipped about X swings about its own Y",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        1.5708,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          1,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1.5708,
+        "seconds": 2,
+        "pingPong": false,
+        "motionVersion": 2
+      },
+      "time": 2,
+      "expected": {
+        "position": [
+          1,
+          -1,
+          0
+        ],
+        "rotation": [
+          1.5708,
+          1.5708,
+          0
+        ],
+        "angle": 1.5708
+      }
+    },
+    {
+      "name": "A part turned on every axis and stretched swings about its own X and back",
+      "position": [
+        1.2,
+        0.5,
+        -3
+      ],
+      "rotation": [
+        0.3,
+        -0.8,
+        1.1
+      ],
+      "scale": [
+        1.5,
+        0.5,
+        2
+      ],
+      "motion": {
+        "pivot": [
+          0.4,
+          -0.2,
+          0.9
+        ],
+        "axis": "X",
+        "fromRadians": -0.5,
+        "toRadians": 1.2,
+        "seconds": 3,
+        "pingPong": true,
+        "motionVersion": 2
+      },
+      "time": 0.7,
+      "expected": {
+        "position": [
+          0.8036,
+          0.7994,
+          -3.1757
+        ],
+        "rotation": [
+          0.4528,
+          -0.5319,
+          1.1954
+        ],
+        "angle": 0.2933
+      }
+    },
+    {
+      "name": "A lantern swings about its own Z",
+      "position": [
+        -2,
+        3,
+        1
+      ],
+      "rotation": [
+        0.2,
+        0.4,
+        -0.6
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          0,
+          1,
+          0
+        ],
+        "axis": "Z",
+        "fromRadians": -0.6,
+        "toRadians": 0.6,
+        "seconds": 3,
+        "pingPong": true,
+        "motionVersion": 2
+      },
+      "time": 1.5,
+      "expected": {
+        "position": [
+          -1.4799,
+          2.8725,
+          0.7498
+        ],
+        "rotation": [
+          0.2,
+          0.4,
+          0
+        ],
+        "angle": 0.6
+      }
+    },
+    {
+      "name": "A part swings past a quarter turn about Y",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0.5,
+        1,
+        0.3
+      ],
+      "scale": [
+        1,
+        2,
+        1
+      ],
+      "motion": {
+        "pivot": [
+          0.5,
+          0,
+          0.25
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1.2,
+        "seconds": 2,
+        "pingPong": false,
+        "motionVersion": 2
+      },
+      "time": 2,
+      "expected": {
+        "position": [
+          0.5706,
+          -0.1067,
+          0.2482
+        ],
+        "rotation": [
+          0.9618,
+          2.2373,
+          -0.2612
+        ],
+        "angle": 1.2
+      }
+    },
+    {
+      "name": "A pivot at the origin on a part turned only about its swing axis does not move it",
+      "position": [
+        2,
+        0,
+        2
+      ],
+      "rotation": [
+        0,
+        0.7,
+        0
+      ],
+      "scale": [
+        3,
+        3,
+        3
+      ],
+      "motion": {
+        "pivot": [
+          0,
+          0,
+          0
+        ],
+        "axis": "Y",
+        "fromRadians": 0,
+        "toRadians": 1,
+        "seconds": 1,
+        "pingPong": false,
+        "motionVersion": 2
+      },
+      "time": 1,
+      "expected": {
+        "position": [
+          2,
+          0,
+          2
+        ],
+        "rotation": [
+          0,
+          1.7,
+          0
+        ],
+        "angle": 1
+      }
+    }
+  ]
+}

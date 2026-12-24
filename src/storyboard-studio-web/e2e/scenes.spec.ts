@@ -1046,10 +1046,17 @@ test('two characters share one clip with their own settings, and a door swings o
   await objects.getByLabel('Add model to scene').selectOption({ label: propName })
   await placement.getByLabel('Object name').fill('Door')
   await placement.getByLabel('position X').fill('5')
+  // Turned a quarter and stretched to twice its width, so the door's own hinge
+  // edge is not where a pivot read in scene axes would put it.
+  await placement.getByLabel('rotation Y').fill('1.5708')
+  await placement.getByLabel('scale X').fill('2')
   await motion.getByTestId('scene-add-motion').click()
   await motion.getByLabel('pivot X').fill('-1')
   await motion.getByLabel('Motion to').fill('1.5708')
   await motion.getByLabel('Motion seconds').fill('2')
+  // A new swing is on the object's own hinge from the start, before any save.
+  await expect(motion.getByText('Pivot (metres, in this object\'s own space)')).toBeVisible()
+  await expect(motion.getByTestId('scene-motion-legacy')).toHaveCount(0)
 
   await page.getByTestId('scene-save').click()
   await expect(page.getByTestId('scene-version')).toContainText('Version 2')
@@ -1092,12 +1099,20 @@ test('two characters share one clip with their own settings, and a door swings o
   expect(near(onScreen[lead.id][1], leadHand[1])).toBeTruthy()
   expect(near(onScreen[stunt.id][0], doubleHand[0] + stunt.position[0])).toBeTruthy()
 
-  // The door swings about the pivot it declared, and the pivot is the one point
-  // that does not move.
+  // The door swings about the pivot it declared in its own space: its own
+  // edge, 2 m out along its own X, which its turn puts at scene (5, 0, 2).
+  // That edge is the one point that does not move.
   const doorSample = await sample(door.id, 2)
   expect(doorSample.kind).toBe('RigidPart')
-  expect(doorSample.rotation[1]).toBeCloseTo(1.5708, 3)
-  expect(doorSample.position[0] - Math.cos(doorSample.rotation[1])).toBeCloseTo(4, 3)
+  expect(doorSample.rotation[1]).toBeCloseTo(3.1416, 3)
+  for (const time of [0, 1, 2]) {
+    const swung = await sample(door.id, time)
+    expect(swung.position[0] - 2 * Math.cos(swung.rotation[1])).toBeCloseTo(5, 3)
+    expect(swung.position[2] + 2 * Math.sin(swung.rotation[1])).toBeCloseTo(2, 3)
+  }
+  // And the view draws the door where the service says it is at the playhead.
+  const doorNow = await sample(door.id, 1)
+  onScreen[door.id].forEach((value: number, axis: number) => expect(value).toBeCloseTo(doorNow.position[axis], 3))
 
   // Playing and pausing changes what is drawn and nothing else: the scene is
   // still saved, at the version it was saved at.
@@ -1114,6 +1129,75 @@ test('two characters share one clip with their own settings, and a door swings o
   await expect(page.getByTestId('scene-clip')).toContainText('Arm raise')
   await expect(page.getByTestId('scene-motion').getByLabel('Clip speed')).toHaveValue('2')
   await expect(page.getByTestId('scene-motion').getByLabel('Loop')).toBeChecked()
+  verifyConsole()
+})
+
+test('a swing saved before the hinge was the object\'s own draws as it did until the artist changes it over', async ({ page }, testInfo) => {
+  const verifyConsole = failOnConsoleErrors(page, [/due to access control checks/, /TypeError: Load failed/])
+  const name = `Old hatch ${testInfo.project.name}`
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  const createdResponse = page.waitForResponse(response => response.url().endsWith('/api/scenes') && response.request().method() === 'POST')
+  await page.getByRole('button', { name: 'New scene' }).click()
+  const created = await (await createdResponse).json() as { id: string; version: number; name: string; camera: unknown; environment: unknown }
+  await expect(page.getByLabel('Scene name', { exact: true })).toHaveValue(created.name)
+
+  // A hatch tilted off its swing axis, as the upgrade leaves one that no pivot
+  // of its own reproduces: still under the rules it was saved with.
+  const hatch = crypto.randomUUID()
+  const seeded = await page.request.put(`/api/scenes/${created.id}`, {
+    headers: { 'X-Storyboard-Studio': '1' },
+    data: {
+      expectedVersion: created.version, name, camera: created.camera, environment: created.environment,
+      instances: [{
+        id: hatch, assetId: null, name: 'Hatch', position: [0.5, 0.4, 1], rotation: [0.5, 0.3, 0.2], scale: [1, 1, 1],
+        placeholder: { shape: 'Box', size: [1, 0.1, 1] },
+        motion: { pivot: [0.5, 0, 0], axis: 'Z', fromRadians: 0, toRadians: 0.9, seconds: 2, pingPong: false, motionVersion: 1 },
+      }],
+    },
+  })
+  expect(seeded.ok()).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  await expect(page.getByLabel('Scene name', { exact: true })).toHaveValue(name)
+  // On a tablet the list sits under the view and moves down as the view loads.
+  await expect(page.getByTestId('scene-viewport')).toHaveAttribute('data-state', 'ready')
+  const row = page.getByTestId('scene-objects').getByRole('button', { name: /Hatch/ })
+  await row.click()
+  await expect(row).toHaveAttribute('aria-pressed', 'true')
+
+  const motion = page.getByTestId('scene-motion')
+  const stage = page.getByTestId('scene-stage')
+  const drawn = async () => (JSON.parse((await stage.evaluate(node => node.dataset.posed)) ?? '{}') as Record<string, number[]>)[hatch]
+  const said = async (time: number) =>
+    (await (await page.request.get(`/api/scenes/${created.id}/instances/${hatch}/motion-sample?time=${time}`)).json() as { position: number[] }).position
+
+  // Where the build before the change drew it at its end: recorded, not computed.
+  const before = [0.6892, 0.0083, 1]
+  await motion.getByLabel('Playback time').fill('2')
+  await expect.poll(async () => (await drawn())?.map(value => value.toFixed(3))).toEqual(before.map(value => value.toFixed(3)))
+  await expect(motion.getByText('Pivot (metres, along the scene\'s axes)')).toBeVisible()
+  await expect(motion.getByTestId('scene-motion-legacy')).toContainText('swings exactly as it was drawn')
+  await motion.getByTestId('scene-motion-legacy').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('old-swing.png'), fullPage: true })
+
+  // Opening and saving it never re-reads it.
+  await page.getByTestId('scene-placement').getByLabel('Object name').fill('Old hatch')
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 3')
+  await expect(motion.getByTestId('scene-motion-legacy')).toBeVisible()
+  expect((await said(2)).map(value => value.toFixed(3))).toEqual(before.map(value => value.toFixed(3)))
+
+  // Changing it over is the artist's own act: the view moves at once, the scene
+  // only when it is saved, and then the two agree.
+  await motion.getByRole('button', { name: 'Use the object\'s own hinge' }).click()
+  await expect(motion.getByTestId('scene-motion-legacy')).toHaveCount(0)
+  await expect.poll(async () => Math.abs((await drawn())[2] - before[2])).toBeGreaterThan(0.05)
+  expect((await said(2)).map(value => value.toFixed(3))).toEqual(before.map(value => value.toFixed(3)))
+  await page.getByTestId('scene-save').click()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 4')
+  const after = await said(2)
+  await expect.poll(async () => (await drawn()).every((value, axis) => Math.abs(value - after[axis]) < 0.0002)).toBe(true)
   verifyConsole()
 })
 

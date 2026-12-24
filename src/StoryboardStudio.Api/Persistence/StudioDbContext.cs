@@ -949,6 +949,12 @@ public sealed class SceneInstanceRecord
     public double MotionTo { get; set; }
     public double MotionSeconds { get; set; }
     public bool MotionPingPong { get; set; }
+    /// <summary>
+    /// The rules this swing plays under. A row written before the column
+    /// existed, and a project package exported before it, is version 1 until
+    /// its hinge is carried over; see RigidMotionSampler.
+    /// </summary>
+    public int MotionVersion { get; set; } = 1;
     public required string Name { get; set; }
     public int SortOrder { get; set; }
     public double PositionX { get; set; }

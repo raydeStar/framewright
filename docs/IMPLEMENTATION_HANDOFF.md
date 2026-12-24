@@ -1,5 +1,38 @@
 # Framewright implementation handoff
 
+## A turned part swings on its own hinge, and saved swings stay as they were (2026-12-22)
+
+- **Defect.** A rigid part's pivot is entered in the object's own space, but the
+  viewport and the service both read it along the scene's axes, so a turned or
+  stretched door swung about a point off its face.
+- **Rule.** `RigidMotionSampler.cs` and `rigidMotion.ts` read the pivot and the
+  axis as the object's own (`motionVersion` 2). The viewport, the motion sample
+  and evaluation, and a still's blocking contract all use it.
+- **Saved scenes.** Migration `20261222-rigid-part-own-hinge-v39`, with a
+  pre-migration backup, adds `SceneInstances.MotionVersion` (existing rows 1) and
+  carries each swing over with `RigidMotionSampler.OwnHinge`: the pivot turned and
+  scaled back into the object's space, kept only if both versions agree at 33 times
+  through the swing. That is the usual result for an object turned only about its
+  swing axis, stretched or not. A swing with no such pivot, on an object tilted off that
+  axis, stays version 1 and keeps the old arithmetic. Scene versions are not raised,
+  because an approved still can only be rendered while its scene's version matches.
+- **Packages.** An import runs the same conversion. The package schema is unchanged.
+- **Finished stills.** `SceneShotBindings.SnapshotJson` is never rewritten. A frozen
+  swing with no version is version 1, so its blocking words do not change.
+- **Editing.** The Motion inspector labels a version 1 pivot as along the scene's
+  axes and offers **Use the object's own hinge**, which can move the swing and is
+  kept only by a save. A save that omits the version is version 1, since it comes
+  from a page opened before the upgrade, which draws every swing that way.
+- **Proof.** `RigidHingeUpgradeTests` (old-schema upgrade, package import, save rules,
+  a still of a turned and stretched door) and `RigidMotionPivotTests`, against numbers
+  and words recorded from the build before the change; `rigidMotion.test.ts`; and two
+  journeys in `scenes.spec.ts` on desktop and iPad.
+- **Limits.** A package made by this version and opened in an older Framewright plays
+  a turned or scaled object's swing under the old reading. A page left open across the
+  upgrade does the same if it reads a converted scene again before it is reloaded, so
+  a still rendered from it then would show the swing in the wrong place. The service
+  cannot tell such a page from a new one; reloading is the cure.
+
 ## 3D views come back after a graphics reset (2026-12-19)
 
 - **Why.** A driver update, a driver reset or WebKit evicting an old context
@@ -1364,7 +1397,7 @@ The UI uses five persistent rail workspaces plus a focused authority workspace:
 - **Shot:** image/sketch canvas, poseable blocking layer, shot inspector, exact authority packet, comments, markup, generation actions.
 - **Scene:** small editable scenes of distinct instances, each pinned to an exact model revision or drawn as explicit stand-in geometry (including a posable person that can be cast as a character, and image cards), with an orbit camera and basic key/ambient lighting. Two instances of one model move independently; placement is numeric or by handles on the selected object, and dragging empty space orbits the camera rather than moving anything. A scene saves as one unit against the version it was read at, so a stale save is refused instead of overwriting newer work. An instance whose model is unavailable draws as a placeholder and keeps its identity, and removing an instance never touches the library asset.
 - **Model generation:** a reference image can be frozen into a model-generation request and queued as durable owned work that survives leaving the screen. The Reference Asset Compiler does the work behind one typed gateway; a missing capability blocks before submission, an uncommissioned route refuses while still reporting what it could do, an interrupted run is reconciled or rerun out loud, a stale source is labelled rather than rejected, and a duplicate delivery produces no second model. Generated models enter the library through the same validated gate imported ones do.
-- **Motion:** a clip is read from a model's own file and bound to a scene object, with that object's own trim, speed, loop, playback position, and root-motion policy, so two characters can share one clip and play it differently. A mismatched skeleton or an impossible trim is refused before anything plays; a new binding to another model's clip also needs that model's exact skeleton fingerprint, not just matching bone names. Root motion reaches the scene exactly once, under the rules the binding was saved with: a binding made before scene motion plays exactly as it was always drawn, and a new one keeps the pelvis height in the pose while Offset moves the object by the clip's ground travel from its trim-in, turned and scaled once by the object. A moving loop keeps the distance it has covered. Only the artist moves an older binding onto scene motion. The viewport and the server share one formula, checked against golden vectors in `fixtures/motion/`; the scene evaluation endpoint holds a clip's end through a longer shot, while a single-object sample still refuses a time past it. A blocking still places a walking character where its clip has taken it. A rigid part turns about a pivot declared in its own space, with no skeleton. Playback draws; only a save writes.
+- **Motion:** a clip is read from a model's own file and bound to a scene object, with that object's own trim, speed, loop, playback position, and root-motion policy, so two characters can share one clip and play it differently. A mismatched skeleton or an impossible trim is refused before anything plays; a new binding to another model's clip also needs that model's exact skeleton fingerprint, not just matching bone names. Root motion reaches the scene exactly once, under the rules the binding was saved with: a binding made before scene motion plays exactly as it was always drawn, and a new one keeps the pelvis height in the pose while Offset moves the object by the clip's ground travel from its trim-in, turned and scaled once by the object. A moving loop keeps the distance it has covered. Only the artist moves an older binding onto scene motion. The viewport and the server share one formula, checked against golden vectors in `fixtures/motion/`; the scene evaluation endpoint holds a clip's end through a longer shot, while a single-object sample still refuses a time past it. A blocking still places a walking character where its clip has taken it. A rigid part turns about a pivot and an axis declared in its own space, so its hinge turns and scales with it, with no skeleton. Playback draws; only a save writes.
 - **Rigs:** a model's skeleton, bind data, and skin weights are read from the stored bytes. A rig is called animation-ready only when it matches the one documented humanoid profile and passes every check; a skeleton named anything else is an unknown skeleton, and a static prop simply has no skeleton. A rig can be posed for inspection, which is calculated from the file and stored nowhere.
 - **Blockout from a reference:** an agent can read the reference image the artist has selected into a bounded construction plan: roles, library matches, simple stand-in geometry (including a posed person and an image card citing a project picture), approximate scale, motion intent, a camera, and what it could not see. The plan is bound to the exact reference bytes and builds nothing until the artist approves it, which creates a new scene of placeholders and existing models and starts no generation. Each object keeps the role and plan it came from.
 - **Scene direction:** notes can be pinned to a point on one object, anchored in that object's own space against the exact model revision they were measured on; re-pinning the object to another revision marks the note stale rather than moving it. A browser agent can read which object is selected and stage a change to that one instance, which the artist applies into working state and then saves. Two identical props are two different objects throughout.

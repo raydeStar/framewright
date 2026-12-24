@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { AmbientLight, AnimationMixer, Bone, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, GridHelper, InterpolateDiscrete, LoopOnce, LoopRepeat, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, SkinnedMesh, SphereGeometry, SRGBColorSpace, TextureLoader, Vector2, Vector3, WebGLRenderer, type AnimationAction, type AnimationClip, type BufferGeometry, type Texture } from 'three'
+import { AmbientLight, AnimationMixer, Bone, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, GridHelper, InterpolateDiscrete, LoopOnce, LoopRepeat, MathUtils, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, SkinnedMesh, SphereGeometry, SRGBColorSpace, TextureLoader, Vector2, Vector3, WebGLRenderer, type AnimationAction, type AnimationClip, type BufferGeometry, type Texture } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { settleTransform, type HandleMode, type SceneInstanceTransform } from '../sceneTransforms'
+import { rigidMotionAt } from '../rigidMotion'
 import { buildMannequin, mannequinJoint, poseMannequin } from './sceneMannequin'
 import { turnJoint, type JointTurns, type PersonJoint } from '../scenePoses'
 import { frameGuide, framedFieldOfView, orbitCameraPosition } from '../sceneFraming'
@@ -654,20 +655,6 @@ export default function SceneViewport({ instances, camera, environment, selected
       return { ...extra, position: [object.position.x, object.position.y, object.position.z].map(value => Number(value.toFixed(4))), bones }
     }
 
-    const rigidTransform = (instance: SceneInstanceSummary, playhead: number) => {
-      const motion = instance.motion!
-      const ratio = motion.seconds > 0 ? Math.min(playhead, motion.seconds) / motion.seconds : 0
-      const eased = motion.pingPong ? (ratio <= 0.5 ? ratio * 2 : (1 - ratio) * 2) : ratio
-      const angle = motion.fromRadians + (motion.toRadians - motion.fromRadians) * eased
-      const axis = motion.axis === 'X' ? new Vector3(1, 0, 0) : motion.axis === 'Y' ? new Vector3(0, 1, 0) : new Vector3(0, 0, 1)
-      const turn = new Matrix4().makeRotationAxis(axis, angle)
-      const pivot = new Vector3(motion.pivot[0], motion.pivot[1], motion.pivot[2])
-      // Turning about a pivot is a turn about the origin plus the offset that
-      // puts the pivot back where it was.
-      const correction = pivot.clone().sub(pivot.clone().applyMatrix4(turn))
-      return { angle, correction }
-    }
-
     /** The far end of what a clip moves: the bone a test can watch. */
     const watched = (root: Object3D, bone: string) => {
       let start: Object3D | undefined
@@ -692,15 +679,9 @@ export default function SceneViewport({ instances, camera, environment, selected
         if (!object) continue
 
         if (instance.motion) {
-          const { angle, correction } = rigidTransform(instance, playhead)
-          object.position.set(
-            instance.position[0] + correction.x,
-            instance.position[1] + correction.y,
-            instance.position[2] + correction.z)
-          object.rotation.set(
-            instance.rotation[0] + (instance.motion.axis === 'X' ? angle : 0),
-            instance.rotation[1] + (instance.motion.axis === 'Y' ? angle : 0),
-            instance.rotation[2] + (instance.motion.axis === 'Z' ? angle : 0))
+          const swung = rigidMotionAt(instance.motion, instance.position, instance.rotation, instance.scale, playhead)
+          object.position.set(swung.position[0], swung.position[1], swung.position[2])
+          object.rotation.set(swung.rotation[0], swung.rotation[1], swung.rotation[2])
           watchable[instance.id] = [object.position.x, object.position.y, object.position.z].map(value => Number(value.toFixed(4)))
           motion[instance.id] = motionRecord(object, { kind: 'RigidPart' })
           continue
