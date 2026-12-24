@@ -100,7 +100,7 @@ are checked.
    check for the packet it is about to send and blocks it when something is
    missing. If ComfyUI still refuses a prompt, the job error names the missing
    file or node instead of quoting ComfyUI's JSON. Install the files the
-   [main README](../README.md#set-up-comfyui-for-generation) lists first.
+   [ComfyUI setup guide](../docs/COMFYUI_SETUP.md) lists first.
 
 ---
 
