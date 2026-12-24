@@ -2418,14 +2418,6 @@ dialog.studio-dialog.edit-dialog.collection-dialog { width: min(430px, calc(100v
   .scene-workspace.director-mode .scene-stage{height:auto;min-height:200px}
 }
 .scene-viewport-bar{position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;color:var(--muted);font-size:var(--text-xs)}
-/* While a 3D view loads, its bar is empty: hold the height its buttons will
-   need, which grows as a narrower screen wraps them onto more rows. */
-.scene-viewport.waiting .scene-viewport-bar,.model-viewer.waiting .model-viewer-bar{min-height:40px}
-.scene-viewport.waiting .scene-stage,.model-viewer.waiting .model-stage{cursor:default}
-.scene-stage-shell:has(.scene-viewport.waiting) .scene-stage-hint{display:none}
-@media (max-width: 1100px) { .model-viewer.waiting .model-viewer-bar{min-height:68px} }
-@media (max-width: 700px) { .scene-viewport.waiting .scene-viewport-bar{min-height:88px} .model-viewer.waiting .model-viewer-bar{min-height:115px} }
-@media (max-width: 480px) { .scene-viewport.waiting .scene-viewport-bar{min-height:158px} }
 .scene-viewport-bar button{min-height:40px;padding:0 13px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface-2);color:var(--text);font-weight:650;cursor:pointer}
 .scene-viewport-bar button:disabled{opacity:.5;cursor:default}
 .scene-viewport-bar button.active{border-color:var(--accent);background:var(--accent-bg);color:var(--accent-strong)}

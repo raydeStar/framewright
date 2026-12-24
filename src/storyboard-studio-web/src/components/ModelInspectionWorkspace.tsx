@@ -248,12 +248,7 @@ export default function ModelInspectionWorkspace({ asset, onBack, backLabel = 'A
     <div className="model-layout">
       <section className="model-stage-shell">
         {profile
-          // The same boxes the 3D view fills, so nothing below them moves when it arrives.
-          ? <Suspense fallback={<div className="model-viewer waiting">
-              <div className="model-stage asset-loading"><LoaderCircle className="spin" /><span>Opening the 3D view…</span></div>
-              <div className="model-viewer-bar" />
-              <p className="model-viewer-orbit">&nbsp;</p>
-            </div>}>
+          ? <Suspense fallback={<div className="asset-loading"><LoaderCircle className="spin" /><span>Opening the 3D view…</span></div>}>
               <ModelViewer
                 key={profile.assetId}
                 contentUrl={profile.contentUrl}

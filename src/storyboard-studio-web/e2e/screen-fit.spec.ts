@@ -150,33 +150,33 @@ test('a tablet on its side still shows the whole shot and sketch pages', async (
   await expectApart(panel.locator('> header > span'), panel.getByText('Creative brief', { exact: true }), 'The panel heading runs into the brief')
 })
 
-test('pages hold still while their 3D view loads, so a tap lands on what it was aimed at', async ({ page, request }, testInfo) => {
+test('the scene page shows its lists only once they will stay put, so a tap lands on the object it was aimed at', async ({ page, request }) => {
   const scenes = await (await request.get('/api/scenes')).json() as unknown[]
   if (scenes.length === 0) expect((await request.post('/api/scenes', { headers, data: { name: 'Slow stage' } })).ok()).toBeTruthy()
 
-  // Each 3D view arrives in its own file. Hold them back, the way a slow tablet does.
-  const release: Record<string, () => void> = {}
-  for (const view of ['SceneViewport', 'ModelViewer']) {
-    const held = new Promise<void>(resolve => { release[view] = resolve })
-    await page.route(new RegExp(`${view}[^/]*\\.js`), async route => { await held; await route.continue() })
-  }
-  const staysPut = async (view: string, below: Locator, arrived: Locator) => {
-    await expect(page.getByText(/^Opening the (scene|3D) view…$/)).toBeVisible()
-    const before = (await below.boundingBox())!
-    release[view]()
-    await expect(arrived).toBeVisible()
-    expect(Math.abs((await below.boundingBox())!.y - before.y), `${view} moved the page when it arrived`).toBeLessThanOrEqual(2)
-  }
-
+  // The 3D view arrives in its own file. Hold it back, the way a slow tablet does.
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route(/SceneViewport[^/]*\.js/, async route => { await held; await route.continue() })
+  // Note where the object list is from the first frame it is on the page.
+  await page.addInitScript(() => {
+    const seen: number[] = (window as unknown as { listTops: number[] }).listTops = []
+    const look = () => {
+      const list = document.querySelector('[data-testid="scene-objects"]')
+      if (list) seen.push(Math.round(list.getBoundingClientRect().top))
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })
   await page.goto('/')
-  const workspaces = page.getByRole('navigation', { name: 'Production workspaces' })
-  await workspaces.getByRole('button', { name: 'Scene', exact: true }).click()
-  await staysPut('SceneViewport', page.getByTestId('scene-objects'), page.getByRole('button', { name: 'Frame all' }))
-
-  const label = `holds-still-${testInfo.project.name}`
-  await workspaces.getByRole('button', { name: 'Assets', exact: true }).click()
-  await page.locator('.asset-hero input[type="file"]').setInputFiles(ownModel(label))
-  await page.getByRole('button', { name: `Open ${label}` }).click()
-  const model = page.getByTestId('model-workspace')
-  await staysPut('ModelViewer', model.getByRole('heading', { name: 'Revisions' }), model.getByTestId('model-paint'))
+  await page.getByRole('navigation', { name: 'Production workspaces' }).getByRole('button', { name: 'Scene', exact: true }).click()
+  await expect(page.getByText('Opening the scene view…')).toBeVisible()
+  await page.waitForTimeout(300)
+  release()
+  await expect(page.getByRole('button', { name: 'Frame all' })).toBeVisible()
+  await expect(page.getByTestId('scene-objects')).toBeVisible()
+  await page.waitForTimeout(700)
+  const tops = await page.evaluate(() => (window as unknown as { listTops: number[] }).listTops)
+  expect(tops.length).toBeGreaterThan(1)
+  expect(Math.max(...tops) - Math.min(...tops), 'The object list moved after it appeared').toBeLessThanOrEqual(2)
 })

@@ -698,38 +698,34 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
           <button className="primary" disabled={busy} onClick={() => guardLeave('start a new scene', () => void create())}>Create a scene</button>
           <div><button className="secondary" onClick={() => onTool('models')}>Browse models</button><button className="secondary" onClick={() => onTool('model')}>Image to 3D</button></div>
         </section></div>
-      : <div className="scene-layout">
+      // The 3D view and the lists below it appear together. On a tablet, a list
+      // shown first would drop when the view arrived, and taps would miss it.
+      : <Suspense fallback={<div className="asset-loading"><LoaderCircle className="spin" /><span>Opening the scene view…</span></div>}><div className="scene-layout">
           <section className="scene-stage-shell">
             {scene.instances.length === 0 && !directorMode && <p className="scene-stage-hint" data-testid="scene-stage-hint"><strong>An empty stage</strong>Add a Person, Box or Floor under Objects to start blocking out your shot.</p>}
-            {/* The same boxes the 3D view fills, so nothing below them moves when it arrives. */}
-            <Suspense fallback={<div className="scene-viewport waiting">
-              <div className="scene-stage-frame"><div className="scene-stage asset-loading"><LoaderCircle className="spin" /><span>Opening the scene view…</span></div></div>
-              <div className="scene-viewport-bar" />
-            </div>}>
-              <SceneViewport
-                instances={scene.instances}
-                camera={lookThrough && shotCamera ? shotCamera : scene.camera}
-                framing={lookThrough && shotCamera ? {
-                  aspect: studio.project.deliveryWidth / studio.project.deliveryHeight,
-                  label: `${shot?.code ?? 'Shot'} camera · ${studio.project.deliveryWidth} × ${studio.project.deliveryHeight}`,
-                } : undefined}
-                environment={scene.environment}
-                selectedId={selectedId}
-                noteMode={noteMode}
-                playhead={playhead}
-                playing={playing}
-                onSelect={setSelectedId}
-                onPlaceNote={placeNote}
-                onTransform={(instanceId, transform) => editInstance(instanceId, item => ({ ...item, ...transform }))}
-                onPose={(instanceId, joints) => editInstance(instanceId, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, joints } } : item)}
-                poseJoint={poseJoint}
-                onPoseJoint={setPoseJoint}
-                onCaptureReady={capture => setCaptureStill(() => capture)}
-                onCameraChange={(camera: SceneCameraSummary) => lookThrough && shotCamera
-                  ? setShotCamera(settleCamera(camera))
-                  : edit(current => ({ ...current, camera }))}
-              />
-            </Suspense>
+            <SceneViewport
+              instances={scene.instances}
+              camera={lookThrough && shotCamera ? shotCamera : scene.camera}
+              framing={lookThrough && shotCamera ? {
+                aspect: studio.project.deliveryWidth / studio.project.deliveryHeight,
+                label: `${shot?.code ?? 'Shot'} camera · ${studio.project.deliveryWidth} × ${studio.project.deliveryHeight}`,
+              } : undefined}
+              environment={scene.environment}
+              selectedId={selectedId}
+              noteMode={noteMode}
+              playhead={playhead}
+              playing={playing}
+              onSelect={setSelectedId}
+              onPlaceNote={placeNote}
+              onTransform={(instanceId, transform) => editInstance(instanceId, item => ({ ...item, ...transform }))}
+              onPose={(instanceId, joints) => editInstance(instanceId, item => item.placeholder ? { ...item, placeholder: { ...item.placeholder, joints } } : item)}
+              poseJoint={poseJoint}
+              onPoseJoint={setPoseJoint}
+              onCaptureReady={capture => setCaptureStill(() => capture)}
+              onCameraChange={(camera: SceneCameraSummary) => lookThrough && shotCamera
+                ? setShotCamera(settleCamera(camera))
+                : edit(current => ({ ...current, camera }))}
+            />
           </section>
 
           <aside className="scene-inspector" aria-label="Scene contents">
@@ -1243,6 +1239,6 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
               <p className="model-note" data-testid="scene-version">Version {scene.version}{dirty ? ' · unsaved changes' : ' · saved'}</p>
             </section>
           </aside>
-        </div>}
+        </div></Suspense>}
   </main>
 }

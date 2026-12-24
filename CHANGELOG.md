@@ -30,9 +30,9 @@
   *Next* on the model page. A failed job's notice no longer covers the Quick
   review buttons. With the iPad on its side, the shot page shows the box where
   you describe a change, which used to be cut off.
-- **Nothing moves under your finger.** On a tablet, the scene and model pages
-  hold still while their 3D view loads. Before, the page jumped as the view
-  arrived, and a tap could miss the object it was aimed at.
+- **Nothing moves under your finger.** On a tablet, the scene page's object
+  list appears together with the 3D view above it. Before, the list came first
+  and dropped when the view arrived, so a tap could miss its object.
 - **Easier to read.** Sound clips keep their name on one line, clear of the
   waveform. The blank sketch page's hint shows up against its dark stage.
   Search says *Approved* like every other screen. *Approved* is always green on
