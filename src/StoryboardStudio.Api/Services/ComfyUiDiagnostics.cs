@@ -282,7 +282,7 @@ internal static class ComfyUiHeadroom
 {
     internal const string Title = "ComfyUI keeps GPU memory free for H3";
     internal const double RecommendedGb = 4;
-    // H3's diffusion model, text encoder, and video VAE (the README's sizes).
+    // H3's diffusion model, text encoder, and video VAE (docs/COMFYUI_SETUP.md's sizes).
     private const double H3ModelsGb = 39;
     // A card this large holds them whole, with room to spare.
     private const double WholeFitGb = 48;

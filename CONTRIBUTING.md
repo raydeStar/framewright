@@ -9,7 +9,8 @@ generation path is correct.
 
 1. Create a normal branch from `main`; do not create a linked worktree.
 2. Preserve existing local changes and the artist's ComfyUI queue.
-3. Keep secrets, generated media, databases, and production assets outside Git.
+3. Keep secrets, generated media, databases, and production assets outside Git. The two
+   front-page clips named in `.gitignore` are the only exception.
 4. State whether a change affects composition, identity, wardrobe, style,
    world rules, provider dispatch, or review state.
 
