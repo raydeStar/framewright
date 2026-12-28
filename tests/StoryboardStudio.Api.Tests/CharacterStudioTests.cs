@@ -1,0 +1,398 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Numerics;
+using System.Text.Json;
+using StoryboardStudio.Api.Services;
+using StoryboardStudio.Api.Services.Characters;
+using StoryboardStudio.Core;
+
+namespace StoryboardStudio.Api.Tests;
+
+/// <summary>
+/// Rig &amp; Animate. The figure these run on has one arm and one leg longer than
+/// the other on purpose, so a mix-up between left and right cannot pass.
+/// </summary>
+public sealed class CharacterStudioTests
+{
+    private const double Millimetre = 0.001;
+    private static readonly string[] FrontOnly = ["front"];
+    private static readonly int[] Nodding = [20, 0, 0];
+    private static byte[] Fixture(string name) => File.ReadAllBytes(ModelFixtures.Path(name));
+
+    private static CharacterBody Figure()
+    {
+        var (model, error) = SkinnedModel.Read(Fixture("rigged-figure.glb"));
+        Assert.Null(error);
+        var (map, problem) = HumanoidMap.Find(model!);
+        Assert.Null(problem);
+        return new CharacterBody(model!, map!);
+    }
+
+    private static Vector3 V(double x, double y, double z) => new((float)x, (float)y, (float)z);
+    private static void Near(Vector3 expected, Vector3 actual, double within = Millimetre) =>
+        Assert.True(Vector3.Distance(expected, actual) <= within, $"Expected {expected}, got {actual}.");
+
+    [Theory]
+    [InlineData("upperarm_l", "left", "upperArm")]
+    [InlineData("calf_r", "right", "lowerLeg")]
+    [InlineData("ball_l", "left", "toe")]
+    [InlineData("index_02_r", "right", "index")]
+    [InlineData("mixamorig:LeftForeArm", "left", "lowerArm")]
+    [InlineData("mixamorigRightUpLeg", "right", "upperLeg")]
+    [InlineData("LeftLeg", "left", "lowerLeg")]
+    [InlineData("DEF-upper_arm.L", "left", "upperArm")]
+    [InlineData("DEF-shin.R.001", "right", "lowerLeg")]
+    [InlineData("RightHand", "right", "hand")]
+    [InlineData("J_Bip_L_UpperLeg", "left", "upperLeg")]
+    [InlineData("Pelvis", null, "hips")]
+    public void BonesAreRecognisedUnderTheNamesOtherToolsGiveThem(string bone, string? side, string part) =>
+        Assert.Equal((side, part), HumanoidMap.Read(bone));
+
+    [Theory]
+    [InlineData("ik_foot_l")]
+    [InlineData("upperarm_twist_01_l")]
+    [InlineData("hand_r_socket")]
+    [InlineData("center_of_mass")]
+    [InlineData("spine_03")]
+    public void HelpersAreNotMistakenForTheBodyPartTheyAreNamedAfter(string bone) => Assert.Null(HumanoidMap.Read(bone).Part);
+
+    [Fact]
+    public void AnEmptyPoseLeavesTheCharacterWhereTheFileRestsIt()
+    {
+        var body = Figure();
+        body.Take(body.Resolve(new CharacterPose()));
+        // This figure's knees are built bent slightly backwards, which no pose here will do to a person.
+        foreach (var role in body.Map.Roles.Keys.Where(role => !role.EndsWith("LowerLeg", StringComparison.Ordinal))) Near(body.Rest(role), body.At(role));
+    }
+
+    [Fact]
+    public void OutMeansAwayFromTheBodyOnBothSides()
+    {
+        var body = Figure();
+        body.Take(body.Resolve(CharacterMotions.Find("arms-out")!.Script.Keys[0].Pose));
+        // The character faces +Z, so its left is +X.
+        Near(body.At("leftUpperArm") + V(body.Length("left", "upperArm", "lowerArm", "hand"), 0, 0), body.At("leftHand"));
+        Near(body.At("rightUpperArm") - V(body.Length("right", "upperArm", "lowerArm", "hand"), 0, 0), body.At("rightHand"));
+    }
+
+    [Fact]
+    public void KneesBendForwardAndElbowsBendBack()
+    {
+        var body = Figure();
+        body.Take(body.Resolve(new CharacterPose(Hips: [0, -0.4, 0])));
+        foreach (var side in HumanoidMap.Sides)
+        {
+            Near(body.Rest(HumanoidMap.Role(side, "foot")), body.At(HumanoidMap.Role(side, "foot")));
+            Assert.True(body.At(HumanoidMap.Role(side, "lowerLeg")).Z > body.At(HumanoidMap.Role(side, "foot")).Z + 0.1f);
+        }
+        body.Take(body.Resolve(new CharacterPose(LeftArm: new(Hand: [0, 0, 0.6]))));
+        Assert.True(body.At("leftLowerArm").Y < body.At("leftUpperArm").Y);
+    }
+
+    [Theory]
+    [InlineData("leftHand", 0.35, 1.2, 0.3)]
+    [InlineData("rightHand", -0.1, 1.0, 0.35)]
+    [InlineData("leftFoot", 0.25, 0.4, 0.3)]
+    [InlineData("rightFoot", -0.2, 0.3, -0.2)]
+    public void ADraggedHandOrFootArrivesEvenWhenTheBodyIsBent(string part, double x, double y, double z)
+    {
+        var body = Figure();
+        var start = new CharacterPose(Hips: [0.05, -0.2, 0], HipsTurn: [5, 20, 0], Spine: [15, -10, 5]);
+        var pose = body.Dragged(start, part, V(x, y, z));
+        body.Take(body.Resolve(pose));
+        Near(V(x, y, z), body.At(part));
+        // Only the dragged limb was reworded.
+        Assert.Equal(start.Spine, pose.Spine);
+        (string Part, bool Said)[] limbs = [("leftHand", pose.LeftArm is not null), ("rightHand", pose.RightArm is not null), ("leftFoot", pose.LeftLeg is not null), ("rightFoot", pose.RightLeg is not null)];
+        Assert.All(limbs, limb => Assert.Equal(limb.Part == part, limb.Said));
+    }
+
+    [Fact]
+    public void AReachThatIsTooFarSaysHowFarItFellShort()
+    {
+        var body = Figure();
+        var notes = new List<string>();
+        body.Take(body.Resolve(new CharacterPose(Hips: [0, 0.3, 0], LeftArm: new(Hand: [0, 0, 1.5])), notes), notes);
+        Assert.Contains(notes, note => note.StartsWith("The left hand cannot reach that far", StringComparison.Ordinal));
+        Assert.Contains(notes, note => note.StartsWith("The left foot cannot stay there", StringComparison.Ordinal));
+        Assert.DoesNotContain(notes, note => note.Contains("right hand", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void EveryBuiltInMotionMeasuresCleanSoAFaultItFindsIsTheRigs()
+    {
+        var body = Figure();
+        foreach (var entry in CharacterMotions.All)
+        {
+            Assert.Null(CharacterMotions.Problem(entry.Script));
+            var findings = CharacterChecks.Motion(body, BakedMotion.Of(body, entry.Script));
+            Assert.True(findings.All(finding => finding.Level == "info"), $"{entry.Id}: {string.Join("; ", findings.Select(finding => finding.What))}");
+        }
+    }
+
+    [Theory]
+    [InlineData("slides along the floor", "left foot")]
+    [InlineData("goes below the floor", "right foot")]
+    [InlineData("jumps in a single frame", "right hand")]
+    [InlineData("loop does not close", "hips")]
+    public void EachFaultIsFoundWhereItIs(string what, string where)
+    {
+        var body = Figure();
+        CharacterPose from = new(), to = what[..4] switch
+        {
+            "slid" => new(LeftLeg: new([0, 0, 0.2])),
+            "goes" => new(Hips: [0, -0.1, 0], RightLeg: new([0, -0.05, 0])),
+            "jump" => new(RightArm: new([0, 1, 0])),
+            _ => new(Hips: [0, -0.1, 0]),
+        };
+        var loop = what[..4] == "loop";
+        CharacterMotionKey[] keys = loop ? [new(0, from), new(1, to)] : [new(0, from, what[..4] == "jump" ? "hold" : null), new(0.5, to), new(1, from)];
+        var findings = CharacterChecks.Motion(body, BakedMotion.Of(body, new("Fault", 1, loop, keys)));
+        Assert.Contains(findings, finding => finding.Level is "problem" or "watch" && finding.Where == where && finding.What.Contains(what, StringComparison.Ordinal));
+        Assert.DoesNotContain(findings, finding => finding.Where == (where.StartsWith("left", StringComparison.Ordinal) ? "right foot" : "left foot"));
+    }
+
+    [Fact]
+    public void ASavedMotionIsTheSameMotionOnTheSameSkeletonToTheScenesOwnSampler()
+    {
+        var source = Fixture("rigged-figure.glb");
+        var body = Figure();
+        var script = CharacterMotions.Find("walk")!.Script with { Name = "Kept walk" };
+        var motion = BakedMotion.Of(body, script);
+        var clip = MotionClipWriter.Write(source, body, motion, script);
+
+        var before = GlbModelInspector.Inspect(source).Profile!.Rig;
+        var read = GlbModelInspector.Inspect(clip);
+        Assert.True(read.Ok, read.Error);
+        Assert.Equal(before.Fingerprint, read.Profile!.Rig.Fingerprint);
+        Assert.True(read.Profile.Rig.BindPoseValid && read.Profile.Rig.SkinWeightsValid);
+        var kept = Assert.Single(read.Profile.Clips);
+        Assert.True(kept.Supported, string.Join(" ", kept.Findings));
+
+        // The scene plays it by its own arithmetic, onto the original character's rig.
+        foreach (var index in new[] { 0, 7, 19, motion.Frames.Length - 1 })
+        {
+            body.Show(motion.Frames[index]);
+            // The scene decides where the root goes; here it is let follow the clip.
+            var hips = motion.Frames[index].Translations[body.Map["hips"]];
+            var played = ClipSampler.Sample(before, kept, index / motion.FramesPerSecond, [hips.X, hips.Y, hips.Z]);
+            Assert.True(played.Ok, played.Error);
+            foreach (var role in new[] { "leftHand", "rightHand", "leftFoot", "rightFoot", "head" })
+            {
+                var joint = played.Joints.Single(joint => joint.Bone == body.Model.Nodes[body.Map[role]].Name);
+                Near(body.At(role), V(joint.Position[0], joint.Position[1], joint.Position[2]));
+            }
+        }
+        using var document = JsonDocument.Parse(SkinnedModel.Chunks(clip)!.Value.Json);
+        var opened = MotionClipWriter.ScriptIn(document.RootElement)!;
+        Assert.Equal(script.Keys.Length, opened.Keys.Length);
+        Assert.Equal(script.Keys[3].Pose.LeftLeg!.Foot, opened.Keys[3].Pose.LeftLeg!.Foot);
+    }
+
+    [Theory]
+    [InlineData("walk", 0.21)]
+    [InlineData("range-of-motion", 8.13)]
+    [InlineData("range-of-motion", 9.41)]
+    [InlineData("range-of-motion", 14.2)]
+    [InlineData("wave", 0.41)]
+    public void AMomentBetweenKeysCanBeSaidAsAPoseThatLooksTheSame(string motion, double time)
+    {
+        var body = Figure();
+        var script = CharacterMotions.Find(motion)!.Script;
+        time = Math.Round(time * BakedMotion.Rate) / BakedMotion.Rate;
+        body.Show(BakedMotion.Of(body, script).Frames[(int)Math.Round(time * BakedMotion.Rate)]);
+        var before = body.Map.Roles.Keys.ToDictionary(role => role, body.At);
+        var words = BakedMotion.Words(body, script, time);
+        Assert.Null(CharacterMotions.Problem(words));
+        body.Take(body.Resolve(words));
+        foreach (var (role, place) in before) Near(place, body.At(role), 0.004);
+    }
+
+    [Fact]
+    public void AModelWhoseSkinRunsPastItsOwnFileIsRefusedInWords()
+    {
+        var file = Fixture("rigged-figure.glb");
+        var length = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(12));
+        var text = System.Text.Encoding.UTF8.GetString(file, 20, length);
+        var broken = System.Text.RegularExpressions.Regex.Replace(text, "\"count\": ?(\\d)(\\d*)", match => match.Value.Replace(match.Groups[1].Value + match.Groups[2].Value, "9" + new string('9', match.Groups[2].Length), StringComparison.Ordinal));
+        Assert.NotEqual(text, broken);
+        System.Text.Encoding.UTF8.GetBytes(broken).CopyTo(file, 20);
+        var (model, error) = SkinnedModel.Read(file);
+        Assert.Null(model);
+        Assert.False(string.IsNullOrWhiteSpace(error));
+    }
+
+    [Fact]
+    public async Task APageCanListPoseMeasureAndPictureACharacter()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        var prop = await ImportAsync(client, "asymmetric-block.glb");
+
+        var list = await client.GetFromJsonAsync<CharacterListItem[]>("/api/characters");
+        Assert.True(list!.Single(item => item.AssetId == figure).HasSkeleton);
+        Assert.False(list!.Single(item => item.AssetId == prop).HasSkeleton);
+
+        var detail = await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{figure}");
+        Assert.True(detail!.Humanoid);
+        Assert.Equal("LeftHand", detail.Bones["leftHand"]);
+        Assert.Contains(detail.Checks, check => check.What == "The left arm is longer than the other.");
+        var still = await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{prop}");
+        Assert.False(still!.Humanoid);
+        Assert.Equal("This model has no skeleton yet.", still.NotHumanoid);
+
+        var posed = await (await client.PostAsJsonAsync($"/api/characters/{figure}/pose",
+            new CharacterPoseRequest(null, new CharacterDrag("leftHand", [0.4, 1.3, 0.3])))).Content.ReadFromJsonAsync<CharacterPoseResult>();
+        Near(V(0.4, 1.3, 0.3), V(posed!.Handles.Single(handle => handle.Part == "leftHand").Position[0], posed.Handles.Single(handle => handle.Part == "leftHand").Position[1], posed.Handles.Single(handle => handle.Part == "leftHand").Position[2]));
+
+        var frames = await (await client.PostAsJsonAsync($"/api/characters/{figure}/frames", new CharacterMotionSource(Motion: "walk"))).Content.ReadFromJsonAsync<CharacterMotionFrames>();
+        Assert.Equal(33, frames!.FrameCount);
+        Assert.All(frames.Tracks, track => Assert.Equal(33 * 4, track.Rotations.Length));
+
+        using var picture = await client.PostAsJsonAsync($"/api/characters/{figure}/picture",
+            new CharacterPictureRequest(new CharacterMotionSource(Motion: "wave"), [0, 1], ["front", "left", "top"], 200));
+        Assert.Equal("image/png", picture.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(600, BinaryPrimitives.ReadInt32BigEndian((await picture.Content.ReadAsByteArrayAsync()).AsSpan(20)));
+    }
+
+    [Theory]
+    [InlineData("""{}""", "exactly one")]
+    [InlineData("""{"motion":"walk","pose":{}}""", "exactly one")]
+    [InlineData("""{"motion":"moonwalk"}""", "There is no \"moonwalk\"")]
+    [InlineData("""{"pose":{"leftArm":{"upper":[0,0,0]}}}""", "direction")]
+    [InlineData("""{"pose":{"leftArm":{"upper":[1,0]}}}""", "three numbers")]
+    [InlineData("""{"pose":{"leftLeg":{"foot":[0,0,0],"thigh":[0,-1,0]}}}""", "one or the other")]
+    [InlineData("""{"script":{"name":"x","duration":1,"loop":false,"keys":[]}}""", "at least one key")]
+    [InlineData("""{"script":{"name":"x","duration":1,"loop":false,"keys":[{"time":0.5,"pose":{}},{"time":0.5,"pose":{}}]}}""", "must come after")]
+    [InlineData("""{"script":{"name":"x","duration":900,"loop":false,"keys":[{"time":0,"pose":{}}]}}""", "between 0 and 30")]
+    [InlineData("""{"script":{"name":"x","duration":1,"loop":false,"keys":[{"time":0}]}}""", "has no pose")]
+    [InlineData("""{"clip":"Nothing"}""", "no clip called")]
+    public async Task AMotionThatCannotBePlayedIsRefusedInWords(string body, string says)
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        using var response = await client.PostAsync($"/api/characters/{figure}/frames", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(says, JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASavedMotionSurvivesARestartCanBeChangedAndLeavesTheCharacterAlone()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "storyboard-studio-tests", Guid.NewGuid().ToString("N"));
+        var script = new CharacterMotionScript("ignored", 1, false, [new(0, new()), new(1, new(Spine: [30, 0, 0]))]);
+        Guid figure, saved;
+        string hash;
+        using (var factory = new StudioApiFactory(root, deleteDataRoot: false))
+        {
+            using var client = factory.CreateClient();
+            figure = await ImportAsync(client, "rigged-figure.glb");
+            hash = (await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{figure}"))!.ContentHash;
+            var kept = await (await client.PostAsJsonAsync($"/api/characters/{figure}/motions", new SaveCharacterMotionRequest("Bow", script))).Content.ReadFromJsonAsync<JsonElement>();
+            saved = kept.GetProperty("id").GetGuid();
+            Assert.Equal("Bow", kept.GetProperty("displayName").GetString());
+            Assert.Equal("Pending", kept.GetProperty("reviewDecision").GetString());
+        }
+        using (var factory = new StudioApiFactory(root, deleteDataRoot: true))
+        {
+            using var client = factory.CreateClient();
+            var detail = await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{figure}");
+            Assert.Equal(hash, detail!.ContentHash);
+            var clip = Assert.Single(detail.Clips);
+            Assert.Equal((saved, "Bow", CharacterStudio.MadeHere), (clip.AssetId, clip.Name, clip.MadeBy));
+            Assert.Equal([30, 0, 0], clip.Script!.Keys[1].Pose.Spine!);
+            // A kept motion is not a character.
+            Assert.DoesNotContain((await client.GetFromJsonAsync<CharacterListItem[]>("/api/characters"))!, item => item.AssetId == saved);
+
+            var changed = clip.Script with { Keys = [clip.Script.Keys[0], new(1, new(Spine: [45, 0, 0]))] };
+            using var again = await client.PostAsJsonAsync($"/api/characters/{figure}/motions", new SaveCharacterMotionRequest("Deeper bow", changed, saved));
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+            var latest = Assert.Single((await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{figure}"))!.Clips);
+            Assert.Equal("Deeper bow", latest.Name);
+            Assert.Equal(2, (await client.GetFromJsonAsync<JsonElement[]>($"/api/assets/{saved}/revisions"))!.Length);
+
+            // The character itself is not a motion, so it cannot be saved over.
+            using var refused = await client.PostAsJsonAsync($"/api/characters/{figure}/motions", new SaveCharacterMotionRequest("Bow", script, figure));
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task AClipForAnotherSkeletonIsNotOfferedAndNotPlayed()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        var clips = await ImportAsync(client, "clip-arm-raise.glb");
+        var other = await ImportAsync(client, "clip-other-proportions.glb");
+        var detail = await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{figure}");
+        Assert.Contains(detail!.Clips, clip => clip.AssetId == clips && clip.Name == "Arm raise" && !clip.InThisModel);
+        using var played = await client.PostAsJsonAsync($"/api/characters/{figure}/measure", new CharacterMotionSource(Clip: "Arm raise", ClipAssetId: clips));
+        Assert.Equal(HttpStatusCode.OK, played.StatusCode);
+        using var refused = await client.PostAsJsonAsync($"/api/characters/{figure}/measure", new CharacterMotionSource(Clip: "Arm raise", ClipAssetId: other));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("different skeleton", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnAssistantCanPoseLookMeasureAndKeepButNotRigOrApprove()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        await ImportAsync(client, "rigged-figure.glb");
+        var tools = (await McpAsync(client, "tools/list", new { })).GetProperty("tools").EnumerateArray()
+            .Where(tool => tool.GetProperty("name").GetString()!.Contains("character", StringComparison.Ordinal))
+            .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+        string[] names = ["check_character_rig", "get_character", "get_character_motion", "list_characters", "look_at_character", "measure_character_motion", "pose_character", "save_character_motion"];
+        Assert.Equal(names, tools.Keys.Order(StringComparer.Ordinal));
+        Assert.All(tools, tool => Assert.Equal(tool.Key != "save_character_motion", tool.Value));
+
+        var look = await ToolAsync(client, "look_at_character", new { character = "rigged-figure", source = new { motion = "squat" }, views = FrontOnly, cellHeight = 200 });
+        var image = look.GetProperty("content")[0];
+        Assert.Equal("image", image.GetProperty("type").GetString());
+        Assert.Equal(200, BinaryPrimitives.ReadInt32BigEndian(image.GetProperty("data").GetBytesFromBase64().AsSpan(20)));
+
+        var script = new { duration = 1, loop = false, keys = new object[] { new { time = 0, pose = new { } }, new { time = 1, pose = new { head = Nodding } } } };
+        var kept = await ToolAsync(client, "save_character_motion", new { character = "rigged-figure", name = "Nod", script });
+        Assert.Contains("Pending", kept.GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+
+        // A refusal has to reach the assistant in words it can act on.
+        var wrong = await ToolAsync(client, "measure_character_motion", new { character = "rigged-figure", source = new { motion = "moonwalk" } });
+        Assert.True(wrong.GetProperty("isError").GetBoolean());
+        Assert.Contains("moonwalk", wrong.GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+    }
+
+    private static Task<JsonElement> ToolAsync(HttpClient client, string name, object arguments) => McpAsync(client, "tools/call", new { name, arguments });
+
+    private static async Task<JsonElement> McpAsync(HttpClient client, string method, object parameters)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method, @params = parameters }) };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        using var response = await client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        var json = body.TrimStart().StartsWith('{') ? body
+            : string.Concat(body.Split('\n').Where(line => line.StartsWith("data:", StringComparison.Ordinal)).Select(line => line[5..].Trim()));
+        using var document = JsonDocument.Parse(json);
+        Assert.False(document.RootElement.TryGetProperty("error", out var error), error.ToString());
+        return document.RootElement.GetProperty("result").Clone();
+    }
+
+    private static async Task<Guid> ImportAsync(HttpClient client, string fixture)
+    {
+        using var form = new MultipartFormDataContent();
+        var content = new ByteArrayContent(Fixture(fixture));
+        content.Headers.ContentType = new MediaTypeHeaderValue("model/gltf-binary");
+        form.Add(content, "file", fixture);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/assets/models") { Content = form };
+        request.Headers.Add("X-Storyboard-Studio", "1");
+        using var response = await client.SendAsync(request);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+    }
+}
