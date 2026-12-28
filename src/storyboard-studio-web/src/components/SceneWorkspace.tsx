@@ -540,7 +540,7 @@ export default function SceneWorkspace({ studio, onTool, onToast, proposalSignal
       clip: {
         clipAssetId: clipSourceId, clipName: clip.name, clipAssetName: null,
         start: 0, end: clip.duration, speed: 1, time: 0, loop: false,
-        ...clipDefaults(sourceProfile, clip.name),
+        ...clipDefaults(sourceProfile, clip.name, clip.sharedTravel),
       },
     }))
   }

@@ -533,6 +533,8 @@ export interface ModelClipSummary {
   name: string; duration: number; channelCount: number
   targetBones: string[]; paths: string[]; movesRoot: boolean
   supported: boolean; findings: string[]
+  /** Every topmost bone crosses the ground together, so a scene takes the travel off all of them. */
+  sharedTravel?: boolean
 }
 /** A clip bound to one object, with that object's own playback settings. */
 export interface SceneClipBindingSummary {
@@ -791,6 +793,8 @@ export interface CharacterNote {
 }
 export interface CharacterNoteRequest { body: string; part?: string; source?: CharacterMotionSource; time?: number; viewYaw?: number; viewPitch?: number }
 export interface CharacterNodeTrack { node: number; bone: string; rotations: number[]; translations?: number[] | null; scales?: number[] | null }
-export interface CharacterMotionFrames { name: string; framesPerSecond: number; frameCount: number; duration: number; loop: boolean; tracks: CharacterNodeTrack[]; notes: string[] }
+export interface CharacterMotionFrames { name: string; framesPerSecond: number; frameCount: number; duration: number; loop: boolean; tracks: CharacterNodeTrack[]; notes: string[]
+  /** For a motion that goes somewhere: where on the ground it has got to at each frame, x and z. */
+  journey?: number[][] | null }
 export interface CharacterPoseResult { pose: CharacterPose; tracks: CharacterNodeTrack[]; handles: CharacterHandle[]; notes: string[] }
 export interface CharacterMotionReport { name: string; duration: number; frameCount: number; clean: boolean; findings: CharacterFinding[]; measured: string }

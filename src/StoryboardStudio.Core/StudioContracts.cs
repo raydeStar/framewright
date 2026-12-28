@@ -912,11 +912,15 @@ public sealed record ModelColourChoice(string Colour, string Description);
 /// </summary>
 public sealed record ModelSizeChoice(string Size, string Description, double Metres);
 
-/// <summary>One reusable clip a model carries, as the file declares it.</summary>
+/// <summary>
+/// One reusable clip a model carries, as the file declares it. With
+/// <c>SharedTravel</c> every topmost bone crosses the ground together, so a scene
+/// must bind it under the rules that take the travel off all of them.
+/// </summary>
 public sealed record ModelClipSummary(
     string Name, double Duration, int ChannelCount,
     string[] TargetBones, string[] Paths, bool MovesRoot,
-    bool Supported, string[] Findings);
+    bool Supported, string[] Findings, bool SharedTravel = false);
 
 /// <summary>
 /// A clip bound to one scene object, with that object's own playback settings.

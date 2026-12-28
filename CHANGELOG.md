@@ -24,6 +24,12 @@
 - **The rig check notices misplaced hips.** Hip joints built partway down the
   thigh, which look like a second knee, are now called out.
 
+- **A walk and a jog that go somewhere.** Animate has six new stock motions:
+  walk, jog, start walking, stop walking, walk to jog and jog to walk. They fit
+  any humanoid and join end to end. The feet stay planted, and the view follows.
+  In a scene, **Root motion** decides whether the character crosses the ground
+  or stays on its mark. Copy one to change it.
+
 ### Easier to start with
 - **Empty screens say what to do next.** A shot with no picture offers to
   sketch it or set up image generation. The empty References board, 3D stage

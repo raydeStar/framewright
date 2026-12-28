@@ -33,7 +33,7 @@ public sealed class CharacterMcpTools(CharacterStudio studio)
         [Description("Character asset UUID, or its exact name")] string character, CancellationToken cancellationToken = default)
         => Value(await studio.DetailAsync(await FindAsync(character, cancellationToken), cancellationToken));
 
-    [McpServerTool(ReadOnly = true, Destructive = false, OpenWorld = false), Description("Get the key poses of a built-in test pose or motion, as a script to copy and change. The walk is a worked example of planted feet, heel strikes and swinging arms. Read-only.")]
+    [McpServerTool(ReadOnly = true, Destructive = false, OpenWorld = false), Description("Get the key poses of a built-in test pose or motion, as a script to copy and change. The walk is a worked example of planted feet, heel strikes and swinging arms on the spot, and walking is one that covers ground. Read-only.")]
     public CharacterMotionScript GetCharacterMotion([Description("A motion id from get_character, such as walk or squat")] string motion)
         => Value(CharacterStudio.BuiltIn(motion));
 

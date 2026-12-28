@@ -11,11 +11,14 @@ public sealed record GlbClipChannel(string Bone, string Path, string Interpolati
 /// <see cref="Supported"/> is what decides whether a clip may ever be bound to
 /// a character. A clip this build cannot sample exactly is reported with the
 /// reason rather than played approximately.
+///
+/// <see cref="SharedTravel"/> says that every topmost bone crosses the ground
+/// together, which a scene has to take off all of them and not only the first.
 /// </summary>
 public sealed record GlbClipSummary(
     string Name, double Duration, int ChannelCount,
     string[] TargetBones, string[] Paths, bool MovesRoot,
-    bool Supported, string[] Findings, GlbClipChannel[] Channels);
+    bool Supported, string[] Findings, GlbClipChannel[] Channels, bool SharedTravel = false);
 
 /// <summary>
 /// Reads a GLB's animations into clips that can be sampled exactly.
@@ -43,7 +46,8 @@ public static class GlbClipInspector
         var bufferViews = Array(root, "bufferViews");
         // The root bone is the joint with no parent inside the skin, which is
         // what makes root motion a thing this build can have a policy about.
-        var rootBone = RootBone(root, nodes);
+        var rootBones = RootBones(root, nodes);
+        var rootBone = rootBones.FirstOrDefault();
 
         var clips = new List<GlbClipSummary>(Math.Min(animations.Length, MaxClips));
         foreach (var animation in animations.Take(MaxClips))
@@ -147,18 +151,31 @@ public static class GlbClipInspector
                 MovesRoot: movesRoot,
                 Supported: supported,
                 Findings: [.. findings.Distinct()],
-                Channels: [.. channels]));
+                Channels: [.. channels],
+                SharedTravel: supported && TravelTogether(rootBones, channels)));
         }
 
         return [.. clips];
     }
 
-    private static string? RootBone(JsonElement root, JsonElement[] nodes)
+    private static bool TravelTogether(string[] rootBones, List<GlbClipChannel> channels)
+    {
+        const double Millimetre = 0.001;
+        if (rootBones.Length < 2) return false;
+        var paths = rootBones.Select(bone => channels.FirstOrDefault(channel => channel.Bone == bone && channel.Path == "translation")).ToArray();
+        if (paths[0] is not { } first || paths.Any(path => path is null || !path.Times.SequenceEqual(first.Times))) return false;
+        double Gone(GlbClipChannel path, int key, int axis) => path.Values[key][axis] - path.Values[0][axis];
+        var keys = Enumerable.Range(0, first.Times.Length).ToArray();
+        return keys.Any(key => Math.Abs(Gone(first, key, 0)) > Millimetre || Math.Abs(Gone(first, key, 2)) > Millimetre)
+            && paths.All(path => keys.All(key => Math.Abs(Gone(path!, key, 0) - Gone(first, key, 0)) <= Millimetre
+                && Math.Abs(Gone(path!, key, 2) - Gone(first, key, 2)) <= Millimetre));
+    }
+
+    private static string[] RootBones(JsonElement root, JsonElement[] nodes)
     {
         var skins = Array(root, "skins");
-        if (skins.Length == 0) return null;
+        if (skins.Length == 0) return [];
         var joints = Array(skins[0], "joints").Select(x => x.TryGetInt32(out var value) ? value : -1).ToArray();
-        if (joints.Length == 0) return null;
 
         var parented = new HashSet<int>();
         foreach (var joint in joints)
@@ -168,8 +185,7 @@ public static class GlbClipInspector
                 if (child.TryGetInt32(out var childIndex)) parented.Add(childIndex);
         }
 
-        var rootIndex = joints.FirstOrDefault(joint => !parented.Contains(joint), -1);
-        return rootIndex >= 0 && rootIndex < nodes.Length ? Name(nodes[rootIndex], rootIndex) : null;
+        return [.. joints.Where(joint => joint >= 0 && joint < nodes.Length && !parented.Contains(joint)).Select(joint => Name(nodes[joint], joint))];
     }
 
     private static double[]? ReadScalars(

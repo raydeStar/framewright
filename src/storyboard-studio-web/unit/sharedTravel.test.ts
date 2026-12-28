@@ -14,8 +14,9 @@ test('shared actor travel is removed once, even when a trim loops or a frame is 
   }
 })
 
-test('only the compiler video profile selects shared travel for a new binding', () => {
+test('the compiler video profile, or a clip seen to carry it, selects shared travel for a new binding', () => {
   assert.deepEqual(clipDefaults('coat_hero_video', 'run_recover_baked'), { motionVersion: 3, rootMotion: 'Offset' })
   assert.deepEqual(clipDefaults('coat_hero_video', 'run_recover_centered'), { motionVersion: 3, rootMotion: 'Hold' })
   assert.deepEqual(clipDefaults(undefined, 'run_recover_baked'), { motionVersion: 2, rootMotion: 'Hold' })
+  assert.deepEqual(clipDefaults(undefined, 'Walk', true), { motionVersion: 3, rootMotion: 'Hold' })
 })

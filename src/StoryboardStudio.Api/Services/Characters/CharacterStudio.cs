@@ -281,7 +281,8 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
         if (baked.Kind != RepositoryResultKind.Ok) return Pass<CharacterMotionFrames>(baked);
         var (body, motion) = baked.Value!;
         return RepositoryResult<CharacterMotionFrames>.Ok(new CharacterMotionFrames(
-            motion.Name, motion.FramesPerSecond, motion.Frames.Length, motion.Duration, motion.Loop, Tracks(body.Model, motion.Frames), [.. motion.Notes.Select(note => note.Text)]));
+            motion.Name, motion.FramesPerSecond, motion.Frames.Length, motion.Duration, motion.Loop, Tracks(body.Model, motion.Frames), [.. motion.Notes.Select(note => note.Text)],
+            motion.Journey(body)?.Select(place => new[] { Round(place.X), Round(place.Z) }).ToArray()));
     }
 
     public async Task<RepositoryResult<CharacterMotionReport>> MeasureAsync(Guid assetId, CharacterMotionSource source, CancellationToken cancellationToken)
@@ -325,11 +326,15 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
             : [.. Enumerable.Range(0, count).Select(index => motion.Duration * index / (motion.Loop ? count : count - 1d))];
         if ((long)moments.Length * views.Length * request.CellHeight * request.CellHeight > CharacterPicture.MaxArea)
             return RepositoryResult<byte[]>.Invalid($"{moments.Length * views.Length} pictures {request.CellHeight} pixels tall are more than one sheet holds. Ask for fewer, or smaller ones.");
+        // A character that walks away is followed, or the sheet would be mostly the ground it crossed.
+        var journey = motion.Journey(body);
         var shots = moments.Select(time =>
         {
             var frame = motion.FrameAt(time);
             body.Show(motion.Frames[frame]);
-            return new CharacterPicture.Shot(motion.Frames.Length == 1 ? "" : FormattableString.Invariant($"{frame / motion.FramesPerSecond:0.00}s"), body.Skin(), Bones(body));
+            var gone = journey?[frame] ?? Vector3.Zero;
+            return new CharacterPicture.Shot(motion.Frames.Length == 1 ? "" : FormattableString.Invariant($"{frame / motion.FramesPerSecond:0.00}s"),
+                [.. body.Skin().Select(part => part.Select(point => point - gone).ToArray())], [.. Bones(body).Select(bone => (bone.From - gone, bone.To - gone))]);
         }).ToArray();
         cancellationToken.ThrowIfCancellationRequested();
         return RepositoryResult<byte[]>.Ok(CharacterPicture.Sheet(body, shots, views, request.CellHeight, request.Bones, request.Stretch));
@@ -533,7 +538,7 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
     private static CharacterHandle[] Handles(CharacterBody body) =>
         [.. CharacterBody.Handles.Select(part => new CharacterHandle(part, body.Map[part], Numbers(body.At(part))))];
 
-    private static (Vector3, Vector3)[] Bones(CharacterBody body) => [.. Lines(body).Select(line => (body.At(line.Node), body.At(line.Parent)))];
+    private static (Vector3 From, Vector3 To)[] Bones(CharacterBody body) => [.. Lines(body).Select(line => (body.At(line.Node), body.At(line.Parent)))];
 
     private static List<(int Node, int Parent)> Lines(CharacterBody body)
     {

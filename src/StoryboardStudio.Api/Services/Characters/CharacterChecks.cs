@@ -113,6 +113,8 @@ internal static class CharacterChecks
         return findings;
     }
 
+    private static readonly string[] Stepping = ["hips", "leftFoot", "rightFoot"];
+
     public static List<CharacterFinding> Motion(CharacterBody body, BakedMotion motion)
     {
         var findings = new List<CharacterFinding>();
@@ -187,9 +189,21 @@ internal static class CharacterChecks
                     findings.Add(new("problem", $"The {HumanoidMap.Words(role)} jumps in a single frame.", HumanoidMap.Words(role), Round((index - 1) / rate), Round(index / rate), Round(steps[index] * 100), "cm"));
             }
         }
+        // Going somewhere is not a loop left open. How far is the middle of what the hips and the feet say,
+        // so a part that did not come along is the one named and not all the others.
+        var gone = Vector3.Zero;
+        if (motion.Journey(body) is { } journey)
+        {
+            float Middle(Func<Vector3, float> axis) => Stepping.Select(role => axis(paths[role][^1] - paths[role][0])).Order().ElementAt(1);
+            var far = new Vector3(Middle(place => place.X), 0, Middle(place => place.Z));
+            if (far.Length() >= body.LegLength) gone = far;
+            var round = motion.Loop && gone != Vector3.Zero;
+            findings.Add(new("info", round ? "It covers this much ground each time round." : "It covers this much ground.", "hips",
+                Amount: Round(round ? gone.Length() : journey.Max(place => place.Length())), Unit: "m"));
+        }
         if (motion.Loop && count > 2)
             foreach (var role in watched)
-                if (Vector3.Distance(paths[role][0], paths[role][^1]) is var gap && gap > 0.01f * h)
+                if (Vector3.Distance(paths[role][0] + gone, paths[role][^1]) is var gap && gap > 0.01f * h)
                     findings.Add(new("problem", $"The loop does not close: the {HumanoidMap.Words(role)} ends away from where it starts.", HumanoidMap.Words(role), 0, Round(motion.Duration), Round(gap * 100), "cm"));
         findings.AddRange(motion.Notes.Select(note => new CharacterFinding(note.Time is null ? "info" : "watch", note.Text, note.Time is null ? "clip" : "reach", note.Time, note.Time)));
         return [.. findings.OrderBy(finding => finding.Level switch { "problem" => 0, "watch" => 1, _ => 2 }).ThenBy(finding => finding.From ?? 0).Take(40)];
