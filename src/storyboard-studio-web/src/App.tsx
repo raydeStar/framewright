@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Aperture, ArrowLeft, AudioLines, ArrowRight, BadgeCheck, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleDot, CircleSlash, Clapperboard, Plus, Film, GalleryHorizontalEnd, Globe2, Grid2X2, Library, LoaderCircle, LockKeyhole, MessageCircle, RefreshCw, Search, Settings, Sparkles, WandSparkles, X } from 'lucide-react'
+import { Aperture, ArrowLeft, AudioLines, ArrowRight, BadgeCheck, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleDot, CircleSlash, Clapperboard, Plus, Film, GalleryHorizontalEnd, Globe2, Grid2X2, Library, LoaderCircle, LockKeyhole, MessageCircle, PersonStanding, RefreshCw, Search, Settings, Sparkles, WandSparkles, X } from 'lucide-react'
 import { ApiError, studioApi } from './api'
 import { approvalWords } from './approvalWords'
 import { drawingDraft } from './drawingFiles'
@@ -20,6 +20,7 @@ import { SampleArtContext } from './sampleArt'
 import AuthorityLibraryDialog from './components/AuthorityLibraryDialog'
 import WorldWorkspace from './components/WorldWorkspace'
 const SceneWorkspace = lazy(() => import('./components/SceneWorkspace'))
+const AnimateWorkspace = lazy(() => import('./components/AnimateWorkspace'))
 // Sound review only loads when someone opens it.
 const SfxReviewWorkspace = lazy(() => import('./components/SfxReviewWorkspace'))
 import { BoardWorkspace, MusicLibraryDialog, ReviewWorkspace, SequenceWorkspace, ShotWorkspace } from './components/StudioWorkspaces'
@@ -34,6 +35,7 @@ const workspaceItems: { id: Workspace; label: string; hint: string; icon: React.
   { id: 'assets', label: 'Assets', hint: 'Images, 3D models, audio and video', icon: <Library /> },
   { id: 'sounds', label: 'Sounds', hint: 'Listen, compose music and review sound effects', icon: <AudioLines /> },
   { id: 'world', label: 'World', hint: 'The look and rules every picture follows', icon: <Globe2 /> },
+  { id: 'animate', label: 'Animate', hint: 'Rig a character, test how it bends and make it move', icon: <PersonStanding /> },
   { id: 'scene', label: 'Scene', hint: '3D staging, cameras and blockouts', icon: <Boxes /> },
   { id: 'shot', label: 'Shot', hint: 'One shot: its picture, notes and details', icon: <Aperture /> },
   { id: 'review', label: 'Review', hint: 'Compare versions and check a shot', icon: <GalleryHorizontalEnd /> },
@@ -69,6 +71,8 @@ export default function App() {
   const [assetLandingId, setAssetLandingId] = useState<string>()
   const [authorityGeneration, setAuthorityGeneration] = useState<{ authorityId: string; expectedVersion: number; description: string; lockedConstraint: string }>()
   const [selectedAuthorityId, setSelectedAuthorityId] = useState<string | undefined>(openedAt.authorityId)
+  // The character open in Rig & Animate, which its address names.
+  const [characterId, setCharacterId] = useState<string | undefined>(openedAt.characterId)
   const [directorMode, setDirectorMode] = useState(false)
   const [displayedRevision, setDisplayedRevision] = useState<{ shotId: string; version: number; archived: boolean }>()
   const [commentPin, setCommentPin] = useState<{ x: number; y: number } | null>(null)
@@ -191,8 +195,8 @@ export default function App() {
   // workspace, shot or reference adds a step that Back returns from.
   useEffect(() => {
     if (!studio || workspace === 'assets' || musicDialog) return
-    showRoute(formatWorkspaceRoute(workspace, selectedId || undefined, selectedAuthorityId))
-  }, [selectedAuthorityId, selectedId, studio, workspace, musicDialog])
+    showRoute(formatWorkspaceRoute(workspace, selectedId || undefined, selectedAuthorityId, characterId))
+  }, [characterId, selectedAuthorityId, selectedId, studio, workspace, musicDialog])
   // Back and Forward change the address first; the studio follows it. This is
   // the same move as choosing that workspace from the rail, so it leaves
   // unsaved edits exactly as the rail would. The library reads its own view,
@@ -202,6 +206,7 @@ export default function App() {
       const route = parseRoute(window.location.pathname, window.location.search)
       if (route.shotId) setSelectedId(route.shotId)
       if (route.authorityId) setSelectedAuthorityId(route.authorityId)
+      if (route.workspace === 'animate') setCharacterId(route.characterId)
       // What was open over the last place stays behind with it: a drawing, a
       // library launch, the music window unless this address names one. A
       // finished job points the library at its result for the next visit, but
@@ -370,7 +375,7 @@ export default function App() {
   const activeShotJob = selected && studio.jobs.find(job => job.shotId === selected.id && (job.state === 'Queued' || job.state === 'Running'))
   const generationBusy = actionBusy || Boolean(activeShotJob)
   // Board, Assets, and World are project-level workspaces; the others need a shot.
-  const active: Workspace = selected || workspace === 'assets' || workspace === 'sounds' || workspace === 'world' || workspace === 'scene' || (workspace === 'authority' && selectedAuthority) ? workspace : 'board'
+  const active: Workspace = selected || workspace === 'assets' || workspace === 'sounds' || workspace === 'world' || workspace === 'animate' || workspace === 'scene' || (workspace === 'authority' && selectedAuthority) ? workspace : 'board'
   const openAsset = (asset: AssetSummary) => {
     if (asset.projectId !== studio.project.id || asset.isArchived) return
     const view = ({ Image: 'images', Video: 'video', Model: 'models', Audio: 'audio' } as const)[asset.kind]
@@ -423,7 +428,7 @@ export default function App() {
     <a className="skip-link" href="#studio-workspace">Skip to workspace</a>
     <aside className="workspace-rail" aria-label="Workspaces">
       <button className="brand" onClick={() => setWorkspace('board')} aria-label="Framewright home" title="Framewright · Build every shot with intention"><div className="brand-glyph"><Film size={20} /></div><span>FRAME</span></button>
-      <nav aria-label="Production workspaces">{workspaceItems.map(item => <button key={item.id} aria-current={active === item.id ? 'page' : undefined} disabled={!selected && !['board', 'assets', 'sounds', 'world', 'scene'].includes(item.id)} title={!selected && !['board', 'assets', 'sounds', 'world', 'scene'].includes(item.id) ? 'Add a shot to this sequence first.' : item.hint} className={active === item.id ? 'active' : ''} onClick={() => {
+      <nav aria-label="Production workspaces">{workspaceItems.map(item => <button key={item.id} aria-current={active === item.id ? 'page' : undefined} disabled={!selected && !['board', 'assets', 'sounds', 'world', 'animate', 'scene'].includes(item.id)} title={!selected && !['board', 'assets', 'sounds', 'world', 'animate', 'scene'].includes(item.id) ? 'Add a shot to this sequence first.' : item.hint} className={active === item.id ? 'active' : ''} onClick={() => {
           if (item.id === 'assets') { setAssetGenerationDraft(undefined); setLibraryLaunch(undefined); setAssetLandingId(undefined) }
           setWorkspace(item.id)
         }}>{item.icon}<span>{item.label}</span></button>)}</nav>
@@ -434,7 +439,7 @@ export default function App() {
         <div className="project-lead">{active !== 'board' && <button className="project-back" onClick={() => setWorkspace('board')} aria-label="Return to shot board" title="Return to shot board"><ArrowLeft size={17} /></button>}<ProjectSwitcher project={studio.project} creating={creatingProject} onCreatingChange={setCreatingProject} onError={setError} onSwitched={message => {
           // Switching replaces every entity on screen, so shot-scoped state is
           // dropped rather than carried into a project that does not contain it.
-          setSelectedId(''); setSelectedAuthorityId(undefined); setReviewCandidateId(undefined)
+          setSelectedId(''); setSelectedAuthorityId(undefined); setCharacterId(undefined); setReviewCandidateId(undefined)
           setLibraryLaunch(undefined); setVideoLaunch(undefined); setSequenceTool(undefined); setMusicDialog(false); setToolbox(undefined)
           setAssetGenerationDraft(undefined); setAssetLandingId(undefined); setAuthorityGeneration(undefined)
           setCommentPin(null); setCommentReference(undefined); setCodexResult(null)
@@ -460,6 +465,7 @@ export default function App() {
           setToast('Drawing saved in Images. Your editable draft stays in the drawing pad.')
         }} onOpenFrame={() => setAssetGenerationDraft(undefined)} onJobQueued={() => undefined} onAssetJobQueued={job => { acceptQueuedJob(job); setAssetGenerationDraft(undefined); setToast(`${job.shotCode} queued. You can keep working while Framewright renders it.`) }} /></Suspense>}
         {active === 'sounds' && <Suspense fallback={<WorkspaceLoading label="Opening sound review" />}><SfxReviewWorkspace onCompose={() => setMusicDialog(true)} onLibrary={() => openTool('audio')} key={studio.project.id} onToast={setToast} /></Suspense>}
+        {active === 'animate' && <Suspense fallback={<WorkspaceLoading label="Opening Rig & Animate" />}><AnimateWorkspace key={studio.project.id} characterId={characterId} onCharacter={setCharacterId} onToast={setToast} /></Suspense>}
         {active === 'scene' && <Suspense fallback={<WorkspaceLoading label="Opening scenes" />}><SceneWorkspace onTool={openTool} studio={studio} onToast={setToast} proposalSignal={sceneProposalSignal} performanceProposalSignal={performanceProposalSignal} blockoutSignal={sceneBlockoutSignal} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={view => { sceneViewRef.current = view }} onShotRendered={shotId => { setSelectedId(shotId); setWorkspace('review'); void refresh() }} onTakeRendered={shotId => { setSelectedId(shotId); setWorkspace('shot'); void refresh() }} initialSceneId={sceneToOpen} /></Suspense>}
         {active === 'world' && <WorldWorkspace project={studio.project} onSaved={(saved, message) => { setStudio(current => current ? { ...current, project: saved } : current); setToast(message) }} />}
         {active === 'authority' && selectedAuthority && !assetGenerationDraft && <AuthorityWorkspace studio={studio} authority={selectedAuthority} onBack={() => { setBoardView('authorities'); setWorkspace('board') }} onOpenGeneration={(draft, revision) => { setAuthorityGeneration({ authorityId: selectedAuthority.id, expectedVersion: selectedAuthority.version, ...revision }); setAssetGenerationDraft(draft) }} onJobQueued={acceptQueuedJob} onChanged={(saved, message) => { setSelectedAuthorityId(saved.id); setToast(message); void refresh() }} onDeleted={message => { setSelectedAuthorityId(undefined); setBoardView('authorities'); setWorkspace('board'); setToast(message); void refresh() }} />}

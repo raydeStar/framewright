@@ -6,7 +6,8 @@ import type { Workspace } from './types'
  * place: /assets/models, an asset of its own (/assets/models/<id>), quick
  * review (/assets/models/review), and the library's filter, sort and search
  * as ?review=&sort=&q=. The server answers any such path with the app, which
- * reads it back here. Back and Forward read it back the same way.
+ * reads it back here. Back and Forward read it back the same way. A character
+ * being rigged or animated has an address of its own, /animate/<asset id>.
  */
 
 export type AssetView = 'all' | 'images' | 'audio' | 'video' | 'models' | 'authorities' | 'archived' | `collection:${string}`
@@ -25,11 +26,12 @@ export interface AppRoute {
   workspace: Workspace
   shotId?: string
   authorityId?: string
+  characterId?: string
   assets?: AssetRoute
 }
 
 const VIEWS = ['images', 'audio', 'video', 'models', 'authorities', 'archived'] as const
-const PLAIN_WORKSPACES: Workspace[] = ['board', 'sounds', 'world', 'scene', 'sequence']
+const PLAIN_WORKSPACES: Workspace[] = ['board', 'sounds', 'world', 'animate', 'scene', 'sequence']
 const SHOT_WORKSPACES: Workspace[] = ['shot', 'review']
 const REVIEWS: ReviewFilter[] = ['all', 'Pending', 'Approved', 'ChangesRequested']
 const SORTS: AssetSort[] = ['newest', 'name', 'type']
@@ -45,6 +47,7 @@ export function parseRoute(pathname: string, search: string): AppRoute {
   if (first === 'assets') return { workspace: 'assets', assets: parseAssets(rest, new URLSearchParams(search)) }
   if (first && SHOT_WORKSPACES.includes(first as Workspace) && rest[0] && ID.test(rest[0])) return { workspace: first as Workspace, shotId: rest[0] }
   if (first === 'authority' && rest[0] && REFERENCE_ID.test(rest[0])) return { workspace: 'authority', authorityId: rest[0] }
+  if (first === 'animate' && rest[0] && ID.test(rest[0])) return { workspace: 'animate', characterId: rest[0] }
   if (first && PLAIN_WORKSPACES.includes(first as Workspace)) return { workspace: first as Workspace }
   return { workspace: 'board' }
 }
@@ -81,7 +84,8 @@ export function formatAssetRoute(route: AssetRoute): string {
 }
 
 /** The address of a workspace other than the asset library, which keeps its own. */
-export function formatWorkspaceRoute(workspace: Workspace, shotId?: string, authorityId?: string): string {
+export function formatWorkspaceRoute(workspace: Workspace, shotId?: string, authorityId?: string, characterId?: string): string {
+  if (workspace === 'animate' && characterId) return `/animate/${characterId}`
   if (SHOT_WORKSPACES.includes(workspace) && shotId) return `/${workspace}/${shotId}`
   if (workspace === 'authority' && authorityId) return `/authority/${encodeURIComponent(authorityId)}`
   if (workspace === 'board' || !PLAIN_WORKSPACES.includes(workspace)) return '/'
@@ -105,7 +109,7 @@ export function addressChange(from: string, to: string): 'none' | 'replace' | 'p
   if (from === to) return 'none'
   const before = parseAddress(from)
   const after = parseAddress(to)
-  const samePlace = before.workspace === after.workspace && before.shotId === after.shotId && before.authorityId === after.authorityId
+  const samePlace = before.workspace === after.workspace && before.shotId === after.shotId && before.authorityId === after.authorityId && before.characterId === after.characterId
   return samePlace ? 'replace' : 'push'
 }
 

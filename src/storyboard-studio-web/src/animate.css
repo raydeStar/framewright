@@ -1,0 +1,117 @@
+/* Rig & Animate: the cast on the left, the character in the middle, and what to do with it on the right. */
+.animate-workspace { height: 100%; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) 340px; background: var(--surface-0); }
+.animate-cast, .animate-panel { min-height: 0; overflow-y: auto; background: var(--surface-1); }
+.animate-cast { padding: 18px 12px; border-right: 1px solid var(--line); }
+.animate-cast h1 { margin: 0 6px 14px; font-size: var(--text-lg); }
+.animate-cast ul, .animate-motions, .animate-findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.animate-cast h2 { margin: 14px 6px 6px; color: var(--quiet); font-size: var(--text-2xs); font-weight: 600; }
+.animate-cast li button { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); text-align: left; }
+.animate-cast li button:hover { background: var(--surface-2); color: var(--text); }
+.animate-cast li button.active { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-strong); }
+.animate-cast li span { min-width: 0; display: grid; }
+.animate-cast li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--text); }
+.animate-cast li small { font-size: var(--text-2xs); }
+.animate-search { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface-inset); color: var(--quiet); }
+.animate-search input { flex: 1; min-width: 0; height: 38px; border: 0; background: transparent; color: var(--text); font-size: var(--text-sm); }
+.animate-search:focus-within { border-color: var(--accent); }
+.animate-search input:focus { outline: none; }
+.animate-empty { grid-column: 2 / -1; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 32px; color: var(--muted); text-align: center; }
+.animate-empty h2 { margin: 4px 0 0; color: var(--text); font-size: var(--text-xl); }
+.animate-empty p { max-width: 46ch; margin: 0; line-height: 1.55; }
+
+.animate-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.animate-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: var(--text-sm); color: var(--muted); }
+.animate-header h2 { margin: 0; color: var(--text); font-size: var(--text-lg); }
+.animate-header label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.animate-views { display: flex; margin-left: auto; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
+.animate-views button { min-height: 34px; padding: 0 10px; border: 0; border-right: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: var(--text-xs); }
+.animate-views button:last-child { border-right: 0; }
+.animate-views button.active { background: var(--accent-bg); color: var(--accent-strong); }
+.animate-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.animate-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(circle at 50% 35%, var(--surface-2), var(--surface-void)); touch-action: none; }
+.animate-canvas canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
+.animate-stage-note { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; margin: 0; padding: 24px; color: var(--muted); text-align: center; }
+/* The button is a finger wide; the dot inside it is the size of a hand. */
+.animate-grip { position: absolute; left: -22px; top: -22px; z-index: 2; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: grab; touch-action: none; }
+.animate-grip::after { content: ''; position: absolute; inset: 14px; border: 2px solid var(--text); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface-void); }
+.animate-grip.hips::after { border-radius: 4px; }
+.animate-grip:hover::after, .animate-grip:focus-visible::after { inset: 10px; }
+.animate-grip:active { cursor: grabbing; }
+.animate-transport { flex: none; display: flex; align-items: center; gap: 10px; height: 64px; padding: 0 16px; border-top: 1px solid var(--line); background: var(--surface-toolbar); }
+.animate-play { min-width: 92px; }
+.animate-scrub { position: relative; flex: 1; min-width: 60px; padding: 4px 0 12px; }
+.animate-scrub input { width: 100%; margin: 0; }
+.animate-keys { position: absolute; left: 8px; right: 8px; bottom: -4px; height: 20px; }
+.animate-keys button { position: absolute; top: 0; width: 20px; min-width: 0; height: 20px; min-height: 0; margin-left: -10px; padding: 0; border: 0; background: transparent; }
+.animate-keys button::after { content: ''; position: absolute; left: 5px; top: 5px; width: 10px; height: 10px; transform: rotate(45deg); background: var(--muted); }
+.animate-keys button.active::after, .animate-keys button:hover::after { background: var(--accent); }
+.animate-transport output { flex: none; color: var(--muted); font: var(--text-xs) var(--font-mono); font-variant-numeric: tabular-nums; }
+.animate-transport select { width: auto; min-width: 58px; min-height: 36px; padding: 0 6px; }
+
+.animate-panel { border-left: 1px solid var(--line); }
+.animate-panel section { padding: 16px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
+.animate-panel h3 { margin: 0; font-size: var(--text-md); }
+.animate-panel h3 small { color: var(--amber-strong); font-weight: 500; }
+.animate-panel p { margin: 0; color: var(--muted); font-size: var(--text-sm); line-height: 1.5; }
+.animate-panel section > .primary, .animate-panel section > .secondary { justify-self: start; }
+.animate-decision { background: var(--accent-bg); }
+.animate-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.animate-chips button, .animate-panel .compact { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: var(--text-xs); }
+.animate-chips button:hover, .animate-panel .compact:hover:not(:disabled) { border-color: var(--accent); }
+.animate-chips button.active { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-strong); }
+.animate-panel button:disabled { opacity: .5; }
+.animate-motions li { display: flex; gap: 6px; }
+.animate-motions li > button:first-child { flex: 1; min-width: 0; min-height: 44px; display: grid; justify-items: start; align-content: center; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-card); color: var(--text); font-size: var(--text-sm); text-align: left; }
+.animate-motions li > button:first-child span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.animate-motions li > button:first-child:hover { border-color: var(--line-control); }
+.animate-motions li > button.active:first-child { border-color: var(--accent); background: var(--accent-bg); }
+.animate-motions small { color: var(--quiet); font-size: var(--text-2xs); }
+.animate-findings li, .animate-findings li > button { display: flex; align-items: flex-start; gap: 8px; color: var(--muted); font-size: var(--text-xs); line-height: 1.45; text-align: left; }
+.animate-findings li > button { width: 100%; min-height: 32px; padding: 4px 6px; border: 0; border-radius: 5px; background: transparent; }
+.animate-findings li > button:hover { background: var(--surface-2); color: var(--text); }
+.animate-findings svg { flex: none; margin-top: 2px; }
+.animate-findings span { flex: 1; }
+.animate-findings b { color: var(--text); font-weight: 600; }
+.animate-findings small { flex: none; font: var(--text-2xs) var(--font-mono); }
+.animate-findings .problem svg { color: var(--red); }
+.animate-findings .watch svg { color: var(--amber-strong); }
+.animate-panel p.animate-clean { display: flex; gap: 8px; color: var(--accent-strong); }
+.animate-quiet { color: var(--quiet) !important; font-size: var(--text-xs) !important; }
+.animate-cast .animate-quiet { margin: 8px 6px; line-height: 1.5; }
+.animate-error { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; color: var(--amber-strong) !important; font-size: var(--text-sm); }
+.animate-panel .animate-error { padding: 0; align-items: flex-start; }
+.animate-error svg { flex: none; }
+.animate-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+.animate-row label, .animate-decision label { display: grid; gap: 4px; color: var(--muted); font-size: var(--text-xs); }
+.animate-panel input[type=text], .animate-panel input[type=number] { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-inset); color: var(--text); }
+.animate-panel input[type=number] { width: 84px; }
+.animate-grow { flex: 1; min-width: 120px; }
+.animate-tools { align-items: center; }
+.animate-tools label { display: inline-flex; align-items: center; gap: 6px; }
+.animate-keyline select { width: auto; min-height: 32px; font-size: var(--text-xs); }
+.animate-body { min-width: 0; margin: 0; padding: 0; border: 0; }
+.animate-body:disabled { opacity: .5; }
+.animate-body details { border-top: 1px solid var(--line); }
+.animate-body summary { min-height: 38px; display: flex; align-items: center; color: var(--text); font-size: var(--text-sm); cursor: pointer; }
+.animate-body summary::before { content: '›'; width: 16px; color: var(--quiet); }
+.animate-body details[open] summary::before { transform: rotate(90deg); }
+.animate-body label { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; min-height: 34px; color: var(--muted); font-size: var(--text-xs); }
+.animate-body output { text-align: right; font: var(--text-2xs) var(--font-mono); }
+.animate-sheet { max-width: min(94vw, 1300px); padding: 18px; display: grid; gap: 12px; }
+.animate-sheet header { display: flex; justify-content: space-between; align-items: center; }
+.animate-sheet h2 { margin: 0; font-size: var(--text-lg); }
+.animate-sheet img { max-width: 100%; max-height: 74vh; object-fit: contain; border-radius: 6px; }
+
+@media (max-width: 1180px) { .animate-workspace { grid-template-columns: 178px minmax(0, 1fr) 300px; } .animate-views { margin-left: 0; } }
+/* Upright, the character stays on screen and only the controls under it scroll: a pose cannot be changed out of sight. */
+@media (max-width: 860px) {
+  .animate-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1.25fr) minmax(0, 1fr); }
+  .animate-cast { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .animate-cast h1, .animate-cast h2 { display: none; }
+  .animate-cast section, .animate-cast ul { display: flex; gap: 6px; }
+  .animate-cast li button { width: max-content; max-width: 190px; }
+  .animate-search { flex: none; width: 170px; margin: 0; }
+  .animate-panel { border-left: 0; border-top: 1px solid var(--line); }
+  .animate-empty { grid-column: 1; grid-row: 2 / -1; }
+}
+@media (pointer: coarse) { .animate-chips button, .animate-panel .compact, .animate-views button { min-height: 44px; } }

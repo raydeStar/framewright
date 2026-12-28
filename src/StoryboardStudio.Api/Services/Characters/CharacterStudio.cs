@@ -108,14 +108,23 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
             pose = BakedMotion.Words(body, script, time);
         }
         if (CharacterMotions.Problem(pose) is { } wrong) return RepositoryResult<CharacterPoseResult>.Invalid(wrong);
+        var notes = new List<string>();
         if (request?.Drag is { } drag)
         {
             if (!CharacterBody.Handles.Contains(drag.Part)) return RepositoryResult<CharacterPoseResult>.Invalid($"Drag one of {string.Join(", ", CharacterBody.Handles)}.");
             if (drag.To is not { Length: 3 } to || to.Any(part => !double.IsFinite(part) || Math.Abs(part) > 1000))
                 return RepositoryResult<CharacterPoseResult>.Invalid("A drag goes to three numbers, in metres.");
-            pose = body.Dragged(pose, drag.Part, new Vector3((float)to[0], (float)to[1], (float)to[2]));
+            var place = new Vector3((float)to[0], (float)to[1], (float)to[2]);
+            pose = body.Dragged(pose, drag.Part, place);
+            body.Take(body.Resolve(pose));
+            var arrived = body.At(drag.Part);
+            // Pulled past its reach, a limb goes as far as it can and the pose says that, not the wish.
+            if (drag.Part != "hips" && Vector3.Distance(arrived, place) > 0.002f * body.Height)
+            {
+                pose = body.Dragged(pose, drag.Part, arrived);
+                notes.Add($"The {(drag.Part.StartsWith("left", StringComparison.Ordinal) ? "left" : "right")} {(drag.Part.EndsWith("Hand", StringComparison.Ordinal) ? "hand" : "foot")} stopped {Vector3.Distance(arrived, place) * 100:0.#} cm short of there: that is as far as it reaches.");
+            }
         }
-        var notes = new List<string>();
         body.Take(body.Resolve(pose, notes), notes);
         return RepositoryResult<CharacterPoseResult>.Ok(new CharacterPoseResult(pose, Tracks(body.Model, [body.Capture()]),
             [.. body.Map.Roles.Select(pair => new CharacterJoint(pair.Key, body.Model.Nodes[pair.Value].Name, Numbers(body.At(pair.Value))))],

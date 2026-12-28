@@ -1,6 +1,6 @@
 import type { JointTurns } from './scenePoses.ts'
 
-export type Workspace = 'board' | 'assets' | 'world' | 'authority' | 'scene' | 'shot' | 'review' | 'sequence' | 'sounds'
+export type Workspace = 'board' | 'assets' | 'world' | 'authority' | 'scene' | 'shot' | 'review' | 'sequence' | 'sounds' | 'animate'
 export type ShotStage = 'Sketch' | 'Draft' | 'Final' | 'Video'
 export type ApprovalState = 'Working' | 'NeedsWork' | 'Ratified'
 export type GenerationRoute = 'FastDraft' | 'PrecisionDraft'
@@ -741,3 +741,41 @@ export interface SfxReviewSources { listPath: string; takeRoots: string[]; expor
 export interface SfxReviewCounts { total: number; pending: number; approved: number; changesRequested: number; notGenerated: number }
 export interface SfxReviewBoard { sources: SfxReviewSources; listError?: string | null; manifestErrors: string[]; counts: SfxReviewCounts; sounds: SfxSoundSummary[] }
 export interface SfxExportResult { exportPath: string; written: { sound: string; cueFileName: string; takeSha256: string; path: string }[]; missing: string[]; manifestPath: string }
+
+/* ── Rig & Animate ──────────────────────────────────────────────────────
+   A limb's direction is [out, up, forward], where out is away from the body on
+   its own side; a turn is [lean forward, turn left, lean left] in degrees. */
+export type Triple = [number, number, number]
+export interface CharacterArmPose { upper?: Triple | null; fore?: Triple | null; hand?: Triple | null; curl?: number | null }
+export interface CharacterLegPose { foot?: Triple | null; thigh?: Triple | null; shin?: Triple | null; pitch?: number | null; kneeOut?: number | null }
+export interface CharacterPose {
+  hips?: Triple | null; hipsTurn?: Triple | null; spine?: Triple | null; head?: Triple | null
+  leftArm?: CharacterArmPose | null; rightArm?: CharacterArmPose | null; leftLeg?: CharacterLegPose | null; rightLeg?: CharacterLegPose | null
+}
+export type MotionEase = 'smooth' | 'linear' | 'in' | 'out' | 'hold'
+export interface CharacterMotionKey { time: number; pose: CharacterPose; ease?: MotionEase | null }
+export interface CharacterMotionScript { name?: string | null; duration: number; loop: boolean; keys: CharacterMotionKey[] }
+export interface CharacterMotionSource { motion?: string; clip?: string; clipAssetId?: string; pose?: CharacterPose; script?: CharacterMotionScript }
+export type CharacterPart = 'hips' | 'leftHand' | 'rightHand' | 'leftFoot' | 'rightFoot'
+export interface CharacterListItem {
+  assetId: string; familyId: string; name: string; revisionNumber: number; isCurrentRevision: boolean
+  hasSkeleton: boolean; jointCount: number; clipCount: number; revisionEngine?: string | null; createdAt: string
+}
+export interface CharacterMotionSummary { id: string; name: string; kind: 'Test pose' | 'Test motion'; description: string; duration: number; loop: boolean }
+export interface CharacterClipSummary {
+  assetId: string; name: string; duration: number; inThisModel: boolean; supported: boolean; findings: string[]
+  script?: CharacterMotionScript | null; madeBy?: string | null
+}
+export interface CharacterFinding { level: 'problem' | 'watch' | 'info'; what: string; where: string; from?: number | null; to?: number | null; amount?: number | null; unit?: string | null }
+export interface CharacterHandle { part: CharacterPart; node: number; position: Triple }
+export interface CharacterDetail {
+  assetId: string; name: string; contentHash: string; contentUrl: string; revisionNumber: number; isCurrentRevision: boolean
+  hasSkeleton: boolean; animationReady: boolean; profileName: string; fingerprint?: string | null; rigFindings: string[]
+  humanoid: boolean; notHumanoid?: string | null; bones: Record<string, string>
+  heightMetres: number; legMetres: number; armMetres: number; forward: Triple
+  checks: CharacterFinding[]; motions: CharacterMotionSummary[]; clips: CharacterClipSummary[]; handles: CharacterHandle[]; lines: [number, number][]
+}
+export interface CharacterNodeTrack { node: number; bone: string; rotations: number[]; translations?: number[] | null; scales?: number[] | null }
+export interface CharacterMotionFrames { name: string; framesPerSecond: number; frameCount: number; duration: number; loop: boolean; tracks: CharacterNodeTrack[]; notes: string[] }
+export interface CharacterPoseResult { pose: CharacterPose; tracks: CharacterNodeTrack[]; handles: CharacterHandle[]; notes: string[] }
+export interface CharacterMotionReport { name: string; duration: number; frameCount: number; clean: boolean; findings: CharacterFinding[]; measured: string }

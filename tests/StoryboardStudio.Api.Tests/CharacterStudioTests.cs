@@ -322,6 +322,50 @@ public sealed class CharacterStudioTests
     }
 
     [Fact]
+    public async Task AHandPulledPastItsReachStopsThereAndThePoseKeptIsOneTheArmCanDo()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        using var pulled = await client.PostAsJsonAsync($"/api/characters/{figure}/pose", new CharacterPoseRequest(new(), new("rightHand", [-4, 1.5, 0.5])));
+        var there = (await pulled.Content.ReadFromJsonAsync<CharacterPoseResult>())!;
+        Assert.StartsWith("The right hand stopped", Assert.Single(there.Notes), StringComparison.Ordinal);
+        using var kept = await client.PostAsJsonAsync($"/api/characters/{figure}/pose", new CharacterPoseRequest(there.Pose));
+        Assert.Empty((await kept.Content.ReadFromJsonAsync<CharacterPoseResult>())!.Notes);
+    }
+
+    [Fact]
+    public async Task ASavedMotionPlaysInASceneWithEveryJointWhereItWasMade()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        var down = new CharacterPose(Hips: [0.1, -0.3, 0.1], HipsTurn: [0, 25, 0], Spine: [20, 0, 0], RightArm: new(Upper: [0.2, 0, 1]));
+        var script = new CharacterMotionScript("Duck", 1, false, [new(0, new()), new(1, down)]);
+        var kept = await (await client.PostAsJsonAsync($"/api/characters/{figure}/motions", new SaveCharacterMotionRequest("Duck", script))).Content.ReadFromJsonAsync<JsonElement>();
+        var scene = (await (await client.PostAsJsonAsync("/api/scenes", new { name = "Duck" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var actor = Guid.NewGuid();
+        using var saved = await client.PutAsJsonAsync($"/api/scenes/{scene}", new
+        {
+            expectedVersion = 1, name = "Duck",
+            camera = new { yaw = 0.9, pitch = 0.4, distance = 8d, target = (double[])[0d, 1d, 0d], fieldOfView = 38d },
+            environment = new { keyIntensity = 2.2, keyYaw = 0.8, keyPitch = 0.9, ambientIntensity = 1.4 },
+            instances = new[] { new { id = actor, assetId = figure, name = "Actor", position = (double[])[0d, 0d, 0d], rotation = (double[])[0d, 0d, 0d], scale = (double[])[1d, 1d, 1d],
+                clip = new { clipAssetId = kept.GetProperty("id").GetGuid(), clipName = "Duck", start = 0d, end = 1d, speed = 1d, time = 0d, loop = false, rootMotion = "Offset" } } },
+        });
+        Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+        var sample = await client.GetFromJsonAsync<JsonElement>($"/api/scenes/{scene}/instances/{actor}/motion-sample?time=1");
+        var body = Figure();
+        body.Take(body.Resolve(down));
+        foreach (var joint in sample.GetProperty("joints").EnumerateArray())
+        {
+            var place = joint.GetProperty("worldPosition").EnumerateArray().Select(value => value.GetDouble()).ToArray();
+            var node = Array.FindIndex([.. body.Model.Nodes], candidate => candidate.Name == joint.GetProperty("bone").GetString());
+            Near(body.At(node), V(place[0], place[1], place[2]));
+        }
+    }
+
+    [Fact]
     public async Task AClipForAnotherSkeletonIsNotOfferedAndNotPlayed()
     {
         using var factory = new StudioApiFactory();
