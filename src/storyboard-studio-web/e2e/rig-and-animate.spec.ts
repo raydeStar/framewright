@@ -237,7 +237,7 @@ async function rigged(page: Page, name: string) {
 }
 
 test('a joint in the wrong place is dragged to where it belongs, and the rig made from it waits beside the old one', async ({ page }, testInfo) => {
-  test.setTimeout(90_000)
+  test.setTimeout(120_000)
   const clean = watchErrors(page)
   const name = `courier-${testInfo.project.name}`
   const { made } = await rigged(page, name)
@@ -303,18 +303,48 @@ test('a joint in the wrong place is dragged to where it belongs, and the rig mad
   await expect(waiting).toHaveCount(0)
   await expect(page.getByTestId('joints-unrigged')).toContainText('until you make a rig with them')
   await page.getByTestId('joints-close').click()
-  await page.getByTestId('joints-waiting-rig').click()
+  // Pressed at the foot of the panel, what becomes of the rig is still said where it can be seen, and the button leads on.
+  await page.getByTestId('joints-fix').click()
+  const panel = page.locator('.animate-panel')
+  const toFoot = () => panel.evaluate(element => element.scrollTo({ top: element.scrollHeight }))
+  await toFoot()
+  await page.getByTestId('joints-rig').click()
+  await toFoot()
+  await expect(page.getByTestId('rig-progress')).toContainText('Making a new rig')
+  await expect(page.getByTestId('rig-progress')).toBeInViewport({ ratio: 1 })
+  await expect(page.getByTestId('rig-made')).toContainText('Version 3 is ready', { timeout: 45_000 })
+  await expect(page.getByTestId('rig-made')).toBeInViewport({ ratio: 1 })
+  await expect(page.getByTestId('rig-progress')).toHaveCount(0)
+  await expect(page.getByTestId('joints-open')).toHaveText('Open version 3')
+  await page.screenshot({ path: testInfo.outputPath('ready.png') })
+  // Left and come back to, it is still waiting to be looked at, also where it was never written down which joints it was made from.
+  await page.reload()
+  await expect(page.getByTestId('rig-made')).toContainText('Version 3 is ready')
+  await expect(waiting).toHaveCount(0)
+  await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.includes('joints.asked')) localStorage.removeItem(key) })
+  await page.reload()
+  await expect(page.getByTestId('rig-made')).toBeVisible()
+  await expect(waiting).toHaveCount(0)
+
+  // Another try starts from the same joints, one of them moved again.
+  await page.getByTestId('joints-fix').click()
+  await page.getByTestId('grip-leftLowerLeg').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect(page.getByTestId('joints-open')).toHaveCount(0)
+  const second = await place(page, 'leftLowerLeg')
+  await page.getByTestId('joints-close').click()
+  await waiting.getByTestId('joints-waiting-rig').click()
   await expect(waiting).toHaveCount(0)
 
   // The rig finishes while something else is being done, and takes none of it away.
   await page.getByTestId('note-write').click()
   await page.getByTestId('note-body').fill('Half a thought')
-  await expect(page.getByTestId('rig-made')).toBeVisible({ timeout: 45_000 })
+  await expect(page.getByTestId('rig-made')).toContainText('Version 4 is ready', { timeout: 45_000 })
   await expect(page.getByTestId('note-body')).toHaveValue('Half a thought')
-  await expect(page.getByTestId('animate-version').locator('option')).toHaveCount(3)
+  await expect(page.getByTestId('animate-version').locator('option')).toHaveCount(4)
 
   // The new version waits for a verdict; the old one is still there, unchanged.
-  await page.getByRole('button', { name: 'Open the new version' }).click()
+  await page.getByRole('button', { name: 'Open version 4' }).click()
   await expect(page.getByTestId('rig-decision')).toBeVisible()
   const next = page.url().split('/').at(-1)!
   expect(next).not.toBe(made)
@@ -325,13 +355,19 @@ test('a joint in the wrong place is dragged to where it belongs, and the rig mad
   await page.getByRole('button', { name: 'At rest' }).click()
   await expect.poll(async () => Math.abs((await place(page, 'leftFoot'))[1] - 0.07)).toBeLessThan(0.02)
 
-  // The first placements are still there for a second try.
+  // Refused, it is no longer offered.
+  await page.getByTestId('rig-decision').getByRole('textbox').fill('The knees are too high.')
+  await page.getByRole('button', { name: 'Refuse' }).click()
   await page.getByTestId('animate-version').selectOption(made)
   await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+  await expect(page.getByTestId('rig-repair')).toBeVisible()
+  await expect(page.getByTestId('rig-made')).toHaveCount(0)
+
+  // The last placements are still there for another try.
   // They have their rig, so nothing is waiting, until one is moved again.
   await page.reload()
   await page.getByTestId('joints-fix').click()
-  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(wanted)
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(second)
   await expect(page.getByTestId('joints-close')).toHaveText('Close')
   await expect(page.getByTestId('joints-unrigged')).toHaveCount(0)
   await page.getByTestId('grip-leftLowerLeg').focus()
@@ -361,7 +397,8 @@ test('a rig that failed leaves the moved joints waiting, and says so', async ({ 
   await page.getByTestId('joints-close').click()
   await expect(page.getByTestId('joints-waiting')).toHaveCount(0)
   state = 'Failed'
-  await expect(page.getByTestId('rig-repair').getByRole('alert')).toContainText('did not pass')
+  await expect(page.getByTestId('rig-progress').getByRole('alert')).toContainText('did not pass')
+  await expect(page.getByTestId('rig-progress')).toBeInViewport({ ratio: 1 })
   await expect(page.getByTestId('joints-waiting')).toContainText('You moved 2 joints.')
   await page.reload()
   await expect(page.getByTestId('joints-waiting')).toBeVisible()

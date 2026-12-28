@@ -93,10 +93,9 @@ function Character({ assetId, versions, onVersion, onChanged, onToast, recalled,
   const editing = Boolean(edit)
   // Followed here and not beside the button that started it: the rig finishes whatever the artist has gone on to do,
   // and is offered, so nothing half written or half moved is taken away by it. A first skeleton with nothing under way just opens.
-  const [made, setMade] = useState<string>()
   const rigging = useRigJob(character?.rigJobId, async id => {
     await onChanged()
-    if (character?.hasSkeleton === false && !writing) onVersion(id); else setMade(id)
+    if (character?.hasSkeleton === false && !writing) onVersion(id)
   })
 
   const load = useCallback(async () => {
@@ -166,8 +165,8 @@ function Character({ assetId, versions, onVersion, onChanged, onToast, recalled,
   // Placed joints stay with the version they were placed on, also after a rig was made from them: a second try starts from the first.
   const placing = joints?.places
   useEffect(() => { if (placing) keepJoints(assetId, placing) }, [assetId, placing])
-  const unrigged = useUnriggedJoints(assetId, joints?.places, rigging.running)
-  const repair = useRepair(character, rigging, () => setMade(undefined), onToast)
+  const { unrigged, ready: newRig } = useRigNews(assetId, versions, joints?.places, rigging.running)
+  const repair = useRepair(character, rigging, onToast)
   const onMove = useCallback((role: string, to: Triple, settled: boolean) => {
     if (character) setJoints(current => current && changed(current, placed(character.repair?.joints ?? [], current.before ?? current.places, role, to, both, character.forward), settled))
   }, [both, character])
@@ -259,16 +258,20 @@ function Character({ assetId, versions, onVersion, onChanged, onToast, recalled,
         keys={script?.keys.map(entry => entry.time)} onRest={rested} onPlay={played} onDrag={drag} />
     </section>
     <aside ref={panel} className="animate-panel" aria-label="Rig and motion">
-      {unrigged && !joints && character.repair && !character.repair.problem && <section className="animate-decision animate-waiting" data-testid="joints-waiting" role="status">
-        <p>{jointsMoved(unrigged)} This character moves the same as before until you make a rig with them.</p>
-        <div className="animate-row">{repair.readiness?.canRun && repair.readiness.rigTakesJoints && <button type="button" className="primary" data-testid="joints-waiting-rig" disabled={repair.busy} onClick={() => void repair.rig(unrigged)}><Bone size={15} />Make a rig with these joints</button>}
-          <button type="button" className="secondary" data-testid="joints-waiting-look" disabled={editing} title={editing ? 'Close the motion you are making first' : undefined} onClick={() => fix()}>Look at them</button></div></section>}
-      {made && <section className="animate-decision" data-testid="rig-made" role="status"><h3>The new rig is ready</h3>
-        <p>It is a version of its own for you to check. Open it when you are done here.</p>
-        <button type="button" className="primary" onClick={() => onVersion(made)}>Open the new version</button></section>}
+      {/* Whatever became of a rig stays in sight, however far down the panel the button that asked for it is. */}
+      <div className="animate-news">
+        {character.hasSkeleton && rigging.said && <section className="animate-decision" data-testid="rig-progress">{rigging.running && <h3><LoaderCircle size={15} className="spin" /> Making a new rig</h3>}{rigging.status}</section>}
+        {newRig && <section className="animate-decision" data-testid="rig-made" role="status"><h3>Version {newRig.revisionNumber} is ready</h3>
+          <p>It is a new rig of this character. It is not in use until you have looked at it and said so.</p>
+          <button type="button" className="primary" onClick={() => onVersion(newRig.assetId)}>Open version {newRig.revisionNumber}</button></section>}
+        {unrigged && !joints && character.repair && !character.repair.problem && <section className="animate-decision" data-testid="joints-waiting" role="status">
+          <p>{jointsMoved(unrigged)} This character moves the same as before until you make a rig with them.</p>
+          <div className="animate-row">{repair.readiness?.canRun && repair.readiness.rigTakesJoints && <button type="button" className="primary" data-testid="joints-waiting-rig" disabled={repair.busy} onClick={() => void repair.rig(unrigged)}><Bone size={15} />Make a rig with these joints</button>}
+            <button type="button" className="secondary" data-testid="joints-waiting-look" disabled={editing} title={editing ? 'Close the motion you are making first' : undefined} onClick={() => fix()}>Look at them</button></div></section>}
+      </div>
       {writing && <NoteWriter seen={writing} character={character} onClose={() => setWriting(undefined)} onSaved={async () => { setWriting(undefined); onToast('Kept with this version, where it was seen.'); await load() }} />}
       {!character.isCurrentRevision && character.hasSkeleton && <RigDecision assetId={assetId} onDecided={async message => { onToast(message); await onChanged(); await load() }} />}
-      {!character.hasSkeleton ? <RigMaker character={character} rigging={rigging} onStart={() => setMade(undefined)} onToast={onToast} />
+      {!character.hasSkeleton ? <RigMaker character={character} rigging={rigging} onToast={onToast} />
         : !character.humanoid ? <section><h3>This skeleton is not a person's</h3><p>{character.notHumanoid}</p><p className="animate-quiet">Test poses and motion making need hips, a head, two arms and two legs. Its own clips still play in Assets and in scenes.</p></section>
         : joints ? <JointFixer character={character} history={joints} joint={joint} both={both} centred={centred} onJoint={setJoint} onBoth={setBoth} onCentred={setCentred} onNear={() => setView({ near: joint })}
             onHistory={setJoints} />
@@ -315,7 +318,7 @@ function Character({ assetId, versions, onVersion, onChanged, onToast, recalled,
             : <Findings report={rigReport} clean="It stands straight and nothing tears in any test pose." onPose={name => { const found = poses.find(entry => entry.name === name); if (found) watch({ motion: found.id }, false) }} />}
             <p className="animate-quiet">{character.heightMetres.toFixed(2)} m tall · {character.animationReady ? character.profileName : 'not a skeleton scenes know by name'}</p></section>}
         </>}
-      {character.hasSkeleton && character.repair && (!editing || joints) && <RigRepair repair={character.repair} places={joints?.places} unrigged={Boolean(unrigged)} rigging={rigging} making={repair} onFix={() => fix()}
+      {character.hasSkeleton && character.repair && (!editing || joints) && <RigRepair repair={character.repair} places={joints?.places} unrigged={Boolean(unrigged)} ready={newRig} running={rigging.running} making={repair} onFix={() => fix()} onVersion={onVersion}
         onClose={() => { watch({ pose: {} }, false) }} />}
       <Notes notes={notes} assetId={assetId} character={character} onShow={recall} onDone={load} />
     </aside>
@@ -428,7 +431,7 @@ function useRigJob(started: string | null | undefined, onRigged: (assetId: strin
     {job && !running && job.state !== 'Completed' && <p className="animate-error" role="alert"><CircleAlert size={15} />{job.error ?? 'The rig was stopped before it was finished.'}</p>}
     {error && <p className="animate-error" role="alert"><CircleAlert size={15} />{error}</p>}
   </>
-  return { running, start, status }
+  return { running, start, status, said: running || Boolean(error) || Boolean(job && job.state !== 'Completed') }
 }
 
 function useRigTools() {
@@ -440,11 +443,11 @@ const Unready = ({ readiness }: { readiness: ModelGenerationReadiness | null }) 
   <p className="animate-error"><CircleAlert size={15} />{readiness?.detail ?? 'The rigging tools could not be reached.'} You can set them up in Settings.</p>
 
 /** A model with no skeleton, and the way to give it one: the compiler's own humanoid route, started by the artist. */
-function RigMaker({ character, rigging: { running, start, status }, onStart, onToast }: { character: CharacterDetail; rigging: Rigging; onStart: () => void; onToast: (message: string) => void }) {
+function RigMaker({ character, rigging: { running, start, status }, onToast }: { character: CharacterDetail; rigging: Rigging; onToast: (message: string) => void }) {
   const readiness = useRigTools()
   const [busy, setBusy] = useState(false)
   const rig = async () => {
-    setBusy(true); onStart()
+    setBusy(true)
     if (await start(() => studioApi.rigModel(character.assetId, `${character.name} (rigged)`))) onToast(`Rigging ${character.name}. It keeps going if you leave this page.`)
     setBusy(false)
   }
@@ -489,29 +492,50 @@ function JointFixer({ character, history, joint, both, centred, onJoint, onBoth,
 
 const jointsMoved = (places: Places) => Object.keys(places).length === 1 ? 'You moved 1 joint.' : `You moved ${Object.keys(places).length} joints.`
 
-/** Joints placed on this version that no rig was made from yet. A rig that failed or was stopped does not count as made. */
-function useUnriggedJoints(assetId: string, placing: Places | undefined, running: boolean): Places | undefined {
+/** How a version the compiler made is signed, with the compiler's own version after it when that is known. */
+const COMPILER = 'Reference Asset Compiler'
+/**
+ * What the artist should hear about this character's rigs: joints placed on
+ * this version that no rig was made from yet, and a newer rig nobody has
+ * decided about. Both are asked of what is saved, so leaving and coming back
+ * loses neither. A rig that failed or was stopped does not count as made.
+ */
+function useRigNews(assetId: string, versions: CharacterListItem[], placing: Places | undefined, running: boolean): { unrigged?: Places; ready?: CharacterListItem } {
   const moved = useMemo(() => placing ?? readJoints(assetId), [assetId, placing])
-  // Nothing is said until it is known what became of the last rig asked for.
-  const [rigged, setRigged] = useState<Places | null>()
+  const here = versions.find(version => version.assetId === assetId)
+  const newest = versions.filter(version => version.hasSkeleton).reduce<CharacterListItem | undefined>((last, next) => !last || next.revisionNumber > last.revisionNumber ? next : last, undefined)
+  const newer = here && newest && newest.revisionNumber > here.revisionNumber ? newest.assetId : undefined
+  // Nothing is said until it is known.
+  const [known, setKnown] = useState<{ rigged?: Places; undecided: boolean }>()
   useEffect(() => {
-    setRigged(undefined)
+    setKnown(undefined)
     if (running) return
     let live = true
-    const asked = readAsked(assetId)
-    if (!asked) { setRigged(null); return }
-    void studioApi.job(asked.jobId).then(job => { if (live) setRigged(job.state === 'Completed' ? asked.places : null) }).catch(() => { if (live) setRigged(null) })
+    const [asked, before] = [readAsked(assetId), readJoints(assetId)]
+    void Promise.all([
+      asked ? studioApi.job(asked.jobId).then(job => job.state === 'Completed').catch(() => false) : false,
+      newer || (before && !asked) ? studioApi.assetRevisions(assetId).catch(() => []) : [],
+    ]).then(([finished, saved]) => {
+      if (!live) return
+      // Rigs from before the asking was written down still say which version their joints were placed on.
+      const from = saved.find(version => version.id === assetId)?.revisionNumber
+      const older = !asked && saved.some(version => version.revisionPrompt.includes(`Made after version ${from}, with joints placed by hand`))
+      const last = saved.find(version => version.id === newer)
+      setKnown({ rigged: finished ? asked?.places : older ? before : undefined,
+        undecided: Boolean(last && !last.isCurrentRevision && last.revisionEngine.startsWith(COMPILER) && !last.preparationAcceptedAt && !last.preparationAcceptanceNote) })
+    })
     return () => { live = false }
-  }, [assetId, running])
-  return !running && rigged !== undefined && moved && Object.keys(moved).length > 0 && !(rigged && samePlaces(rigged, moved)) ? moved : undefined
+  }, [assetId, newer, running])
+  if (running || !known) return {}
+  return { unrigged: moved && Object.keys(moved).length > 0 && !(known.rigged && samePlaces(known.rigged, moved)) ? moved : undefined, ready: known.undecided ? newest : undefined }
 }
 
-function useRepair(character: CharacterDetail | undefined, { start }: Rigging, onStart: () => void, onToast: (message: string) => void) {
+function useRepair(character: CharacterDetail | undefined, { start }: Rigging, onToast: (message: string) => void) {
   const readiness = useRigTools()
   const [busy, setBusy] = useState(false)
   const rig = async (joints?: Places) => {
     if (!character) return
-    setBusy(true); onStart()
+    setBusy(true)
     const ask = async () => {
       const queued = await studioApi.repairCharacter(character.assetId, joints)
       if (joints) keepAsked(character.assetId, { jobId: queued.id, places: joints })
@@ -524,21 +548,23 @@ function useRepair(character: CharacterDetail | undefined, { start }: Rigging, o
 }
 
 /** The ways to put a rig right. Each makes a new version; the one being looked at is never changed. */
-function RigRepair({ repair, places, unrigged, rigging: { running, status }, making: { readiness, busy, rig }, onFix, onClose }: { repair: CharacterRepair; places?: Places; unrigged: boolean; rigging: Rigging; making: ReturnType<typeof useRepair>; onFix: () => void; onClose: () => void }) {
+function RigRepair({ repair, places, unrigged, ready, running, making: { readiness, busy, rig }, onFix, onClose, onVersion }: { repair: CharacterRepair; places?: Places; unrigged: boolean; ready?: CharacterListItem; running: boolean; making: ReturnType<typeof useRepair>; onFix: () => void; onClose: () => void; onVersion: (id: string) => void }) {
   const count = Object.keys(places ?? {}).length
+  // These joints have their rig, so what is next is to look at it.
+  const made = count > 0 && !unrigged ? ready : undefined
   const kept = <p className="animate-quiet">It takes a few minutes and becomes a new version for you to check. This version stays, and so do the motions saved for it: they fit this skeleton, not the new one.</p>
   return <section data-testid="rig-repair">{!places && <h3>Fix the rig</h3>}
     {repair.problem ? <p>{repair.problem}</p> : readiness === undefined ? <p className="animate-quiet">Checking the rigging tools…</p> : !readiness?.canRun ? <Unready readiness={readiness} /> : <>
       {places ? <>
         {unrigged && <p data-testid="joints-unrigged">{jointsMoved(places)} Nothing changes in how this character moves until you make a rig with them.</p>}
-        {readiness.rigTakesJoints ? <button type="button" className="primary" data-testid="joints-rig" disabled={busy || running || count === 0} onClick={() => void rig(places)}>{running ? <LoaderCircle size={15} className="spin" /> : <Bone size={15} />}{running ? 'Rigging…' : 'Make a rig with these joints'}</button>
+        {made ? <button type="button" className="primary" data-testid="joints-open" onClick={() => onVersion(made.assetId)}>Open version {made.revisionNumber}</button>
+          : readiness.rigTakesJoints ? <button type="button" className="primary" data-testid="joints-rig" disabled={busy || running || count === 0} onClick={() => void rig(places)}>{running ? <LoaderCircle size={15} className="spin" /> : <Bone size={15} />}{running ? 'Rigging…' : 'Make a rig with these joints'}</button>
           : <p className="animate-error"><CircleAlert size={15} />The rigging tools on this computer are older than placing joints by hand. Update the Reference Asset Compiler to use them. Your joints are kept.</p>}
       </> : <div className="animate-row">
         {repair.joints.length > 0 && <button type="button" className="primary" data-testid="joints-fix" onClick={onFix}><Crosshair size={15} />Fix joints by hand</button>}
         <button type="button" className="secondary" data-testid="rig-again" disabled={busy || running} onClick={() => void rig()}>{running ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}{running ? 'Rigging…' : 'Find every joint again'}</button></div>}
-      {kept}</>}
+      {!made && kept}</>}
     {places && <button type="button" className="secondary" data-testid="joints-close" onClick={onClose}>{unrigged ? 'Close without making a rig' : 'Close'}</button>}
-    {status}
   </section>
 }
 

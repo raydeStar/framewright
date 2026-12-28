@@ -60,9 +60,11 @@
 .animate-panel p { margin: 0; color: var(--muted); font-size: var(--text-sm); line-height: 1.5; }
 .animate-panel section > .primary, .animate-panel section > .secondary { justify-self: start; }
 .animate-decision { background: var(--accent-bg); }
-/* Stays in sight while a motion further down the panel is tried. */
-.animate-waiting { position: sticky; top: 0; z-index: 2; background: linear-gradient(var(--accent-bg), var(--accent-bg)) var(--surface-1); box-shadow: inset 3px 0 0 var(--accent); }
-.animate-panel .animate-waiting p { color: var(--text); }
+/* Stays in sight while something further down the panel is done. */
+.animate-news { position: sticky; top: 0; z-index: 2; }
+.animate-news .animate-decision { box-shadow: inset 3px 0 0 var(--accent); }
+.animate-panel .animate-news p, .animate-news h3 { color: var(--text); }
+.animate-news h3 { display: flex; align-items: center; gap: 8px; }
 .animate-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .animate-chips button, .animate-panel .compact { min-height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: var(--text-xs); }
 .animate-chips button:hover, .animate-panel .compact:hover:not(:disabled) { border-color: var(--accent); }
