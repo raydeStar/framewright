@@ -16,6 +16,13 @@
   with its key poses in `asset.extras.framewrightMotion`. No schema change.
   A clip bound to a scene with root motion **Offset** puts every joint within
   1 mm of where the page showed it.
+- **Motions that go somewhere.** `CharacterGaits` works out the stock walk, jog,
+  start, stop and changes of pace (curves adapted from Gait Motion, credited in
+  `THIRD_PARTY_NOTICES.md`). The hips really travel and each foot is planted at
+  one place, so `BakedMotion.Journey` is non-null and the page, the pictures and
+  the loop check follow it. `MotionClipWriter` puts the travel on every topmost
+  bone, because a scene reads it from the first. `GlbClipSummary.SharedTravel`
+  marks such a clip, and a new binding of it starts at motion version 3.
 - **MCP.** `list_characters`, `get_character`, `get_character_motion`,
   `check_character_rig`, `look_at_character`, `pose_character`,
   `measure_character_motion`, `save_character_motion`, `list_character_notes`,

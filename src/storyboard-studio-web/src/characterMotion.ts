@@ -38,8 +38,47 @@ export function withDuration(script: CharacterMotionScript, duration: number): C
   return { ...script, duration: next, keys: keys.filter((key, index) => index === keys.length - 1 || keys[index + 1].time - key.time > FRAME / 2) }
 }
 
-/** Ends where it starts, which is what makes a loop close. */
-export const closed = (script: CharacterMotionScript): CharacterMotionScript => ({ ...withKey(script, script.duration, script.keys[0].pose), loop: true })
+/** Where a foot is, left and forward. A foot's own first number is outward, so the right one is turned about. */
+const footAt = (foot?: Triple | null, side = 1): [number, number] => [(foot?.[0] ?? 0) * side, foot?.[2] ?? 0]
+
+/** The ground between the feet, left and forward: what the hips are over, however far a character has walked. */
+export function betweenFeet(pose: CharacterPose): [number, number] {
+  // A leg aimed by its thigh hangs from the hips, and says nothing about the ground.
+  const feet = [pose.leftLeg, pose.rightLeg].flatMap((leg, index) => leg?.thigh || leg?.shin ? [] : [footAt(leg?.foot, index ? -1 : 1)])
+  return feet.length ? [0, 1].map(axis => feet.reduce((sum, foot) => sum + foot[axis], 0) / feet.length) as [number, number] : [0, 0]
+}
+
+/**
+ * Left and forward: how far the character has gone by the last key, in leg
+ * lengths, or nothing when it stays about where it stands. The middle of the
+ * three answers is taken, so one foot or the hips out of place cannot spoil it.
+ */
+function gone(script: CharacterMotionScript): [number, number] | undefined {
+  const [first, last] = [script.keys[0].pose, script.keys.at(-1)!.pose]
+  const from = (was?: Triple | null, is?: Triple | null, side = 1) => [0, 1].map(axis => footAt(is, side)[axis] - footAt(was, side)[axis])
+  const parts = [from(first.hips, last.hips), from(first.leftLeg?.foot, last.leftLeg?.foot), from(first.rightLeg?.foot, last.rightLeg?.foot, -1)]
+  const [x, z] = [0, 1].map(axis => parts.map(part => part[axis]).sort((a, b) => a - b)[1])
+  return Math.hypot(x, z) >= 1 ? [x, z] : undefined
+}
+
+/** Ends as it starts, which is what makes a loop close. One that walks ends that much further on. */
+export function closed(script: CharacterMotionScript): CharacterMotionScript {
+  const { pose } = script.keys[0]
+  const far = gone(script)
+  if (!far) return { ...withKey(script, script.duration, pose), loop: true }
+  const on = (place?: Triple | null, side = 1): Triple => [(place?.[0] ?? 0) + far[0] * side, place?.[1] ?? 0, (place?.[2] ?? 0) + far[1]]
+  return { ...withKey(script, script.duration, {
+    ...pose, hips: on(pose.hips), leftLeg: { ...pose.leftLeg, foot: on(pose.leftLeg?.foot) }, rightLeg: { ...pose.rightLeg, foot: on(pose.rightLeg?.foot, -1) },
+  }), loop: true }
+}
+
+/** Where on the ground a motion that goes somewhere has got to, x and z in the scene, between the frames either side. */
+export function journeyAt(journey: number[][] | null | undefined, framesPerSecond: number, time: number): [number, number] {
+  if (!journey?.length) return [0, 0]
+  const at = Math.min(Math.max(time * framesPerSecond, 0), journey.length - 1)
+  const [before, after] = [journey[Math.floor(at)], journey[Math.ceil(at)]]
+  return [0, 1].map(axis => before[axis] + (after[axis] - before[axis]) * (at % 1)) as [number, number]
+}
 
 /** The same pose seen in a mirror. A limb's numbers already mean "outwards", so its side is all that changes. */
 export function mirrored(pose: CharacterPose): CharacterPose {

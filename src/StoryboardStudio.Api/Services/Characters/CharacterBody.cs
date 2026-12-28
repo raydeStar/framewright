@@ -435,8 +435,11 @@ internal sealed class CharacterBody
         Aim(lower, foot, shin, null, default, 0);
         var level = Quaternion.Normalize(frame * leg.FootTurn * pitch * Quaternion.Inverse(frame));
         TurnBy(foot, Quaternion.Normalize(level * restTurned[foot] * Quaternion.Inverse(turned[foot])));
-        if (toe >= 0 && leg.Pitch < 0)
-            TurnBy(toe, Quaternion.Normalize(frame * leg.FootTurn * Quaternion.Inverse(frame) * restTurned[toe] * Quaternion.Inverse(turned[toe])));
+        if (toe < 0 || leg.Pitch >= 0) return;
+        // Toes lie flat on a floor the heel has left, and straighten once the foot is well clear of it.
+        var clear = Math.Clamp((leg.Foot.Y / LegLength - 0.06f) / 0.1f, 0, 1);
+        var flat = Quaternion.Normalize(frame * leg.FootTurn * Quaternion.Inverse(frame) * restTurned[toe] * Quaternion.Inverse(turned[toe]));
+        TurnBy(toe, Quaternion.Slerp(flat, Quaternion.Identity, clear * clear * (3 - 2 * clear)));
     }
 
     /// <summary>
@@ -462,15 +465,15 @@ internal sealed class CharacterBody
     /// </summary>
     public CharacterPose Dragged(CharacterPose pose, string part, Vector3 to)
     {
-        static double[] Numbers(Vector3 value, float unit) =>
-            [.. new[] { value.X, value.Y, value.Z }.Select(number => Math.Round(Math.Clamp(number / Math.Max(unit, 1e-6f), -3, 3), 4))];
-        if (part == "hips") return pose with { Hips = Numbers(ToBody(to - Rest("hips")), LegLength) };
+        static double[] Numbers(Vector3 value, float unit, double most) =>
+            [.. new[] { value.X, value.Y, value.Z }.Select(number => Math.Round(Math.Clamp(number / Math.Max(unit, 1e-6f), -most, most), 4))];
+        if (part == "hips") return pose with { Hips = Numbers(ToBody(to - Rest("hips")), LegLength, CharacterMotions.Farthest) };
         var side = part.StartsWith("left", StringComparison.Ordinal) ? "left" : "right";
         if (part.EndsWith("Foot", StringComparison.Ordinal))
         {
             var leg = side == "left" ? pose.LeftLeg : pose.RightLeg;
             var foot = Sided(side, ToBody(to - Rest(part)) - Rolled(side, Degrees(leg?.Pitch ?? 0), Quaternion.Identity));
-            var moved = new CharacterLegPose(Numbers(foot, LegLength), Pitch: leg?.Pitch, KneeOut: leg?.KneeOut);
+            var moved = new CharacterLegPose(Numbers(foot, LegLength, CharacterMotions.Farthest), Pitch: leg?.Pitch, KneeOut: leg?.KneeOut);
             return side == "left" ? pose with { LeftLeg = moved } : pose with { RightLeg = moved };
         }
         Take(Resolve(pose));
@@ -480,7 +483,7 @@ internal sealed class CharacterBody
         var shoulder = HumanoidMap.Role(side, "upperArm");
         var from = At(chest) + Vector3.Transform(Rest(shoulder) - Rest(chest), carried);
         var reach = Sided(side, Vector3.Transform(to - from, Quaternion.Inverse(Carried(chest))));
-        var arm = new CharacterArmPose(Hand: Numbers(reach, Length(side, "upperArm", "lowerArm", "hand")), Curl: (side == "left" ? pose.LeftArm : pose.RightArm)?.Curl);
+        var arm = new CharacterArmPose(Hand: Numbers(reach, Length(side, "upperArm", "lowerArm", "hand"), 3), Curl: (side == "left" ? pose.LeftArm : pose.RightArm)?.Curl);
         return side == "left" ? pose with { LeftArm = arm } : pose with { RightArm = arm };
     }
 

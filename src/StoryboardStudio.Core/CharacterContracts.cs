@@ -130,7 +130,7 @@ public sealed record CharacterNote(
 /// <summary>Local transforms for one node of the file, by its index there: a turn per frame, and a place per frame when it moves.</summary>
 public sealed record CharacterNodeTrack(int Node, string Bone, double[] Rotations, double[]? Translations, double[]? Scales = null);
 public sealed record CharacterMotionFrames(
-    string Name, double FramesPerSecond, int FrameCount, double Duration, bool Loop, CharacterNodeTrack[] Tracks, string[] Notes);
+    string Name, double FramesPerSecond, int FrameCount, double Duration, bool Loop, CharacterNodeTrack[] Tracks, string[] Notes, double[][]? Journey = null);
 public sealed record CharacterJoint(string Role, string Bone, double[] Position);
 public sealed record CharacterPoseResult(CharacterPose Pose, CharacterNodeTrack[] Tracks, CharacterJoint[] Joints, CharacterHandle[] Handles, string[] Notes);
 public sealed record CharacterMotionReport(string Name, double Duration, int FrameCount, bool Clean, CharacterFinding[] Findings, string Measured);

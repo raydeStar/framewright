@@ -60,12 +60,12 @@ to add the mcp hooks that help you work".
 | A06 | The same dragging for the scene's person stand-in | `NOT_STARTED` |
 | A07 | Put a rig right: drag joints, or find them all again | `CONTRACT_VERIFIED` |
 | A08 | "Something's wrong": notes that keep the moment, read and answered by an assistant | `CONTRACT_VERIFIED` |
+| A09 | Stock walk, jog, start, stop and changes of pace that cross the ground | `CONTRACT_VERIFIED` |
 
 **A04** is retargeting, which belongs to the compiler. No compiler stage today
 moves a library clip onto a given character, so this is a change to the
 `reference-asset-compiler` repository first, and needs the artist's word. Until
-then the stock motions are Framewright's own (range of motion, walk, breathe,
-wave), made from key poses, so they suit any humanoid but are not captured
+then the stock motions are Framewright's own, worked out from key poses, so they suit any humanoid but are not captured
 performances. When such clips exist they need nothing here: every library clip
 on the same skeleton is already listed.
 
@@ -77,6 +77,12 @@ joint belongs; the compiler still builds the skeleton and binds the skin. The
 placed-joints request is a new input to its rig stage, so A07 by hand needs a
 compiler that has it. Finding every joint again does not.
 
+**A09** came from the artist's "Build the motions" on 2026-12-28, after a review
+of four motion projects. Each motion really travels and ends in the pose the
+next begins in. Whether a character crosses the ground in a scene stays the
+artist's choice, through **Root motion**. The motion it replaces for films,
+**Walk on the spot**, stays as a rig test.
+
 ## 4. Acceptance
 
 1. Pick a character from the rail; its address survives a refresh, and Back returns.
@@ -87,7 +93,8 @@ compiler that has it. Finding every joint again does not.
 6. A clip for another skeleton is neither offered nor played.
 7. A joint can be dragged to where it belongs by pointer and keyboard, its twin with it; the placements survive a reload; the new rig waits beside the old one, and only the placed joints moved.
 8. A note opens the same version, motion, moment and view it was written from; a suggestion can be tried, changed or closed without anything being rigged.
-9. An assistant can do 3 and 5 through MCP, see pictures, and is refused in words when it asks for something impossible.
+9. A planted foot does not move, a jog leaves the ground, and the stock motions join end to end. The view follows a character that walks away, a copy keeps its travel, and a scene holds it on its mark or carries it, exactly once, on any order of topmost bones.
+10. An assistant can do 3 and 5 through MCP, see pictures, and is refused in words when it asks for something impossible.
 
 ## 5. Evidence
 
@@ -148,8 +155,9 @@ runtime (**P**). Artist acceptance (**V**) is owed.
 1. **Animate**, then a rigged character. Try each **Test pose**, then **Walk on the spot**.
 2. **Make a motion**: move the time to the middle, drag a hand, press **Play**, name it, save it.
 3. **Fix joints by hand** on a character whose legs bend in the wrong place: drag a hip and a knee, then **Make a rig with these joints** and compare the two.
-4. In **Scene**, place that character and choose the motion as its **Clip source**.
-5. A character with no skeleton: **Rig this character**, look through the poses, then **Use this rig** or refuse it.
+4. Play **Walk**, **Jog**, **Start walking**, **Stop walking**, **Walk to jog** and **Jog to walk** on a real character, from the side and the front. Do they look like a person? Copy the walk, save it, and in **Scene** try **Root motion** both ways.
+5. In **Scene**, place that character and choose the motion as its **Clip source**.
+6. A character with no skeleton: **Rig this character**, look through the poses, then **Use this rig** or refuse it.
 
 ## 7. Origin
 
@@ -159,3 +167,9 @@ The artist asked on 2026-12-28 what
 motion's faults come from there as ideas; the foot, floor, jump and loop limits
 follow its motion inspector's. No code was copied. Its retargeter was left
 alone, because retargeting is the compiler's.
+
+A09's walk and jog adapt curves from
+[Gait Motion](https://github.com/na-bey/gait-motion) (MIT, Copyright (c) 2026
+Gait Motion contributors), whose notice is in
+[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md). The planted feet, the
+start and the stop, and the toes are this repository's own.

@@ -4,16 +4,20 @@ using StoryboardStudio.Core;
 namespace StoryboardStudio.Api.Services.Characters;
 
 /// <summary>
-/// The poses and motions this studio carries for trying out a rig. They are
-/// written here, in the pose vocabulary, so they fit any humanoid skeleton and
-/// need no compiler. They are for finding faults in a rig, not for a film:
-/// nobody performed them.
+/// The poses and motions this studio carries. They are written here, in the
+/// pose vocabulary, so they fit any humanoid skeleton and need no compiler.
+/// Test poses and test motions are for finding faults in a rig, not for a film.
+/// Stock motions (<see cref="CharacterGaits"/>) are for scenes, though nobody
+/// performed them.
 /// </summary>
 internal static class CharacterMotions
 {
     public const string PoseKind = "Test pose";
     public const string MotionKind = "Test motion";
+    public const string StockKind = "Stock motion";
     public const double MaxSeconds = 30;
+    /// <summary>How far the hips or a foot may be from where they stand, in leg lengths: half a minute at a run.</summary>
+    public const double Farthest = 120;
     public const int MaxKeys = 240;
     private static readonly string[] Eases = ["smooth", "linear", "in", "out", "hold"];
 
@@ -66,6 +70,15 @@ internal static class CharacterMotions
             at += 1.5;
             range.Add(new(at, stand));
         }
+        entries.AddRange(
+        [
+            new("walking", "Walk", StockKind, "An easy walk that moves forward, over and over.", CharacterGaits.Walk()),
+            new("jogging", "Jog", StockKind, "A jog that moves forward, with both feet off the ground twice in every stride.", CharacterGaits.Jog()),
+            new("start-walking", "Start walking", StockKind, "From standing still into the walk, right foot first.", CharacterGaits.Start()),
+            new("stop-walking", "Stop walking", StockKind, "From the walk to standing still, feet together.", CharacterGaits.Stop()),
+            new("walk-to-jog", "Walk to jog", StockKind, "A walk that speeds up into the jog.", CharacterGaits.WalkToJog()),
+            new("jog-to-walk", "Jog to walk", StockKind, "A jog that slows down into the walk.", CharacterGaits.JogToWalk()),
+        ]);
         entries.Add(new("range-of-motion", "Range of motion", MotionKind, "Every test pose in turn, back to standing between them. Watch it once from the front and once from the side.",
             new("Range of motion", at, true, [.. range])));
         entries.Add(new("walk", "Walk on the spot", MotionKind, "A plain walk that stays where it is. Shows the hips, knees and ankles working together.", Walk()));
@@ -158,9 +171,9 @@ internal static class CharacterMotions
             : Aim(arm.Upper, $"{side} upper arm") ?? Aim(arm.Fore, $"{side} forearm") ?? Triple(arm.Hand, $"{side} hand", 3) ?? One(arm.Curl, $"{side} hand curl", -0.3, 1.2);
         static string? Leg(CharacterLegPose? leg, string side) => leg is null ? null
             : leg.Foot is not null && (leg.Thigh is not null || leg.Shin is not null) ? $"The {side} leg has a foot to place and directions to point; give one or the other."
-            : Triple(leg.Foot, $"{side} foot", 3) ?? Aim(leg.Thigh, $"{side} thigh") ?? Aim(leg.Shin, $"{side} shin")
+            : Triple(leg.Foot, $"{side} foot", Farthest) ?? Aim(leg.Thigh, $"{side} thigh") ?? Aim(leg.Shin, $"{side} shin")
                 ?? One(leg.Pitch, $"{side} foot pitch", -90, 60) ?? One(leg.KneeOut, $"{side} knee", -60, 90);
-        return Triple(pose.Hips, "Hips", 3) ?? Triple(pose.HipsTurn, "Hips turn", 360) ?? Triple(pose.Spine, "Spine", 120) ?? Triple(pose.Head, "Head", 120)
+        return Triple(pose.Hips, "Hips", Farthest) ?? Triple(pose.HipsTurn, "Hips turn", 360) ?? Triple(pose.Spine, "Spine", 120) ?? Triple(pose.Head, "Head", 120)
             ?? Arm(pose.LeftArm, "left") ?? Arm(pose.RightArm, "right") ?? Leg(pose.LeftLeg, "left") ?? Leg(pose.RightLeg, "right");
     }
 
@@ -205,6 +218,23 @@ internal sealed record BakedMotion(string Name, double FramesPerSecond, double D
             frames[index] = body.Capture();
         }
         return new BakedMotion(script.Name is { Length: > 0 } name ? name : "Motion", Rate, (count - 1) / Rate, script.Loop, frames, Few(notes));
+    }
+
+    /// <summary>
+    /// Where the character has got to on the ground at each frame, along the way
+    /// it goes; or nothing, for a motion that stays about where it stands. A
+    /// lunge is not a journey, so less than a leg's length does not count.
+    /// </summary>
+    public Vector3[]? Journey(CharacterBody body)
+    {
+        var hips = body.Map["hips"];
+        var rest = body.Rest(hips);
+        var path = Frames.Select(frame => { body.Show(frame); return (body.At(hips) - rest) with { Y = 0 }; }).ToArray();
+        body.Reset();
+        var farthest = path.MaxBy(place => place.Length());
+        if (farthest.Length() < body.LegLength) return null;
+        var way = Vector3.Normalize(farthest);
+        return [.. path.Select(place => way * Vector3.Dot(place, way))];
     }
 
     private readonly record struct Key(double Time, string? Ease, ResolvedPose Pose);

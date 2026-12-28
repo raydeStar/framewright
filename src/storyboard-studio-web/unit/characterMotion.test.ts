@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { closed, families, keyAt, mirrored, sampleTrack, withDuration, withEase, withKey, withoutKey } from '../src/characterMotion.ts'
+import { betweenFeet, closed, families, journeyAt, keyAt, mirrored, sampleTrack, withDuration, withEase, withKey, withoutKey } from '../src/characterMotion.ts'
 import { formatWorkspaceRoute, parseRoute, addressChange } from '../src/routes.ts'
 import type { CharacterListItem, CharacterMotionScript } from '../src/types.ts'
 
@@ -78,4 +78,39 @@ test('a character being animated has an address that a refresh and Back return t
   assert.equal(formatWorkspaceRoute('animate', undefined, undefined, id), `/animate/${id}`)
   assert.equal(formatWorkspaceRoute('animate'), '/animate')
   assert.equal(addressChange('/animate', `/animate/${id}`), 'push')
+})
+
+test('a loop that walks ends further on, however often looping is turned off and on', () => {
+  const stand = { hips: [0, -0.03, 0], leftLeg: { foot: [0, 0, 0.3] }, rightLeg: { foot: [-0.01, 0, -0.4], pitch: -10 } }
+  const walked = { hips: [0, -0.03, 1.5], leftLeg: { foot: [0, 0, 1.8] }, rightLeg: { foot: [-0.01, 0, 1.1], pitch: -10 } }
+  const walk = { ...script, loop: true, keys: [{ time: 0, pose: stand }, { time: 2, pose: walked }] } as unknown as CharacterMotionScript
+  const again = closed(closed({ ...walk, loop: false }))
+  assert.ok(Math.abs(again.keys[1].pose.hips![2] - 1.5) < 1e-9 && Math.abs(again.keys[1].pose.rightLeg!.foot![2] - 1.1) < 1e-9)
+  assert.equal(again.keys[1].pose.rightLeg?.pitch, -10)
+  // The first key was changed, and the end is changed with it where it has got to.
+  const bent = closed(withKey(walk, 0, { ...stand, spine: [20, 0, 0] } as never))
+  assert.deepEqual([bent.keys[1].pose.spine, bent.keys[1].pose.hips![2]], [[20, 0, 0], 1.5])
+  // One foot, or the hips, a little out of place at the end is what closing puts right. It is no reason to go back to the start.
+  for (const change of [{ leftLeg: { foot: [0, 0, 1.75] } }, { hips: [0.05, -0.03, 1.5] }]) {
+    const { pose } = closed({ ...walk, keys: [walk.keys[0], { time: 2, pose: { ...walked, ...change } }] } as unknown as CharacterMotionScript).keys[1]
+    assert.deepEqual([pose.hips, pose.leftLeg?.foot, pose.rightLeg?.foot?.map(value => Number(value.toFixed(6)))], [[0, -0.03, 1.5], [0, 0, 1.8], [-0.01, 0, 1.1]])
+  }
+  // Hips that lean away over feet that stay are a loop left open, not a walk; and sideways is the same way for both feet.
+  const lean = { ...walk, keys: [{ time: 0, pose: {} }, { time: 2, pose: { hips: [0, 0, 0.8] } }] } as unknown as CharacterMotionScript
+  assert.deepEqual(closed(lean).keys[1].pose, {})
+  const aside = { ...walk, keys: [{ time: 0, pose: {} }, { time: 2, pose: { hips: [1, 0, 0], leftLeg: { foot: [1, 0, 0] }, rightLeg: { foot: [-1, 0, 0] } } }] } as unknown as CharacterMotionScript
+  assert.deepEqual([closed(aside).keys[1].pose.hips, closed(aside).keys[1].pose.rightLeg?.foot], [[1, 0, 0], [-1, 0, 0]])
+})
+
+test('the hips are placed over the feet, wherever those have walked to', () => {
+  assert.deepEqual(betweenFeet({}), [0, 0])
+  assert.deepEqual(betweenFeet({ hips: [0, 0, 5], leftLeg: { foot: [0.1, 0, 4] }, rightLeg: { foot: [0.3, 0, 5] } } as never).map(value => Number(value.toFixed(6))), [-0.1, 4.5])
+  assert.deepEqual(betweenFeet({ leftLeg: { thigh: [0, -1, 0] }, rightLeg: { foot: [0, 0, 2] } } as never), [-0, 2].map(value => value + 0))
+})
+
+test('a journey is where it is between frames, and nowhere for a motion that stays', () => {
+  const journey = [[0, 0], [0, 1], [0.5, 2]]
+  assert.deepEqual(journeyAt(journey, 30, 1.5 / 30).map(value => Number(value.toFixed(6))), [0.25, 1.5])
+  assert.deepEqual(journeyAt(journey, 30, Infinity), [0.5, 2])
+  assert.deepEqual([journeyAt(undefined, 30, 1), journeyAt(null, 30, 1), journeyAt([], 30, 1)], [[0, 0], [0, 0], [0, 0]])
 })

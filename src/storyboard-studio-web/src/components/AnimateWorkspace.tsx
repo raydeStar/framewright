@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Bone, Check, CircleAlert, CopyPlus, Crosshair, FlipHorizontal2, Images, Info, LoaderCircle, MessageSquareWarning, PersonStanding, Plus, Redo2, RotateCcw, Save, Search, Trash2, TriangleAlert, Undo2, X, ZoomIn } from 'lucide-react'
 import { studioApi } from '../api'
-import { closed, families, keepDraft, keyAt, LONGEST, mirrored, readDraft, seconds, withDuration, withEase, withoutKey } from '../characterMotion'
+import { betweenFeet, closed, families, keepDraft, keyAt, LONGEST, mirrored, readDraft, seconds, withDuration, withEase, withoutKey } from '../characterMotion'
 import { changed, keepAsked, keepJoints, movedBy, NOTHING_MOVED, otherSide, placed, readAsked, readJoints, redone, samePlaces, undone, without, type JointHistory, type Places } from '../jointEdits'
 import { MotionEdits } from '../motionEdits'
 import type { CharacterClipSummary, CharacterDetail, CharacterFinding, CharacterListItem, CharacterMotionFrames, CharacterMotionReport, CharacterMotionScript, CharacterMotionSource, CharacterNote, CharacterPart, CharacterPose, CharacterRepair, JobSummary, ModelGenerationReadiness, ModelPreparationEvidence, MotionEase, Triple } from '../types'
@@ -238,7 +238,8 @@ function Character({ assetId, versions, onVersion, onChanged, onToast, recalled,
 
   const key = script ? keyAt(script, time) : -1
   const poses = character.motions.filter(entry => entry.kind === 'Test pose')
-  const tests = character.motions.filter(entry => entry.kind === 'Test motion')
+  // The ones to use come before the ones that only look for faults.
+  const carried = ['Stock motion', 'Test motion'].flatMap(kind => character.motions.filter(entry => entry.kind === kind))
   const active = (next: CharacterMotionSource) => !editing && !joints && JSON.stringify(next) === JSON.stringify(source) ? 'active' : ''
   const clipSource = (clip: CharacterClipSummary): CharacterMotionSource => clip.inThisModel ? { clip: clip.name } : { clip: clip.name, clipAssetId: clip.assetId }
 
@@ -302,7 +303,7 @@ function Character({ assetId, versions, onVersion, onChanged, onToast, recalled,
               <button type="button" className={active({ pose: {} })} onClick={() => watch({ pose: {} }, false)}>At rest</button>
               {poses.map(entry => <button key={entry.id} type="button" title={entry.description} className={active({ motion: entry.id })} data-testid={`pose-${entry.id}`} onClick={() => watch({ motion: entry.id }, false)}>{entry.name}</button>)}</div></section>
             <section><h3>Motions</h3><ul className="animate-motions">
-              {tests.map(entry => <li key={entry.id}><button type="button" title={entry.description} className={active({ motion: entry.id })} data-testid={`motion-${entry.id}`} onClick={() => watch({ motion: entry.id }, true)}><span>{entry.name}</span><small>Test · {seconds(entry.duration)}</small></button>
+              {carried.map(entry => <li key={entry.id}><button type="button" title={entry.description} className={active({ motion: entry.id })} data-testid={`motion-${entry.id}`} onClick={() => watch({ motion: entry.id }, true)}><span>{entry.name}</span><small>{entry.kind === 'Test motion' ? 'Test' : 'Stock'} · {seconds(entry.duration)}</small></button>
                 <button type="button" className="compact" onClick={() => void studioApi.characterMotion(entry.id).then(found => begin({ ...found, name: `${entry.name} copy` })).catch(reason => setError(words(reason, 'That motion could not be copied.')))}>Copy</button></li>)}
               {character.clips.map(clip => <li key={`${clip.assetId}:${clip.name}`} data-testid="saved-motion"><button type="button" disabled={!clip.supported} title={clip.supported ? undefined : clip.findings.join(' ')} className={active(clipSource(clip))} onClick={() => watch(clipSource(clip), true)}><span>{clip.name}</span><small>{clip.madeBy?.includes('assistant') ? 'Made by the assistant' : clip.madeBy ? 'Made here' : clip.inThisModel ? 'In this model' : 'From the library'} · {seconds(clip.duration)}</small></button>
                 {clip.script && <button type="button" className="compact" onClick={() => begin({ ...clip.script!, name: clip.name }, clip.assetId, true)}>Edit</button>}</li>)}</ul>
@@ -358,11 +359,16 @@ const triple = (field: 'hips' | 'hipsTurn' | 'spine' | 'head', index: number) =>
   read: (pose: CharacterPose) => pose[field]?.[index] ?? 0,
   write: (pose: CharacterPose, value: number): CharacterPose => ({ ...pose, [field]: [0, 1, 2].map(at => at === index ? value : pose[field]?.[at] ?? 0) as Triple }),
 })
+/** The hips are moved over the feet, wherever those have walked to. */
+const overFeet = (axis: 0 | 1) => {
+  const { read, write } = triple('hips', axis * 2)
+  return { read: (pose: CharacterPose) => read(pose) - betweenFeet(pose)[axis], write: (pose: CharacterPose, value: number) => write(pose, Number((value + betweenFeet(pose)[axis]).toFixed(4))) }
+}
 const curl = (field: 'leftArm' | 'rightArm') => ({ read: (pose: CharacterPose) => pose[field]?.curl ?? 0, write: (pose: CharacterPose, value: number): CharacterPose => ({ ...pose, [field]: { ...pose[field], curl: value } }) })
 const leg = (field: 'leftLeg' | 'rightLeg', of: 'pitch' | 'kneeOut') => ({ read: (pose: CharacterPose) => pose[field]?.[of] ?? 0, write: (pose: CharacterPose, value: number): CharacterPose => ({ ...pose, [field]: { ...pose[field], [of]: value } }) })
 const DIALS: { group: string; dials: Dial[] }[] = [
   { group: 'Hips', dials: [
-    { label: 'Height', min: -0.7, max: 0.3, step: 0.01, ends: ['lower', 'higher'], ...triple('hips', 1) }, { label: 'Forward', min: -0.6, max: 0.6, step: 0.01, ends: ['back', 'forward'], ...triple('hips', 2) }, { label: 'Side', min: -0.6, max: 0.6, step: 0.01, ends: ['their right', 'their left'], ...triple('hips', 0) },
+    { label: 'Height', min: -0.7, max: 0.3, step: 0.01, ends: ['lower', 'higher'], ...triple('hips', 1) }, { label: 'Forward', min: -0.6, max: 0.6, step: 0.01, ends: ['back', 'forward'], ...overFeet(1) }, { label: 'Side', min: -0.6, max: 0.6, step: 0.01, ends: ['their right', 'their left'], ...overFeet(0) },
     { label: 'Lean', min: -45, max: 90, step: 1, ends: ['back', 'forward'], ...triple('hipsTurn', 0) }, { label: 'Turn', min: -180, max: 180, step: 1, ends: ['right', 'left'], ...triple('hipsTurn', 1) }, { label: 'Tilt', min: -40, max: 40, step: 1, ends: ['right', 'left'], ...triple('hipsTurn', 2) }] },
   { group: 'Back', dials: [{ label: 'Lean', min: -40, max: 80, step: 1, ends: ['back', 'forward'], ...triple('spine', 0) }, { label: 'Turn', min: -80, max: 80, step: 1, ends: ['right', 'left'], ...triple('spine', 1) }, { label: 'Tilt', min: -45, max: 45, step: 1, ends: ['right', 'left'], ...triple('spine', 2) }] },
   { group: 'Head', dials: [{ label: 'Nod', min: -50, max: 50, step: 1, ends: ['up', 'down'], ...triple('head', 0) }, { label: 'Turn', min: -80, max: 80, step: 1, ends: ['right', 'left'], ...triple('head', 1) }, { label: 'Tilt', min: -40, max: 40, step: 1, ends: ['right', 'left'], ...triple('head', 2) }] },

@@ -9,6 +9,51 @@ const COMPILER_NAMES: Record<string, string> = {
   ...Object.fromEntries([['Left', 'l'], ['Right', 'r']].flatMap(([side, end]) => Object.entries({ UpperArm: 'upperarm', LowerArm: 'lowerarm', Hand: 'hand', UpperLeg: 'thigh', LowerLeg: 'calf', Foot: 'foot' }).map(([part, bone]) => [`${side}${part}`, `${bone}_${end}`]))),
 }
 
+/**
+ * One more joint ahead of the hips that hangs from nothing, as the compiler's
+ * skeletons have. A scene reads travel from the first such bone, not the hips.
+ */
+function withFootRoot(bytes: Buffer) {
+  const jsonLength = bytes.readUInt32LE(12)
+  const document = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'))
+  let binary = Buffer.from(bytes.subarray(28 + jsonLength))
+  const skin = document.skins[0]
+  const start = (accessor: number) => document.bufferViews[document.accessors[accessor].bufferView].byteOffset as number
+  const joints = document.meshes[0].primitives[0].attributes.JOINTS_0
+  for (let at = 0; at < document.accessors[joints].count * 4; at++) {
+    const place = start(joints) + at * 2
+    binary.writeUInt16LE(binary.readUInt16LE(place) + 1, place)
+  }
+  const { count } = document.accessors[skin.inverseBindMatrices]
+  const own = Buffer.alloc(64)
+  for (const at of [0, 5, 10, 15]) own.writeFloatLE(1, at * 4)
+  const matrices = Buffer.concat([own, binary.subarray(start(skin.inverseBindMatrices), start(skin.inverseBindMatrices) + count * 64)])
+  document.bufferViews.push({ buffer: 0, byteOffset: binary.length, byteLength: matrices.length })
+  document.accessors.push({ bufferView: document.bufferViews.length - 1, componentType: 5126, count: count + 1, type: 'MAT4' })
+  binary = Buffer.concat([binary, matrices])
+  document.buffers[0].byteLength = binary.length
+  skin.inverseBindMatrices = document.accessors.length - 1
+  delete skin.skeleton
+  skin.joints.unshift(document.nodes.length)
+  document.scenes[0].nodes.push(document.nodes.length)
+  document.nodes.push({ name: 'ik_foot_root' })
+  return pack(document, binary)
+}
+
+function pack(document: unknown, content: Buffer) {
+  let json = Buffer.from(JSON.stringify(document), 'utf8')
+  if (json.length % 4 !== 0) json = Buffer.concat([json, Buffer.alloc(4 - (json.length % 4), 0x20)])
+  const [header, chunk] = [Buffer.alloc(20), Buffer.alloc(8)]
+  header.writeUInt32LE(0x46546c67, 0)
+  header.writeUInt32LE(2, 4)
+  header.writeUInt32LE(28 + json.length + content.length, 8)
+  header.writeUInt32LE(json.length, 12)
+  header.writeUInt32LE(0x4e4f534a, 16)
+  chunk.writeUInt32LE(content.length, 0)
+  chunk.writeUInt32LE(0x004e4942, 4)
+  return Buffer.concat([header, json, chunk, content])
+}
+
 /** The figure as a file of its own for this run, with its skeleton or without, or with it under the names the compiler gives. */
 function character(name: string, skeleton: boolean | 'compiler') {
   const bytes = readFileSync(figure)
@@ -21,22 +66,13 @@ function character(name: string, skeleton: boolean | 'compiler') {
     for (const node of document.nodes) delete node.skin
     for (const mesh of document.meshes) for (const primitive of mesh.primitives) { delete primitive.attributes.JOINTS_0; delete primitive.attributes.WEIGHTS_0 }
   }
-  let json = Buffer.from(JSON.stringify(document), 'utf8')
-  if (json.length % 4 !== 0) json = Buffer.concat([json, Buffer.alloc(4 - (json.length % 4), 0x20)])
-  const binary = bytes.subarray(20 + jsonLength)
-  const header = Buffer.alloc(20)
-  header.writeUInt32LE(0x46546c67, 0)
-  header.writeUInt32LE(2, 4)
-  header.writeUInt32LE(20 + json.length + binary.length, 8)
-  header.writeUInt32LE(json.length, 12)
-  header.writeUInt32LE(0x4e4f534a, 16)
-  return Buffer.concat([header, json, binary])
+  return pack(document, bytes.subarray(28 + jsonLength))
 }
 
-async function add(page: Page, name: string, skeleton: boolean | 'compiler' = true) {
+async function add(page: Page, name: string, skeleton: boolean | 'compiler' = true, change = (bytes: Buffer) => bytes) {
   const answer = await page.request.post('/api/assets/models', {
     headers: { 'X-Storyboard-Studio': '1' },
-    multipart: { file: { name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: character(name, skeleton) } },
+    multipart: { file: { name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: change(character(name, skeleton)) } },
   })
   expect(answer.ok(), await answer.text()).toBe(true)
   return (await answer.json() as { id: string }).id
@@ -152,6 +188,121 @@ test('a character is picked, bent through a test pose, given a motion by hand, a
   await page.screenshot({ path: testInfo.outputPath('sheet.png') })
   await page.keyboard.press('Escape')
   await page.screenshot({ path: testInfo.outputPath('editor.png') })
+  clean()
+})
+
+for (const skeleton of ['with its hips first', 'with a bone ahead of its hips']) test(`a stock walk is followed on its way, copied, and carries a character ${skeleton} across a scene`, async ({ page }, testInfo) => {
+  const known = skeleton === 'with its hips first'
+  test.setTimeout(90_000)
+  const clean = watchErrors(page)
+  const name = `${known ? 'walker' : 'stroller'}-${testInfo.project.name}`
+  await add(page, name, true, known ? undefined : withFootRoot)
+  await page.goto('/')
+  await open(page, name)
+  await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+
+  // It goes somewhere, and the view goes with it: the hips cross the ground and stay in the middle of the picture.
+  await page.getByTestId('motion-jogging').click()
+  await expect(page.getByTestId('character-play')).toHaveText('Pause')
+  const seen = await stage(page).evaluate(async node => {
+    const { dataset } = node as HTMLElement
+    const [far, apart]: number[][] = [[], []]
+    for (let at = 0; at < 50; at++) {
+      const [hips, view] = [Number(dataset.hips!.split(',')[2]), Number((dataset.followed ?? '0,0').split(',')[1])]
+      far.push(hips)
+      apart.push(Math.abs(hips - view))
+      await new Promise(done => setTimeout(done, 40))
+    }
+    return { far: Math.max(...far) - Math.min(...far), apart: Math.max(...apart) }
+  })
+  expect(seen.far).toBeGreaterThan(1)
+  expect(seen.apart).toBeLessThan(0.01)
+  await page.getByTestId('motion-walk-to-jog').click()
+  await expect(page.getByTestId('motion-check')).toContainText('Nothing slides')
+  await page.getByTestId('character-play').click()
+  await page.getByTestId('character-time').fill('3.3')
+  await expect.poll(async () => (await place(page, 'hips'))[2]).toBeGreaterThan(4)
+  await page.screenshot({ path: testInfo.outputPath('followed.png') })
+  // Seen from another side, it is still the character that is looked at.
+  await page.getByRole('button', { name: 'Left', exact: true }).click()
+  await page.screenshot({ path: testInfo.outputPath('followed-left.png') })
+  // Back at rest, so is the view.
+  await page.getByRole('button', { name: 'At rest' }).click()
+  await expect.poll(() => stage(page).getAttribute('data-followed')).toBe('0.000,0.000')
+
+  // A copy is the artist's own. Turning looping off and on does not send it back to where it began.
+  await page.getByRole('listitem').filter({ has: page.getByTestId('motion-walking') }).getByRole('button', { name: 'Copy' }).click()
+  await page.getByTestId('motion-name').fill(`Stroll ${name}`)
+  // At its last step it is a stride from where it stood, and still moved a little at a time.
+  await page.getByRole('button', { name: 'Left', exact: true }).click()
+  await page.getByTestId('character-time').fill('1.06')
+  await page.getByRole('button', { name: /^Key \d+ at 1\.07 s$/ }).click()
+  await expect.poll(async () => (await place(page, 'hips'))[2]).toBeGreaterThan(1)
+  const strode = (await place(page, 'hips'))[2]
+  await page.getByLabel(/^Hips: Forward/).focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(async () => (await place(page, 'hips'))[2]).toBeLessThan(strode - 0.002)
+  expect((await place(page, 'hips'))[2]).toBeGreaterThan(strode - 0.04)
+  // Held still in the middle of a drag, long enough to be worked out, the hips stay under the finger.
+  await page.waitForTimeout(600)
+  const grip = (await page.getByTestId('grip-hips').boundingBox())!
+  const [gripX, gripY] = [grip.x + grip.width / 2, grip.y + grip.height / 2]
+  const held = (await place(page, 'hips'))[2]
+  await page.mouse.move(gripX, gripY)
+  await page.mouse.down()
+  await page.mouse.move(gripX + 40, gripY, { steps: 5 })
+  await expect.poll(async () => Math.abs((await place(page, 'hips'))[2] - held)).toBeGreaterThan(0.04)
+  await page.waitForTimeout(900)
+  const paused = (await place(page, 'hips'))[2]
+  await page.mouse.move(gripX + 41, gripY)
+  await page.waitForTimeout(900)
+  expect(Math.abs((await place(page, 'hips'))[2] - paused)).toBeLessThan(0.02)
+  await page.mouse.up()
+  await expect.poll(async () => Math.abs((await place(page, 'hips'))[2] - (await place(page, 'followed'))[1])).toBeLessThan(0.02)
+  const undo = page.getByRole('button', { name: 'Undo' })
+  while (await undo.isEnabled()) await undo.click()
+  await expect.poll(async () => Math.abs((await place(page, 'hips'))[2] - strode)).toBeLessThan(0.002)
+  await page.getByLabel('Loops').uncheck()
+  await page.getByLabel('Loops').check()
+  await page.getByTestId('motion-save').click()
+  await expect(page.getByTestId('motion-save')).toHaveText('Saved')
+  await page.getByTestId('motion-leave').click()
+  await expect(page.getByTestId('motion-check')).toContainText('Nothing slides')
+
+  await page.getByRole('button', { name: 'Scene', exact: true }).click()
+  await page.getByRole('button', { name: 'New scene' }).click()
+  await expect(page.getByTestId('scene-version')).toContainText('Version 1')
+  await page.getByTestId('scene-objects').getByLabel('Add model to scene').selectOption({ label: name })
+  await page.getByTestId('scene-placement').getByLabel('Object name').fill('Walker')
+  const motion = page.getByTestId('scene-motion')
+  await motion.getByLabel('Clip source').selectOption({ label: `Stroll ${name}` })
+  await motion.getByLabel('Clip', { exact: true }).selectOption(`Stroll ${name}`)
+  await motion.getByLabel('Loop').check()
+  const drawn = async () => {
+    const all = JSON.parse(await page.locator('[data-motion]').first().getAttribute('data-motion') ?? '{}') as Record<string, { position: number[]; bones: Record<string, number[]>; version: number }>
+    return Object.values(all)[0]
+  }
+  await page.locator('[data-motion]').first().evaluate(node => { (node as HTMLElement).dataset.watchBones = 'Hips' })
+  // On its mark, it walks where it was put, from the first time round to the last.
+  await motion.getByLabel('Playback time').fill('1.5')
+  await expect.poll(async () => (await drawn())?.position).toEqual([0, 0, 0])
+  expect(Math.abs((await drawn()).bones.Hips[2])).toBeLessThan(0.01)
+  expect((await drawn()).version).toBe(known ? 2 : 3)
+  // Moving, it has gone a whole stride and part of the next, and the hips are over it and not twice as far.
+  await motion.getByLabel('Root motion').selectOption('Offset')
+  await expect.poll(async () => (await drawn()).position[2]).toBeGreaterThan(1.4)
+  const far = await drawn()
+  expect(Math.abs(far.bones.Hips[2] - far.position[2])).toBeLessThan(0.01)
+  await page.screenshot({ path: testInfo.outputPath('scene-walk.png') })
+  if (known) {
+    await page.getByTestId('scene-save').click()
+    await expect(page.getByTestId('scene-version')).toContainText('Version 2')
+    const scenes = await (await page.request.get('/api/scenes')).json() as { id: string }[]
+    const scene = await (await page.request.get(`/api/scenes/${scenes[0].id}`)).json() as { id: string; instances: { id: string }[] }
+    const sample = await (await page.request.get(`/api/scenes/${scene.id}/instances/${scene.instances[0].id}/motion-sample?time=1.5`)).json() as { joints: { bone: string; worldPosition: number[] }[] }
+    // What the service says and what is drawn are one place.
+    expect(Math.abs(sample.joints.find(joint => joint.bone === 'Hips')!.worldPosition[2] - far.bones.Hips[2])).toBeLessThan(0.005)
+  }
   clean()
 })
 

@@ -4,12 +4,16 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { Pause, Play, SkipBack } from 'lucide-react'
-import { PART_WORDS, sampleTrack, seconds } from '../characterMotion'
+import { journeyAt, PART_WORDS, sampleTrack, seconds } from '../characterMotion'
 import { watchGraphicsReset, type GraphicsState } from '../graphicsReset'
 import { middleOf, nodePlaces, type Places } from '../jointEdits'
 import type { CharacterDetail, CharacterMotionFrames, CharacterNodeTrack, CharacterPart, CharacterPlacedJoint, Triple } from '../types'
 import GraphicsResetNotice from './GraphicsResetNotice'
 import { sharpenTextures } from './textureQuality'
+
+/** The ground, in character heights across, and how many squares that is. */
+const GRID = 5
+const GRID_CELLS = 20
 
 export type StageView = 'front' | 'left' | 'right' | 'back' | 'three-quarter' | 'top'
 /** A side to look from, a direction someone looked from before, or a joint to look at closely. */
@@ -59,6 +63,7 @@ interface Props {
 interface Surface {
   draw: () => void; pose: () => void; play: (on: boolean) => void; seek: (time: number) => void; look: (at: StageLook) => void; dress: () => void
   grab: (node: number, x: number, y: number) => ((x: number, y: number) => Triple | undefined) | undefined
+  letGo: () => void
   nudge: (node: number, right: number, up: number, near: number) => Triple | undefined
   /** The same point on screen, moved to the middle of whatever is there. */
   centre: (place: Triple) => Triple
@@ -115,7 +120,7 @@ export default function CharacterStage(props: Props) {
     const key = new DirectionalLight(0xffffff, 1.7)
     key.position.set(1, 2, 1.6)
     scene.add(new AmbientLight(0xffffff, 0.35), key)
-    const grid = new GridHelper(5, 20, new Color('#4b5c55'), new Color('#26302c'))
+    const grid = new GridHelper(GRID, GRID_CELLS, new Color('#4b5c55'), new Color('#26302c'))
     scene.add(grid)
 
     const nodes = new Map<number, Object3D>()
@@ -179,6 +184,21 @@ export default function CharacterStage(props: Props) {
         if (placed.scale) object.scale.set(...placed.scale)
       }
     }
+    // A character that walks away is followed, and the grid goes by under it: always the same lines, however many times it has gone round.
+    const followed = new Vector3()
+    let laps = 0
+    // Not while a part is held: the view would slip away under the finger.
+    let gripped = false
+    const follow = ([x, z]: [number, number], [lapX, lapZ]: [number, number]) => {
+      const by = point.set(x, 0, z).sub(followed)
+      camera.position.add(by)
+      controls.target.add(by)
+      followed.set(x, 0, z)
+      const cell = height * GRID / GRID_CELLS
+      const line = (at: number, lap: number) => Math.round((at + laps * lap) / cell) * cell - laps * lap
+      grid.position.set(line(x, lapX), floor, line(z, lapZ))
+      container.dataset.followed = `${x.toFixed(3)},${z.toFixed(3)}`
+    }
     const pose = () => {
       const { motion, still, playing, time, fixing, moment } = now.current
       if (moment) moment.current = time
@@ -186,6 +206,8 @@ export default function CharacterStage(props: Props) {
       else if (still && !playing) lay(still, 1, 30, 0)
       else if (motion) lay(motion.tracks, motion.frameCount, motion.framesPerSecond, time)
       else lay([], 1, 30, 0)
+      const goes = fixing ? undefined : motion
+      if (!gripped) follow(journeyAt(goes?.journey, goes?.framesPerSecond ?? 30, time), journeyAt(goes?.journey, goes?.framesPerSecond ?? 30, Infinity))
       container.dataset.time = time.toFixed(3)
       draw()
     }
@@ -203,6 +225,7 @@ export default function CharacterStage(props: Props) {
         set(motion.duration); stop(); pose(); now.current.onRest(motion.duration)
         return
       }
+      if (next >= motion.duration) laps++
       set(motion.duration > 0 ? next % motion.duration : 0)
       pose()
       ticking = requestAnimationFrame(tick)
@@ -217,7 +240,7 @@ export default function CharacterStage(props: Props) {
       before = performance.now()
       ticking = requestAnimationFrame(tick)
     }
-    const seek = (at: number) => { stop(); set(Math.min(Math.max(at, 0), now.current.motion?.duration ?? 0)); pose() }
+    const seek = (at: number) => { stop(); laps = 0; set(Math.min(Math.max(at, 0), now.current.motion?.duration ?? 0)); pose() }
 
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = false
@@ -244,7 +267,7 @@ export default function CharacterStage(props: Props) {
         top: new Vector3(0, 1, 0).addScaledVector(ahead, 0.001),
         'three-quarter': ahead.clone().addScaledVector(left, 0.7).setY(0.25) }[at.from].normalize()
       const distance = height * 0.62 / half * Math.max(1, 1.05 / camera.aspect)
-      controls.target.set(middle.x, floor + height * 0.5, middle.z)
+      controls.target.set(middle.x, floor + height * 0.5, middle.z).add(followed)
       camera.position.copy(controls.target).addScaledVector(towards, distance)
       controls.update()
       draw()
@@ -275,10 +298,12 @@ export default function CharacterStage(props: Props) {
     const grab: Surface['grab'] = (node, x, y) => {
       const start = placeOf(node)
       if (!start) return
+      gripped = true
       const plane = new Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new Vector3()), start)
       const offset = under(x, y, plane)?.sub(start) ?? new Vector3()
       return (toX, toY) => under(toX, toY, plane)?.sub(offset).toArray()
     }
+    const letGo = () => { gripped = false; pose() }
     const nudge: Surface['nudge'] = (node, right, up, near) => placeOf(node)
       ?.addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0), right * height)
       .addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 1), up * height)
@@ -312,7 +337,7 @@ export default function CharacterStage(props: Props) {
       return middle === undefined ? place : camera.position.clone().addScaledVector(along, middle).toArray()
     }
 
-    surface.current = { draw, pose, play, seek, look, dress, grab, nudge, centre }
+    surface.current = { draw, pose, play, seek, look, dress, grab, letGo, nudge, centre }
     const unwatch = watchGraphicsReset(renderer.domElement, {
       lost: () => { if (!disposed) setGraphics('lost') },
       stalled: () => { if (!disposed) setGraphics('stalled') },
@@ -404,6 +429,7 @@ export default function CharacterStage(props: Props) {
   const release = () => {
     const was = holding.current
     holding.current = undefined
+    if (was) surface.current?.letGo()
     if (fixing && was?.last) fixing.onMove(was.id, fixing.centred ? surface.current?.centre(was.last) ?? was.last : was.last, true)
   }
   const togglePlay = () => {

@@ -15,6 +15,10 @@ namespace StoryboardStudio.Api.Services.Characters;
 /// their own file, and because the skeleton is copied node for node the clip's
 /// fingerprint is the character's, which is what lets a scene bind it. The key
 /// poses travel inside the file so the motion can be opened and changed later.
+///
+/// A motion that covers ground carries it on every topmost bone of the skeleton,
+/// because a scene reads travel from the first of them. Were it on the hips
+/// alone, a character whose hips are not that bone would walk off its own object.
 /// </summary>
 internal static class MotionClipWriter
 {
@@ -23,6 +27,7 @@ internal static class MotionClipWriter
 
     public static byte[] Write(byte[] source, CharacterBody body, BakedMotion motion, CharacterMotionScript script, Guid? copy = null)
     {
+        motion = Carried(body, motion);
         var from = JsonNode.Parse(SkinnedModel.Chunks(source)!.Value.Json.Span)!.AsObject();
         var model = body.Model;
         var nodes = new JsonArray();
@@ -125,6 +130,38 @@ internal static class MotionClipWriter
             ["buffers"] = new JsonArray(new JsonObject { ["byteLength"] = binary.Length }),
         };
         return Pack(Encoding.UTF8.GetBytes(document.ToJsonString()), binary.ToArray());
+    }
+
+    /// <summary>The same motion to look at, with the ground it covers carried by every bone that hangs from no other.</summary>
+    private static BakedMotion Carried(CharacterBody body, BakedMotion motion)
+    {
+        if (motion.Journey(body) is null) return motion;
+        var model = body.Model;
+        var hips = body.Map["hips"];
+        var bones = model.Joints.ToHashSet();
+        bool Hangs(int node)
+        {
+            for (var above = model.Nodes[node].Parent; above >= 0; above = model.Nodes[above].Parent) if (bones.Contains(above)) return true;
+            return false;
+        }
+        var tops = model.Joints.Where(joint => joint != hips && !Hangs(joint)).ToArray();
+        // Hips that hang from a bone are carried by it, and must not go twice as far.
+        var hung = Hangs(hips);
+        var rest = body.Rest(hips);
+        // A distance on the ground, said in the axes and size of the node a bone hangs from.
+        Vector3 Within(int node, Vector3 distance) => model.Nodes[node].Parent is >= 0 and var parent && Matrix4x4.Invert(body.World(parent), out var back)
+            ? Vector3.TransformNormal(distance, back) : distance;
+        var frames = motion.Frames.Select(frame =>
+        {
+            body.Show(frame);
+            var gone = (body.At(hips) - rest) with { Y = 0 };
+            Vector3[] moved = [.. frame.Translations];
+            foreach (var top in tops) moved[top] += Within(top, gone);
+            if (hung) moved[hips] -= Within(hips, gone);
+            return frame with { Translations = moved };
+        }).ToArray();
+        body.Reset();
+        return motion with { Frames = frames };
     }
 
     /// <summary>The key poses inside a clip made here, or null for any other file.</summary>
