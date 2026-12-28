@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { changed, middleOf, movedBy, nodePlaces, NOTHING_MOVED, placed, redone, undone, without } from '../src/jointEdits.ts'
+import { changed, middleOf, movedBy, nodePlaces, NOTHING_MOVED, placed, redone, samePlaces, undone, without } from '../src/jointEdits.ts'
 import type { CharacterPlacedJoint, Triple } from '../src/types.ts'
 
 const joint = (role: string, node: number, position: Triple, followers: CharacterPlacedJoint['followers'] = []): CharacterPlacedJoint => ({ role, words: role, node, position, followers })
@@ -66,4 +66,12 @@ test('the middle is found inside the limb the joint is in, and nowhere when ther
   assert.equal(middleOf(through([2, 2.01]), 2, 1), undefined)
   assert.equal(middleOf(through([2, 2.4]), 2.2, 1), undefined)
   assert.equal(middleOf(through([2, 2.1]), 2.6, 1), undefined)
+})
+
+test('two sets of placements are the same only joint for joint and place for place', () => {
+  const knee: Triple = [0.1, 0.5, 0]
+  assert.ok(samePlaces({ a: knee, b: [0, 0, 0] }, { b: [0, 0, 0], a: [0.1, 0.5, 0] }))
+  assert.ok(!samePlaces({ a: knee }, { a: [0.1, 0.51, 0] }))
+  assert.ok(!samePlaces({ a: knee }, { a: knee, b: knee }))
+  assert.ok(!samePlaces({ a: knee, b: knee }, { a: knee, c: knee }))
 })

@@ -131,6 +131,13 @@ that kept the wrong moment when it was written during playback, and a
 suggestion that replaced the artist's own joints. All are fixed, with tests
 for the ones a test can hold.
 
+**Moved, but no rig made yet.** The artist moved a knee, closed the panel and
+played the walk, which looked the same because no rig had been made and the
+page did not say so. It now says so until a rig is made from those joints, and
+again if that rig fails. The two joint journeys hold it on both devices, and
+four deliberate faults were caught; the whole browser suite passes with it (362 tests: 352 passed, 10 skipped), as do
+types, lint, format and 260 page unit tests.
+
 **Not run:** a real agent host connected over MCP (**H**), a first
 skeleton made by the live compiler from this page (the journeys use its
 stand-in; A07's new rigs were made by the real one), a finger or stylus, `scripts/verify.ps1` as one command, and the packaged

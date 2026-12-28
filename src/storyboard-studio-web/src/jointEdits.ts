@@ -83,6 +83,9 @@ export function middleOf(hits: Hit[], at: number, height: number): number | unde
   return thick > 0.025 * height && thick < 0.3 * height && Math.abs(middle - at) < 0.12 * height ? middle : undefined
 }
 
+/** Whether two sets of placements ask for the same rig. */
+export const samePlaces = (a: Places, b: Places) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([role, to]) => b[role]?.every((value, axis) => value === to[axis]))
+
 const draftKey = (assetId: string) => `framewright.animate.joints.${assetId}`
 export function readJoints(assetId: string): Places | undefined {
   try {
@@ -95,4 +98,17 @@ export function keepJoints(assetId: string, places: Places | undefined) {
     if (places && Object.keys(places).length > 0) localStorage.setItem(draftKey(assetId), JSON.stringify(places))
     else localStorage.removeItem(draftKey(assetId))
   } catch { /* A full or blocked store only loses the safety net, not the work on screen. */ }
+}
+
+/** The rig last asked for from this version's placed joints, so joints nobody made a rig from can be told from joints that have one. */
+export interface AskedRig { jobId: string; places: Places }
+const askedKey = (assetId: string) => `framewright.animate.joints.asked.${assetId}`
+export function readAsked(assetId: string): AskedRig | undefined {
+  try {
+    const kept = JSON.parse(localStorage.getItem(askedKey(assetId)) ?? 'null') as AskedRig | null
+    return typeof kept?.jobId === 'string' && kept.places && typeof kept.places === 'object' ? kept : undefined
+  } catch { return undefined }
+}
+export function keepAsked(assetId: string, asked: AskedRig) {
+  try { localStorage.setItem(askedKey(assetId), JSON.stringify(asked)) } catch { /* Only the reminder is lost, and it errs towards reminding. */ }
 }

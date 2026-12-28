@@ -284,10 +284,29 @@ test('a joint in the wrong place is dragged to where it belongs, and the rig mad
   await expect(stage(page)).toHaveAttribute('data-state', 'ready')
   await page.getByTestId('joints-fix').click()
   await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(wanted)
-  await page.getByTestId('joints-rig').click()
+
+  // Closed without making a rig, that is said, and goes on being said while a motion further down is played.
+  await expect(page.getByTestId('joints-close')).toHaveText('Close without making a rig')
+  await page.getByTestId('joints-close').click()
+  const waiting = page.getByTestId('joints-waiting')
+  await expect(waiting).toContainText('You moved 2 joints. This character moves the same as before until you make a rig with them.')
+  await page.getByTestId('motion-walk').click()
+  await expect(page.getByTestId('character-play')).toHaveText('Pause')
+  await expect(waiting).toBeInViewport({ ratio: 1 })
+  await page.getByTestId('rig-repair').scrollIntoViewIfNeeded()
+  await expect(waiting).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: testInfo.outputPath('waiting.png') })
+  await page.reload()
+  await expect(waiting).toBeVisible()
+  await waiting.getByRole('button', { name: 'Look at them' }).click()
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(wanted)
+  await expect(waiting).toHaveCount(0)
+  await expect(page.getByTestId('joints-unrigged')).toContainText('until you make a rig with them')
+  await page.getByTestId('joints-close').click()
+  await page.getByTestId('joints-waiting-rig').click()
+  await expect(waiting).toHaveCount(0)
 
   // The rig finishes while something else is being done, and takes none of it away.
-  await page.getByTestId('joints-close').click()
   await page.getByTestId('note-write').click()
   await page.getByTestId('note-body').fill('Half a thought')
   await expect(page.getByTestId('rig-made')).toBeVisible({ timeout: 45_000 })
@@ -309,12 +328,43 @@ test('a joint in the wrong place is dragged to where it belongs, and the rig mad
   // The first placements are still there for a second try.
   await page.getByTestId('animate-version').selectOption(made)
   await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+  // They have their rig, so nothing is waiting, until one is moved again.
+  await page.reload()
   await page.getByTestId('joints-fix').click()
   await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(wanted)
+  await expect(page.getByTestId('joints-close')).toHaveText('Close')
+  await expect(page.getByTestId('joints-unrigged')).toHaveCount(0)
+  await page.getByTestId('grip-leftLowerLeg').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect(page.getByTestId('joints-close')).toHaveText('Close without making a rig')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByTestId('joints-close')).toHaveText('Close')
   await page.getByRole('button', { name: 'Put both back' }).click()
   await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(left)
   await expect.poll(async () => place(page, 'rightLowerLeg')).toEqual(right)
   clean()
+})
+
+test('a rig that failed leaves the moved joints waiting, and says so', async ({ page }, testInfo) => {
+  test.setTimeout(60_000)
+  const { made } = await rigged(page, `failed-${testInfo.project.name}`)
+  await page.goto(`/animate/${made}`)
+  await page.getByTestId('joints-fix').click()
+  await page.getByTestId('grip-leftLowerLeg').focus()
+  await page.keyboard.press('ArrowUp')
+  const job = '22222222-3333-4444-8555-666666666666'
+  let state = 'Running'
+  await page.route(`**/api/characters/${made}/repair`, route => route.fulfill({ status: 202, json: { id: job, kind: 'Rig', state, phase: 'Starting', progress: 0 } }))
+  await page.route(`**/api/jobs/${job}`, route => route.fulfill({ json: { id: job, kind: 'Rig', state, phase: 'Building', progress: 40, error: state === 'Failed' ? 'The rig did not pass its checks.' : undefined } }))
+  await page.getByTestId('joints-rig').click()
+  await expect(page.getByTestId('joints-rig')).toHaveText('Rigging…')
+  await page.getByTestId('joints-close').click()
+  await expect(page.getByTestId('joints-waiting')).toHaveCount(0)
+  state = 'Failed'
+  await expect(page.getByTestId('rig-repair').getByRole('alert')).toContainText('did not pass')
+  await expect(page.getByTestId('joints-waiting')).toContainText('You moved 2 joints.')
+  await page.reload()
+  await expect(page.getByTestId('joints-waiting')).toBeVisible()
 })
 
 test('something wrong is written down where it is seen, found again there, and answered by an assistant with joints to try', async ({ page }, testInfo) => {
