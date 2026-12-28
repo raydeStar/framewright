@@ -170,7 +170,8 @@ when a drag paused, the loop check forgave a small drift and blamed every part
 for one stray foot, and a binding made without a motion version lost the
 shared travel.
 
-Measured again on the combination over all 15 rigged versions of five private
+Both together, on `d2e7d75`: 910 backend tests, 905 passed and 5 skipped; 366
+browser tests, 356 passed and 10 skipped. Measured again over all 15 rigged versions of five private
 characters: 68 of 90 checks are clean and none is a problem. The rest are one
 foot moving 1.0 to 1.7 cm as it lands or leaves, 20 of the 22 on four old
 versions of two characters.
