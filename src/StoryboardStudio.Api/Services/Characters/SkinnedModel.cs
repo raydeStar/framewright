@@ -33,7 +33,8 @@ internal sealed class SkinnedModel
     public static (SkinnedModel? Model, string? Error) Read(byte[] file)
     {
         try { return ReadChecked(file); }
-        catch (Exception reason) when (reason is JsonException or InvalidDataException or ArgumentException or OverflowException or InvalidOperationException or FormatException)
+        catch (Exception reason) when (reason is JsonException or InvalidDataException or ArgumentException or OverflowException or InvalidOperationException or FormatException
+            or IndexOutOfRangeException or KeyNotFoundException)
         {
             return (null, reason is InvalidDataException ? reason.Message : "This model's skin could not be read.");
         }
@@ -79,6 +80,7 @@ internal sealed class SkinnedModel
         if (skin.TryGetProperty("inverseBindMatrices", out var bind))
         {
             var values = reader.Floats(bind.GetInt32(), 16);
+            if (!values.All(float.IsFinite)) return (null, "This skin's bind matrices are not numbers.");
             if (values.Length < joints.Length * 16) return (null, "This skin has fewer bind matrices than joints.");
             for (var joint = 0; joint < joints.Length; joint++) inverse[joint] = Matrix(values.AsSpan(joint * 16, 16));
         }
@@ -92,11 +94,13 @@ internal sealed class SkinnedModel
             if (!node.TryGetProperty("mesh", out var meshIndex)) continue;
             // Only the first skin is posed, which is also all the inspector vouches for.
             var skinned = node.TryGetProperty("skin", out var which) && which.GetInt32() == 0;
-            foreach (var primitive in Items(meshes[meshIndex.GetInt32()], "primitives"))
+            if (meshIndex.GetInt32() is var shape && (shape < 0 || shape >= meshes.Length)) throw new InvalidDataException("This model names a mesh it does not have.");
+            foreach (var primitive in Items(meshes[shape], "primitives"))
             {
                 if (primitive.TryGetProperty("mode", out var mode) && mode.GetInt32() != 4) continue;
                 if (!primitive.TryGetProperty("attributes", out var attributes) || !attributes.TryGetProperty("POSITION", out var position)) continue;
                 var flat = reader.Floats(position.GetInt32(), 3);
+                if (!flat.All(float.IsFinite)) throw new InvalidDataException("This model has vertices that are nowhere.");
                 var count = flat.Length / 3;
                 vertices += count;
                 if (vertices > MaxVertices) throw new InvalidDataException("This model has too many vertices to pose here.");
@@ -192,7 +196,7 @@ internal sealed class SkinnedModel
     private static float[] Numbers(JsonElement list, int count)
     {
         var values = list.EnumerateArray().Select(x => x.GetSingle()).ToArray();
-        return values.Length == count ? values : throw new InvalidDataException("A node in this model has a transform of the wrong size.");
+        return values.Length == count && values.All(float.IsFinite) ? values : throw new InvalidDataException("A node in this model has a transform that cannot be read.");
     }
 
     internal static JsonElement[] Items(JsonElement parent, string name) =>

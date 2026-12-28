@@ -5,14 +5,16 @@ export const FRAME = 1 / 30
 export const LONGEST = 30
 export const onFrame = (time: number) => Number((Math.round(time / FRAME) * FRAME).toFixed(4))
 
-/** The key at a moment, or -1. */
-export const keyAt = (script: CharacterMotionScript, time: number) => script.keys.findIndex(key => Math.abs(key.time - time) < FRAME / 2)
+/** The key at a moment, or -1. An assistant may put one between two frames, and either frame is that key. */
+export const keyAt = (script: CharacterMotionScript, time: number) => script.keys.findIndex(key => Math.abs(key.time - time) < FRAME / 2 + 0.001)
 
 /** The script with this pose at this moment: the key there changed, or a new one put in its place in time. */
 export function withKey(script: CharacterMotionScript, time: number, pose: CharacterPose): CharacterMotionScript {
+  // A length need not fall on a frame, and rounding up past it would leave a key outside the motion.
+  time = Math.min(onFrame(Math.max(time, 0)), script.duration)
   const at = keyAt(script, time)
   if (at >= 0) return { ...script, keys: script.keys.map((key, index) => index === at ? { ...key, pose } : key) }
-  const keys = [...script.keys, { time: onFrame(Math.min(Math.max(time, 0), script.duration)), pose }]
+  const keys = [...script.keys, { time, pose }]
   return { ...script, keys: keys.sort((a, b) => a.time - b.time) }
 }
 

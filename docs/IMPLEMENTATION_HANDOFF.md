@@ -1,5 +1,30 @@
 # Framewright implementation handoff
 
+## Rig & Animate (2026-12-28)
+
+- **What.** **Animate** in the rail (`/animate/<asset id>`): pick a character,
+  rig it through the existing compiler job, bend it through test poses, play
+  stock motions, and make a motion by dragging hands, feet and hips into key
+  poses. Goal and evidence: [rig-and-animate.md](goals/rig-and-animate.md).
+- **Engine.** `Services/Characters/`: `SkinnedModel` reads the GLB within
+  limits, `HumanoidMap` finds the body in a skeleton's names, `CharacterBody`
+  solves poses, `CharacterMotions` holds the built-in ones, `CharacterChecks`
+  measures, `CharacterPicture` draws clay sheets on the processor (no GPU or
+  browser), and `MotionClipWriter` saves. `CharacterStudio` is the one service
+  behind the page, `/api/characters` and `CharacterMcpTools`.
+- **A saved motion** is an ordinary clip GLB on the character's exact skeleton,
+  with its key poses in `asset.extras.framewrightMotion`. No schema change.
+  A clip bound to a scene with root motion **Offset** puts every joint within
+  1 mm of where the page showed it.
+- **MCP.** `list_characters`, `get_character`, `get_character_motion`,
+  `check_character_rig`, `look_at_character`, `pose_character`,
+  `measure_character_motion` and `save_character_motion`. Only the last writes,
+  and what it writes waits for review. None rigs, approves or replaces.
+- **Boundaries.** Humanoids only. The stock motions are made from key poses,
+  not captured. Putting captured clips on any rig is retargeting, and needs a
+  compiler stage that does not exist yet. The rig check samples the test poses;
+  it does not replace looking, or a last check in the engine a game ships on.
+
 ## 3D views come back after a graphics reset (2026-12-19)
 
 - **Why.** A driver update, a driver reset or WebKit evicting an old context

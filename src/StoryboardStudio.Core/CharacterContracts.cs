@@ -83,7 +83,9 @@ public sealed record CharacterDetail(
     double HeightMetres, double LegMetres, double ArmMetres, double[] Forward,
     CharacterFinding[] Checks, CharacterMotionSummary[] Motions, CharacterClipSummary[] Clips, CharacterHandle[] Handles,
     // Pairs of nodes, a joint and the one it hangs from, that make up the body.
-    int[][] Lines);
+    int[][] Lines,
+    // A rig being made from this model right now.
+    Guid? RigJobId = null);
 
 /// <summary>Local transforms for one node of the file, by its index there: a turn per frame, and a place per frame when it moves.</summary>
 public sealed record CharacterNodeTrack(int Node, string Bone, double[] Rotations, double[]? Translations, double[]? Scales = null);

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using StoryboardStudio.Api.Persistence;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
@@ -152,6 +154,16 @@ public sealed class CharacterStudioTests
         var findings = CharacterChecks.Motion(body, BakedMotion.Of(body, new("Fault", 1, loop, keys)));
         Assert.Contains(findings, finding => finding.Level is "problem" or "watch" && finding.Where == where && finding.What.Contains(what, StringComparison.Ordinal));
         Assert.DoesNotContain(findings, finding => finding.Where == (where.StartsWith("left", StringComparison.Ordinal) ? "right foot" : "left foot"));
+    }
+
+    [Fact]
+    public void AReachThatFallsShortIsPlacedAtTheMomentItFallsShortest()
+    {
+        var body = Figure();
+        var far = new CharacterPose(LeftArm: new(Hand: [0, 0, 1.4]));
+        var report = CharacterChecks.Motion(body, BakedMotion.Of(body, new("Far", 1, false, [new(0, new()), new(0.7, far), new(1, new())])));
+        var found = Assert.Single(report, finding => finding.Where == "reach");
+        Assert.Equal(0.7, found.From!.Value, 3);
     }
 
     [Fact]
@@ -363,6 +375,111 @@ public sealed class CharacterStudioTests
             var node = Array.FindIndex([.. body.Model.Nodes], candidate => candidate.Name == joint.GetProperty("bone").GetString());
             Near(body.At(node), V(place[0], place[1], place[2]));
         }
+    }
+
+    [Fact]
+    public async Task GoingBackToAnOlderVersionKeepsItAndAStaleEditReplacesNothing()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        CharacterMotionScript Bow(double by) => new(null, 1, true, [new(0, new()), new(0.5, new(Spine: [by, 0, 0])), new(1, new())]);
+        async Task<(HttpStatusCode Status, Guid Id, string Name)> Save(double by, string name, Guid? replaces)
+        {
+            using var answer = await client.PostAsJsonAsync($"/api/characters/{figure}/motions", new SaveCharacterMotionRequest(name, Bow(by), replaces));
+            if (!answer.IsSuccessStatusCode) return (answer.StatusCode, Guid.Empty, await answer.Content.ReadAsStringAsync());
+            var asset = await answer.Content.ReadFromJsonAsync<JsonElement>();
+            return (answer.StatusCode, asset.GetProperty("id").GetGuid(), asset.GetProperty("displayName").GetString()!);
+        }
+        async Task<CharacterClipSummary> Listed() => Assert.Single((await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{figure}"))!.Clips);
+
+        // A slash is part of the name, not a folder.
+        var first = await Save(20, "Idle/bow", null);
+        Assert.Equal("Idle/bow", first.Name);
+        Assert.Equal("Idle/bow", (await Listed()).Name);
+        // The same motion saved twice is one motion.
+        Assert.Equal(first.Id, (await Save(20, "Idle/bow", null)).Id);
+
+        var second = await Save(40, "Idle/bow", first.Id);
+        Assert.Equal(second.Id, (await Listed()).AssetId);
+        // Someone still holding the first version is told, and the second stays in use.
+        var stale = await Save(60, "Idle/bow", first.Id);
+        Assert.Equal(HttpStatusCode.Conflict, stale.Status);
+        Assert.Contains("newer version", stale.Name, StringComparison.Ordinal);
+        Assert.Equal(second.Id, (await Listed()).AssetId);
+
+        // Undone back to the first version and saved, that is the version in use.
+        var back = await Save(20, "Idle/bow", second.Id);
+        Assert.Equal(HttpStatusCode.OK, back.Status);
+        Assert.NotEqual(first.Id, back.Id);
+        var kept = await Listed();
+        Assert.Equal((back.Id, 20d), (kept.AssetId, kept.Script!.Keys[1].Pose.Spine![0]));
+
+        // A saved loop is still a loop when it is played from its file.
+        var frames = await (await client.PostAsJsonAsync($"/api/characters/{figure}/frames", new CharacterMotionSource(Clip: "Idle/bow", ClipAssetId: back.Id))).Content.ReadFromJsonAsync<CharacterMotionFrames>();
+        Assert.True(frames!.Loop);
+    }
+
+    [Theory]
+    [InlineData(200, 400, "sheet holds")]
+    [InlineData(1, 900, "")]
+    public async Task ASheetIsBoundedHoweverItIsAskedFor(int copies, int height, string says)
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        string[] every = ["front", "left", "right", "back", "three-quarter", "top"];
+        var views = copies == 1 ? FrontOnly : [.. Enumerable.Repeat(every, copies).SelectMany(view => view)];
+        // The same view asked for many times is one view, and a motion with no times named is held to the same size.
+        using var answer = await client.PostAsJsonAsync($"/api/characters/{figure}/picture",
+            new CharacterPictureRequest(copies == 1 ? new(Pose: new()) : new(Motion: "walk"), null, views, copies == 1 ? height : 900));
+        if (says.Length == 0) { Assert.Equal(HttpStatusCode.OK, answer.StatusCode); return; }
+        Assert.Equal(HttpStatusCode.BadRequest, answer.StatusCode);
+        Assert.Contains(says, await answer.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("mesh")]
+    [InlineData("accessor")]
+    public void ABrokenFileIsRefusedInWordsAndNeverThrows(string what)
+    {
+        var bytes = Fixture("rigged-figure.glb");
+        var length = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12));
+        var root = System.Text.Json.Nodes.JsonNode.Parse(bytes.AsSpan(20, length))!.AsObject();
+        if (what == "mesh") { foreach (var node in root["nodes"]!.AsArray()) if (node!["mesh"] is not null) node["mesh"] = 99; }
+        else foreach (var accessor in root["accessors"]!.AsArray()) accessor!.AsObject().Remove("componentType");
+        var json = System.Text.Encoding.UTF8.GetBytes(root.ToJsonString()).ToList();
+        while (json.Count % 4 != 0) json.Add(0x20);
+        byte[] broken = [.. bytes[..12], .. BitConverter.GetBytes(json.Count), .. bytes[16..20], .. json, .. bytes[(20 + length)..]];
+        BinaryPrimitives.WriteInt32LittleEndian(broken.AsSpan(8), broken.Length);
+        var (model, error) = SkinnedModel.Read(broken);
+        Assert.Null(model);
+        Assert.NotEmpty(error!);
+    }
+
+    [Theory]
+    [InlineData(JobState.Running, true)]
+    [InlineData(JobState.Cancelled, false)]
+    public async Task ARigBeingMadeIsFoundAgainByTheModelItIsFor(JobState state, bool found)
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var (statue, other) = (await ImportAsync(client, "asymmetric-post.glb"), await ImportAsync(client, "asymmetric-block.glb"));
+        var job = new JobRecord
+        {
+            Id = Guid.NewGuid(), ShotCode = "Statue", Kind = "Rig", State = state.ToString(), Phase = "Finding the joints", Backend = "Reference Asset Compiler",
+            WorkType = "Model", RequestJson = $$"""{"sourceAssetId":"{{statue}}"}""", CreatedAt = DateTimeOffset.UtcNow,
+            // Held by someone else for now, so nothing here picks it up.
+            LeaseOwner = "test", LeaseExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10),
+        };
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+            db.Jobs.Add(job);
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(found ? job.Id : null, (await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{statue}"))!.RigJobId);
+        Assert.Null((await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{other}"))!.RigJobId);
     }
 
     [Fact]

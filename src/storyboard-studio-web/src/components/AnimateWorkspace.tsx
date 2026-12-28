@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Bone, Check, CircleAlert, CopyPlus, FlipHorizontal2, Images, Info, LoaderCircle, PersonStanding, Plus, Redo2, Save, Search, Trash2, TriangleAlert, Undo2, X } from 'lucide-react'
 import { studioApi } from '../api'
-import { closed, families, keepDraft, keyAt, LONGEST, mirrored, readDraft, seconds, withDuration, withEase, withKey, withoutKey } from '../characterMotion'
-import type { CharacterClipSummary, CharacterDetail, CharacterFinding, CharacterListItem, CharacterMotionFrames, CharacterMotionReport, CharacterMotionScript, CharacterMotionSource, CharacterPart, CharacterPose, CharacterPoseResult, JobSummary, ModelGenerationReadiness, ModelPreparationEvidence, MotionEase, Triple } from '../types'
+import { closed, families, keepDraft, keyAt, LONGEST, mirrored, readDraft, seconds, withDuration, withEase, withoutKey } from '../characterMotion'
+import { MotionEdits } from '../motionEdits'
+import type { CharacterClipSummary, CharacterDetail, CharacterFinding, CharacterListItem, CharacterMotionFrames, CharacterMotionReport, CharacterMotionScript, CharacterMotionSource, CharacterPart, CharacterPose, JobSummary, ModelGenerationReadiness, ModelPreparationEvidence, MotionEase, Triple } from '../types'
 import CharacterStage, { type StageView } from './CharacterStage'
 import Dialog from './Dialog'
 import '../animate.css'
@@ -12,8 +13,6 @@ const VIEWS: { from: StageView; label: string }[] = [
   { from: 'front', label: 'Front' }, { from: 'left', label: 'Left' }, { from: 'right', label: 'Right' }, { from: 'back', label: 'Back' }, { from: 'three-quarter', label: '¾' }, { from: 'top', label: 'Top' }]
 const EASES: { ease: MotionEase; label: string }[] = [
   { ease: 'smooth', label: 'Slow out, slow in' }, { ease: 'linear', label: 'Steady' }, { ease: 'in', label: 'Speeds up' }, { ease: 'out', label: 'Slows down' }, { ease: 'hold', label: 'Holds, then snaps' }]
-
-type Edit = { script: CharacterMotionScript; replaces?: string; saved: boolean; past: CharacterMotionScript[]; future: CharacterMotionScript[] }
 
 /**
  * Rig & Animate: pick a character, give it a skeleton, see whether the rig
@@ -28,7 +27,8 @@ export default function AnimateWorkspace({ characterId, onCharacter, onToast }: 
   const [error, setError] = useState<string>()
   const [query, setQuery] = useState('')
   const reload = useCallback(async () => { const next = await studioApi.characters(); setItems(next); return next }, [])
-  useEffect(() => { void reload().catch(reason => setError(words(reason, 'Your characters could not be listed.'))) }, [reload])
+  // Listed again on each choice: a rig may have been finished, or a model made, since the last one.
+  useEffect(() => { void reload().catch(reason => setError(words(reason, 'Your characters could not be listed.'))) }, [characterId, reload])
 
   const cast = useMemo(() => families(items ?? []), [items])
   const shown = cast.filter(family => family.name.toLowerCase().includes(query.trim().toLowerCase()))
@@ -55,12 +55,9 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
   const [character, setCharacter] = useState<CharacterDetail>()
   const [error, setError] = useState<string>()
   const [source, setSource] = useState<CharacterMotionSource>({ pose: {} })
-  const [edit, setEdit] = useState<Edit | undefined>(() => { const draft = readDraft(assetId); return draft && { ...draft, saved: false, past: [], future: [] } })
   const [motion, setMotion] = useState<CharacterMotionFrames>()
   const [report, setReport] = useState<CharacterMotionReport>()
   const [rigReport, setRigReport] = useState<CharacterMotionReport>()
-  const [posed, setPosed] = useState<CharacterPoseResult>()
-  const [time, setTime] = useState(0)
   const [go, setGo] = useState({ time: 0, play: false })
   const [view, setView] = useState<{ from: StageView }>({ from: 'three-quarter' })
   const [clay, setClay] = useState(false)
@@ -68,6 +65,14 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
   const [playing, setPlaying] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sheet, setSheet] = useState<string>()
+  const [, redraw] = useReducer((count: number) => count + 1, 0)
+  const [edits] = useState(() => new MotionEdits({
+    solve: (pose, drag) => studioApi.characterPose(assetId, { pose, drag }),
+    read: (script, time) => studioApi.characterPose(assetId, { script, time }),
+    changed: redraw, keep: draft => keepDraft(assetId, draft),
+    failed: reason => setError(words(reason, 'That pose could not be worked out.')),
+  }))
+  const { edit, time, posed } = edits
   const editing = Boolean(edit)
 
   const load = useCallback(async () => {
@@ -109,128 +114,33 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
     return () => { live = false }
   }, [assetId, ready, shownKey])
 
-  // ---- changing a pose ----
-  // Drags arrive far faster than answers. The newest waits its turn and older ones are dropped.
-  const pose = useRef<CharacterPose>({})
-  /** The moment that pose belongs to. Nothing is changed from a pose of some other moment. */
-  const poseAt = useRef(-1)
-  const waiting = useRef<{ drag?: { part: CharacterPart; to: Triple } } | undefined>(undefined)
-  const asking = useRef(false)
-  const settling = useRef<{ timer: number; at: number } | undefined>(undefined)
-  const changes = useRef(0)
-  const alive = useRef(true)
-  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-
-  const latest = useRef(edit)
-  latest.current = edit
-  const change = useCallback((script: CharacterMotionScript) => {
-    const current = latest.current
-    if (!current) return
-    // Known at once, not at the next render: a save straight after a drag must hold that drag.
-    latest.current = { ...current, script, saved: false, past: [...current.past.slice(-49), current.script], future: [] }
-    setEdit(latest.current)
-  }, [])
-
-  const settle = useCallback(() => {
-    const pending = settling.current
-    if (!pending) return
-    window.clearTimeout(pending.timer)
-    settling.current = undefined
-    // An answer still on its way belongs to the moment being left.
-    waiting.current = undefined
-    changes.current++
-    if (latest.current) change(withKey(latest.current.script, pending.at, pose.current))
-  }, [change])
-
-  const pump = useCallback(async () => {
-    if (asking.current) return
-    const stale = (asked: number) => changes.current !== asked
-    asking.current = true
-    try {
-      while (waiting.current && alive.current) {
-        const ask = waiting.current
-        waiting.current = undefined
-        const asked = changes.current
-        try {
-          const answer = await studioApi.characterPose(assetId, { pose: pose.current, drag: ask.drag })
-          // A slider moved, or the time changed, while this was away: that is newer.
-          if (ask.drag && !stale(asked)) pose.current = answer.pose
-          if (alive.current && !stale(asked)) { setPosed(answer); setError(undefined) }
-        } catch (reason) { if (alive.current) setError(words(reason, 'That pose could not be worked out.')) }
-      }
-    } finally { asking.current = false }
-    if (settling.current && alive.current) {
-      window.clearTimeout(settling.current.timer)
-      settling.current.timer = window.setTimeout(settle, 250)
-    }
-  }, [assetId, settle])
-
-  const alter = useCallback((next: { pose?: CharacterPose; drag?: { part: CharacterPart; to: Triple } }) => {
-    if (!latest.current || poseAt.current !== time) return
-    // Drags follow one another; a slider replaces whatever was still being asked.
-    if (next.pose || !settling.current) changes.current++
-    if (next.pose) pose.current = next.pose
-    waiting.current = { drag: next.drag }
-    window.clearTimeout(settling.current?.timer)
-    settling.current = { timer: window.setTimeout(() => { if (!asking.current) settle() }, 400), at: settling.current?.at ?? time }
-    void pump()
-  }, [pump, settle, time])
-
-  // Stopping somewhere asks what the pose is there, in words that can be changed.
-  const script = edit?.script
+  // Unsaved work from an earlier visit comes back; leaving finishes whatever was still being dragged.
   useEffect(() => {
-    if (!ready || !script) { setPosed(undefined); return }
-    if (settling.current) return
-    const asked = changes.current
-    let live = true
-    void studioApi.characterPose(assetId, { script, time }).then(answer => {
-      if (!live || changes.current !== asked) return
-      pose.current = answer.pose
-      poseAt.current = time
-      setPosed(answer)
-    }).catch(() => undefined)
-    return () => { live = false }
-  }, [assetId, ready, script, time])
-
-  useEffect(() => { if (edit) keepDraft(assetId, edit.saved ? undefined : { script: edit.script, replaces: edit.replaces }) }, [assetId, edit])
+    if (!ready) return
+    const draft = readDraft(assetId)
+    if (draft && !edits.edit) edits.open(draft.script, { replaces: draft.replaces, restored: true })
+    return () => void edits.settle()
+  }, [assetId, edits, ready])
 
   const watch = (next: CharacterMotionSource, play: boolean) => {
-    setTime(0)
     if (JSON.stringify(next) === shownKey) { setGo({ time: 0, play }); return }
     wanted.current = play
     setSource(next)
   }
   const begin = (from: CharacterMotionScript, replaces?: string, saved = false) => {
-    poseAt.current = -1
-    setPosed(undefined)
-    setEdit({ script: from, replaces, saved, past: [], future: [] })
-    setTime(0); setGo({ time: 0, play: false })
+    edits.open(from, { replaces, saved })
+    setGo({ time: 0, play: false })
   }
   const leave = () => {
-    if (latest.current && !latest.current.saved && latest.current.past.length > 0 && !window.confirm('Discard the changes that are not saved?')) return
-    window.clearTimeout(settling.current?.timer); settling.current = undefined; keepDraft(assetId, undefined); setEdit(undefined); watch({ pose: {} }, false) }
-  const step = (back: boolean) => {
-    settle()
-    poseAt.current = -1
-    setEdit(current => {
-      if (!current) return current
-      const [from, to] = back ? [current.past, current.future] : [current.future, current.past]
-      const next = from.at(-1)
-      if (!next) return current
-      const [taken, given] = [from.slice(0, -1), [...to, current.script]]
-      return { ...current, script: next, saved: false, past: back ? taken : given, future: back ? given : taken }
-    })
+    if (edits.unsaved && !window.confirm('Discard the changes that are not saved?')) return
+    edits.discard()
+    watch({ pose: {} }, false)
   }
-  const save = async (asNew: boolean) => {
-    settle()
-    const current = latest.current
-    if (!current) return
-    const kept = current.script
+  const save = async (asAnother: boolean) => {
     setBusy(true)
     try {
-      const name = kept.name?.trim() ?? ''
-      const asset = await studioApi.saveCharacterMotion(assetId, name, kept, asNew ? undefined : current.replaces)
-      setEdit(now => now && { ...now, replaces: asset.id, saved: now.script === kept })
+      const name = edits.edit?.script.name?.trim() ?? ''
+      if (!await edits.save((made, replaces) => studioApi.saveCharacterMotion(assetId, name, made, replaces), asAnother)) return
       setError(undefined)
       onToast(`${name} saved. It is in this character's motions, and scenes can use it.`)
       await load()
@@ -243,15 +153,12 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
       setSheet(old => { if (old) URL.revokeObjectURL(old); return drawn })
     } catch (reason) { setError(words(reason, 'That picture could not be drawn.')) } finally { setBusy(false) }
   }
-  const drag = useCallback((part: CharacterPart, to: Triple) => alter({ drag: { part, to } }), [alter])
-  const rested = useCallback((at: number) => {
-    settle()
-    setPlaying(false)
-    // Between here and the answer the motion's own frame is shown, not the pose of the moment left behind.
-    if (at !== time) setPosed(undefined)
-    setTime(at)
-  }, [settle, time])
+  const drag = useCallback((part: CharacterPart, to: Triple) => edits.drag(part, to), [edits])
+  const rested = useCallback((at: number) => { setPlaying(false); edits.moveTo(at) }, [edits])
   const jump = (at: number) => { rested(at); setGo({ time: at, play: false }) }
+  const played = useCallback(() => { void edits.settle(); setPlaying(true) }, [edits])
+  const reshape = (change: (script: CharacterMotionScript) => CharacterMotionScript) => void edits.reshape(change)
+  const script = edit?.script
 
   if (!character) return <div className="animate-empty">{error ? <><CircleAlert size={30} /><p role="alert">{error}</p></> : <><LoaderCircle className="spin" size={26} /><p>Reading the character…</p></>}</div>
 
@@ -273,7 +180,7 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
       </header>
       {error && <p className="animate-error" role="alert"><CircleAlert size={15} />{error}<button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setError(undefined)}><X size={14} /></button></p>}
       <CharacterStage character={character} motion={motion} still={editing ? posed?.tracks : undefined} editing={editing} clay={clay} bones={bones} view={view} go={go}
-        keys={script?.keys.map(entry => entry.time)} onRest={rested} onPlay={() => { settle(); setPlaying(true) }} onDrag={drag} />
+        keys={script?.keys.map(entry => entry.time)} onRest={rested} onPlay={played} onDrag={drag} />
     </section>
     <aside className="animate-panel" aria-label="Rig and motion">
       {!character.isCurrentRevision && character.hasSkeleton && <RigDecision assetId={assetId} onDecided={async message => { onToast(message); await onChanged(); await load() }} />}
@@ -283,21 +190,21 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
           {edit && script ? <section className="animate-editor" data-testid="motion-editor">
             <h3>{edit.replaces ? 'Changing a motion' : 'New motion'}{!edit.saved && <small> · not saved</small>}</h3>
             <div className="animate-row"><label className="animate-grow">Name<input type="text" maxLength={80} value={script.name ?? ''} placeholder="What is it?" data-testid="motion-name"
-              onChange={event => setEdit(current => current && { ...current, script: { ...current.script, name: event.target.value }, saved: false })} /></label>
-              <Length script={script} onChange={duration => { settle(); change(withDuration(latest.current!.script, duration)); jump(0) }} /></div>
+              onChange={event => edits.rename(event.target.value)} /></label>
+              <Length script={script} onChange={duration => { jump(0); reshape(from => withDuration(from, duration)) }} /></div>
             <p className="animate-quiet">Move the time, then drag a hand, a foot or the hips. Each change is kept as a key pose at that moment.</p>
             <div className="animate-row animate-tools">
-              <button type="button" className="icon-button" aria-label="Undo" title="Undo" disabled={edit.past.length === 0} onClick={() => step(true)}><Undo2 size={16} /></button>
-              <button type="button" className="icon-button" aria-label="Redo" title="Redo" disabled={edit.future.length === 0} onClick={() => step(false)}><Redo2 size={16} /></button>
-              <button type="button" className="compact" title="Swap left and right" onClick={() => alter({ pose: mirrored(pose.current) })}><FlipHorizontal2 size={15} />Mirror</button>
-              {key < 0 ? <button type="button" className="compact" data-testid="motion-add-key" onClick={() => alter({ pose: pose.current })}><Plus size={15} />Key here</button>
-                : <button type="button" className="compact" disabled={script.keys.length < 2} onClick={() => { settle(); change(withoutKey(latest.current!.script, time)) }}><Trash2 size={15} />Remove key</button>}
-              <label><input type="checkbox" checked={script.loop} onChange={event => { settle(); change(event.target.checked ? closed(latest.current!.script) : { ...latest.current!.script, loop: false }) }} /> Loops</label>
+              <button type="button" className="icon-button" aria-label="Undo" title="Undo" disabled={edit.past.length === 0} onClick={() => void edits.undo()}><Undo2 size={16} /></button>
+              <button type="button" className="icon-button" aria-label="Redo" title="Redo" disabled={edit.future.length === 0} onClick={() => void edits.redo()}><Redo2 size={16} /></button>
+              <button type="button" className="compact" title="Swap left and right" onClick={() => edits.turn(mirrored)}><FlipHorizontal2 size={15} />Mirror</button>
+              {key < 0 ? <button type="button" className="compact" data-testid="motion-add-key" onClick={() => edits.turn(pose => pose)}><Plus size={15} />Key here</button>
+                : <button type="button" className="compact" disabled={script.keys.length < 2} onClick={() => reshape(from => withoutKey(from, time))}><Trash2 size={15} />Remove key</button>}
+              <label><input type="checkbox" checked={script.loop} onChange={event => { const loops = event.target.checked; reshape(from => loops ? closed(from) : { ...from, loop: false }) }} /> Loops</label>
             </div>
-            <p className="animate-keyline" data-testid="motion-key">{key >= 0 ? <>Key {key + 1} of {script.keys.length}, at {seconds(script.keys[key].time)}{key < script.keys.length - 1 && <> · then <select aria-label="How it moves to the next key" value={script.keys[key].ease ?? 'smooth'} onChange={event => { settle(); change(withEase(latest.current!.script, time, event.target.value as MotionEase)) }}>{EASES.map(({ ease, label }) => <option key={ease} value={ease}>{label}</option>)}</select></>}</>
+            <p className="animate-keyline" data-testid="motion-key">{key >= 0 ? <>Key {key + 1} of {script.keys.length}, at {seconds(script.keys[key].time)}{key < script.keys.length - 1 && <> · then <select aria-label="How it moves to the next key" value={script.keys[key].ease ?? 'smooth'} onChange={event => { const ease = event.target.value as MotionEase; reshape(from => withEase(from, time, ease)) }}>{EASES.map(({ ease, label }) => <option key={ease} value={ease}>{label}</option>)}</select></>}</>
               : <>Between keys, at {seconds(time)}</>}</p>
             {posed && posed.notes.length > 0 && <ul className="animate-findings">{posed.notes.map(note => <li key={note} className="watch"><TriangleAlert size={14} /><span>{note}</span></li>)}</ul>}
-            <Body pose={pose.current} still={!playing} onChange={next => alter({ pose: next })} />
+            <Body pose={edits.pose} still={!playing} onChange={change => edits.turn(change)} />
             <div className="animate-row animate-save">
               <button type="button" className="primary" data-testid="motion-save" disabled={busy || !script.name?.trim() || edit.saved} onClick={() => void save(false)}><Save size={15} />{edit.saved ? 'Saved' : edit.replaces ? 'Save new version' : 'Save motion'}</button>
               {edit.replaces && !edit.saved && <button type="button" className="secondary" disabled={busy || !script.name?.trim()} onClick={() => void save(true)}><CopyPlus size={15} />Save as another</button>}
@@ -375,44 +282,56 @@ const DIALS: { group: string; dials: Dial[] }[] = [
     { label: 'Left knee', min: -30, max: 70, step: 1, ends: ['in', 'out'], ...leg('leftLeg', 'kneeOut') }, { label: 'Right knee', min: -30, max: 70, step: 1, ends: ['in', 'out'], ...leg('rightLeg', 'kneeOut') }] },
 ]
 
-function Body({ pose, still, onChange }: { pose: CharacterPose; still: boolean; onChange: (pose: CharacterPose) => void }) {
+function Body({ pose, still, onChange }: { pose: CharacterPose; still: boolean; onChange: (change: (pose: CharacterPose) => CharacterPose) => void }) {
   return <fieldset className="animate-body" disabled={!still}>{DIALS.map(({ group, dials }, index) => <details key={group} open={index === 0}><summary>{group}</summary>{dials.map(dial => {
     const value = dial.read(pose)
     return <label key={dial.label}><span>{dial.label}</span><input type="range" min={dial.min} max={dial.max} step={dial.step} value={Math.min(dial.max, Math.max(dial.min, value))} aria-label={`${group}: ${dial.label}, ${dial.ends[0]} to ${dial.ends[1]}`} title={`${dial.ends[0]} to ${dial.ends[1]}`}
-      onChange={event => onChange(dial.write(pose, Number(event.target.value)))} /><output>{Number(value.toFixed(2))}</output></label>
+      onChange={event => { const value = Number(event.target.value); onChange(now => dial.write(now, value)) }} /><output>{Number(value.toFixed(2))}</output></label>
   })}</details>)}</fieldset>
 }
 
 /** A model with no skeleton, and the way to give it one: the compiler's own humanoid route, started by the artist. */
 function RigMaker({ character, onRigged, onToast }: { character: CharacterDetail; onRigged: (assetId: string) => Promise<void>; onToast: (message: string) => void }) {
   const [readiness, setReadiness] = useState<ModelGenerationReadiness | null>()
+  const [jobId, setJobId] = useState(character.rigJobId ?? undefined)
   const [job, setJob] = useState<JobSummary>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const done = useRef(onRigged)
   done.current = onRigged
   useEffect(() => { let live = true; studioApi.modelRigReadiness().then(answer => { if (live) setReadiness(answer) }).catch(() => { if (live) setReadiness(null) }); return () => { live = false } }, [])
-  const running = job?.state === 'Queued' || job?.state === 'Running'
-  const jobId = job?.id
+  const running = Boolean(jobId)
   useEffect(() => {
-    if (!running || !jobId) return
-    const timer = window.setInterval(() => {
-      void studioApi.job(jobId).then(async seen => {
-        if (seen.state === 'Completed') {
-          window.clearInterval(timer)
-          const made = await studioApi.preparationEvidence(jobId)
-          if (made.derivativeAssetId) { await done.current(made.derivativeAssetId); return }
-        }
+    if (!jobId) return
+    let live = true
+    let timer = 0
+    // Asked again until it is known how it ended; one lost answer is only one lost answer.
+    const follow = async () => {
+      try {
+        const seen = await studioApi.job(jobId)
+        if (!live) return
         setJob(seen)
-      }).catch(() => undefined)
-    }, 1500)
-    return () => window.clearInterval(timer)
-  }, [jobId, running])
+        if (seen.state === 'Completed') {
+          const made = await studioApi.preparationEvidence(jobId)
+          if (!live) return
+          if (made.derivativeAssetId) await done.current(made.derivativeAssetId)
+          else setError('The rig finished, but no rigged model came back. Try again.')
+          setJobId(undefined)
+          return
+        }
+        if (seen.state !== 'Queued' && seen.state !== 'Running') { setJobId(undefined); return }
+      } catch { /* Asked again below. */ }
+      if (live) timer = window.setTimeout(() => void follow(), 1500)
+    }
+    void follow()
+    return () => { live = false; window.clearTimeout(timer) }
+  }, [jobId])
   const rig = async () => {
     setBusy(true); setError(undefined)
     try {
       const queued = await studioApi.rigModel(character.assetId, `${character.name} (rigged)`)
       setJob(queued)
+      setJobId(queued.id)
       onToast(`Rigging ${character.name}. It keeps going if you leave this page.`)
     } catch (reason) { setError(words(reason, 'That rig could not be started.')) } finally { setBusy(false) }
   }
@@ -422,7 +341,7 @@ function RigMaker({ character, onRigged, onToast }: { character: CharacterDetail
       : readiness?.canRun ? <button type="button" className="primary" data-testid="rig-start" disabled={busy || running} onClick={() => void rig()}>{running ? <LoaderCircle size={15} className="spin" /> : <Bone size={15} />}{running ? 'Rigging…' : 'Rig this character'}</button>
       : <p className="animate-error"><CircleAlert size={15} />{readiness?.detail ?? 'The rigging tools could not be reached.'} You can set them up in Settings.</p>}
     {running && job && <p className="animate-quiet" role="status">{job.phase}</p>}
-    {job?.state === 'Failed' && <p className="animate-error" role="alert"><CircleAlert size={15} />{job.error ?? 'The rig could not be made.'}</p>}
+    {job && !running && job.state !== 'Completed' && <p className="animate-error" role="alert"><CircleAlert size={15} />{job.error ?? 'The rig was stopped before it was finished.'}</p>}
     {error && <p className="animate-error" role="alert"><CircleAlert size={15} />{error}</p>}
   </section>
 }

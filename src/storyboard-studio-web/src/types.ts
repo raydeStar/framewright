@@ -774,6 +774,8 @@ export interface CharacterDetail {
   humanoid: boolean; notHumanoid?: string | null; bones: Record<string, string>
   heightMetres: number; legMetres: number; armMetres: number; forward: Triple
   checks: CharacterFinding[]; motions: CharacterMotionSummary[]; clips: CharacterClipSummary[]; handles: CharacterHandle[]; lines: [number, number][]
+  /** A rig being made from this model right now. */
+  rigJobId?: string | null
 }
 export interface CharacterNodeTrack { node: number; bone: string; rotations: number[]; translations?: number[] | null; scales?: number[] | null }
 export interface CharacterMotionFrames { name: string; framesPerSecond: number; frameCount: number; duration: number; loop: boolean; tracks: CharacterNodeTrack[]; notes: string[] }

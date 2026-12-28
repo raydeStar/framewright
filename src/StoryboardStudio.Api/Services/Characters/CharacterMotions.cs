@@ -175,7 +175,10 @@ internal static class CharacterMotions
 }
 
 /// <summary>A motion worked out frame by frame, ready to draw, measure or play.</summary>
-internal sealed record BakedMotion(string Name, double FramesPerSecond, double Duration, bool Loop, BodyFrame[] Frames, string[] Notes)
+/// <summary>Something a pose could not do, and the moment it fell shortest; with no moment, a remark about the whole motion.</summary>
+internal readonly record struct TimedNote(double? Time, string Text);
+
+internal sealed record BakedMotion(string Name, double FramesPerSecond, double Duration, bool Loop, BodyFrame[] Frames, TimedNote[] Notes)
 {
     public int FrameAt(double seconds) => Math.Clamp((int)Math.Round(seconds * FramesPerSecond, MidpointRounding.AwayFromZero), 0, Frames.Length - 1);
 
@@ -184,13 +187,21 @@ internal sealed record BakedMotion(string Name, double FramesPerSecond, double D
 
     public static BakedMotion Of(CharacterBody body, CharacterMotionScript script)
     {
-        var notes = new List<string>();
-        var keys = Keys(body, script, notes);
+        var notes = new List<TimedNote>();
+        var said = new List<string>();
+        void Note(double time) { notes.AddRange(said.Select(text => new TimedNote(time, text))); said.Clear(); }
+        var keys = script.Keys.Select(key =>
+        {
+            var made = new Key(key.Time, key.Ease, body.Resolve(key.Pose, said));
+            Note(key.Time);
+            return made;
+        }).ToArray();
         var count = Math.Max(1, (int)Math.Round(script.Duration * Rate) + 1);
         var frames = new BodyFrame[count];
         for (var index = 0; index < count; index++)
         {
-            body.Take(At(keys, index / Rate), notes);
+            body.Take(At(keys, index / Rate), said);
+            Note(index / Rate);
             frames[index] = body.Capture();
         }
         return new BakedMotion(script.Name is { Length: > 0 } name ? name : "Motion", Rate, (count - 1) / Rate, script.Loop, frames, Few(notes));
@@ -198,8 +209,8 @@ internal sealed record BakedMotion(string Name, double FramesPerSecond, double D
 
     private readonly record struct Key(double Time, string? Ease, ResolvedPose Pose);
 
-    private static Key[] Keys(CharacterBody body, CharacterMotionScript script, List<string>? notes) =>
-        [.. script.Keys.Select(key => new Key(key.Time, key.Ease, body.Resolve(key.Pose, notes)))];
+    private static Key[] Keys(CharacterBody body, CharacterMotionScript script) =>
+        [.. script.Keys.Select(key => new Key(key.Time, key.Ease, body.Resolve(key.Pose)))];
 
     private static ResolvedPose At(Key[] keys, double time)
     {
@@ -212,7 +223,7 @@ internal sealed record BakedMotion(string Name, double FramesPerSecond, double D
 
     /// <summary>A script's pose at one moment, in words that can be changed. On a key it is that key, exactly as it was written.</summary>
     public static CharacterPose Words(CharacterBody body, CharacterMotionScript script, double time) =>
-        script.Keys.FirstOrDefault(key => Math.Abs(key.Time - time) < 0.5 / Rate)?.Pose ?? body.Words(At(Keys(body, script, null), time));
+        script.Keys.FirstOrDefault(key => Math.Abs(key.Time - time) < 0.5 / Rate)?.Pose ?? body.Words(At(Keys(body, script), time));
 
     /// <summary>A clip from the model's own file, sampled by the same rules the scene plays it with.</summary>
     public static BakedMotion Of(SkinnedModel model, GlbClipSummary clip)
@@ -237,11 +248,11 @@ internal sealed record BakedMotion(string Name, double FramesPerSecond, double D
             }
             frames[index] = frame;
         });
-        string[] notes = rate < Rate ? [$"This clip is long, so it is looked at {rate:0.#} times a second rather than 30."] : [];
+        TimedNote[] notes = rate < Rate ? [new(null, $"This clip is long, so it is looked at {rate:0.#} times a second rather than 30.")] : [];
         return new BakedMotion(clip.Name, rate, clip.Duration, false, frames, notes);
     }
 
     /// <summary>The same complaint on every frame is one complaint; the numbers in it differ, so the worst is kept.</summary>
-    private static string[] Few(List<string> notes) =>
-        [.. notes.GroupBy(note => new string([.. note.Where(letter => !char.IsAsciiDigit(letter) && letter != '.')])).Select(group => group.OrderByDescending(note => note.Length).ThenByDescending(note => note, StringComparer.Ordinal).First()).Take(8)];
+    private static TimedNote[] Few(List<TimedNote> notes) =>
+        [.. notes.GroupBy(note => new string([.. note.Text.Where(letter => !char.IsAsciiDigit(letter) && letter != '.')])).Select(group => group.OrderByDescending(note => note.Text.Length).ThenByDescending(note => note.Text, StringComparer.Ordinal).First()).Take(8)];
 }

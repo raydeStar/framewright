@@ -116,6 +116,12 @@ test('a character is picked, bent through a test pose, given a motion by hand, a
   // Unsaved work outlives a reload.
   await page.reload()
   await expect(page.getByTestId('motion-name')).toHaveValue(`Hello ${name}`)
+  // Brought back, it is still work that would be lost, so letting go of it is asked about.
+  let asked = ''
+  page.once('dialog', dialog => { asked = dialog.message(); void dialog.dismiss() })
+  await page.getByTestId('motion-leave').click()
+  expect(asked).toContain('Discard')
+  await expect(page.getByTestId('motion-name')).toHaveValue(`Hello ${name}`)
   await page.getByTestId('motion-save').click()
   await expect(page.getByTestId('motion-save')).toHaveText('Saved')
   await page.getByTestId('motion-leave').click()
@@ -169,6 +175,28 @@ test('a character with no skeleton is rigged here, tested, and put to use by a p
   await expect(page.getByTestId('rig-decision')).toHaveCount(0)
   expect(await inUse()).toBe(true)
   clean()
+})
+
+test('coming back while a rig is being made finds it, and a rig that was stopped says so', async ({ page }, testInfo) => {
+  const name = `waiting-${testInfo.project.name}`
+  const id = await add(page, name, false)
+  const job = '11111111-2222-4333-8444-555555555555'
+  let state = 'Running'
+  let lost = 1
+  await page.route(`**/api/characters/${id}`, async route => {
+    const answer = await route.fetch()
+    await route.fulfill({ response: answer, json: { ...await answer.json(), rigJobId: job } })
+  })
+  await page.route(`**/api/jobs/${job}`, route => lost-- > 0 ? route.abort()
+    : route.fulfill({ json: { id: job, kind: 'Rig', state, phase: 'Finding the joints', progress: 40 } }))
+  await page.goto(`/animate/${id}`)
+  await expect(page.getByTestId('rig-start')).toBeDisabled()
+  await expect(page.getByTestId('rig-start')).toHaveText('Rigging…')
+  // One lost answer does not lose the rig.
+  await expect(page.getByTestId('rig-maker').getByRole('status')).toHaveText('Finding the joints')
+  state = 'Cancelled'
+  await expect(page.getByTestId('rig-maker').getByRole('alert')).toContainText('stopped')
+  await expect(page.getByTestId('rig-start')).toBeEnabled()
 })
 
 test('Back and Forward move between characters, and an assistant\'s motion appears without a reload', async ({ page }, testInfo) => {

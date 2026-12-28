@@ -17,6 +17,8 @@ internal static class CharacterPicture
 {
     public static readonly string[] Views = ["front", "left", "right", "back", "three-quarter", "top"];
     public const int MaxCells = 24;
+    /// <summary>Cells times their height squared: a full sheet at an ordinary size, or a few large ones.</summary>
+    public const long MaxArea = 5_000_000;
     private const int Over = 2;
 
     internal sealed record Shot(string Label, Vector3[][] Surface, (Vector3 From, Vector3 To)[] Bones);
@@ -35,7 +37,8 @@ internal static class CharacterPicture
 
         var (sheetWidth, sheetHeight) = (width * shots.Count, cellHeight * views.Count);
         var pixels = new byte[sheetWidth * sheetHeight * 3];
-        Parallel.For(0, shots.Count * views.Count, cell =>
+        // A cell is drawn at twice its size, so only a few are in hand at once.
+        Parallel.For(0, shots.Count * views.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, cell =>
         {
             var (column, row) = (cell % shots.Count, cell / shots.Count);
             var picture = Draw(body, shots[column], frames[row], windows[row], scale, width, cellHeight, sides, restSurface, showBones, views[row] == "top");

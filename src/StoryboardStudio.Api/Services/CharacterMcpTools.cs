@@ -82,7 +82,7 @@ public sealed class CharacterMcpTools(CharacterStudio studio)
         CancellationToken cancellationToken = default)
     {
         var saved = Value(await studio.SaveAsync(await FindAsync(character, cancellationToken), new SaveCharacterMotionRequest(name, script), CharacterStudio.MadeByAssistant, cancellationToken));
-        return new { assetId = saved.Id, saved.DisplayName, review = "Pending", next = "The artist can open it under this character on the Rig & Animate page." };
+        return new { assetId = saved.Id, saved.DisplayName, review = saved.ReviewDecision.ToString(), next = "The artist can open it under this character on the Rig & Animate page." };
     }
 
     private async Task<Guid> FindAsync(string character, CancellationToken cancellationToken)

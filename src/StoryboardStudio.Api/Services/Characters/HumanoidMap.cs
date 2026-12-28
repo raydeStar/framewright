@@ -83,6 +83,9 @@ internal sealed class HumanoidMap
         var chest = model.Nodes[found["rightUpperArm"]].Parent;
         while (chest >= 0 && !(above.Contains(chest) && Under(found["head"], chest))) chest = model.Nodes[chest].Parent;
         if (chest < 0) return (null, "The arms and the head share no chest.");
+        // Only the skin's own bones can be kept in a clip, so nothing else may bend.
+        var bones = model.Joints.ToHashSet();
+        if (!bones.Contains(chest)) return (null, "The arms and the head meet at something that is not a bone of this skin.");
         found["chest"] = chest;
 
         int[] Between(int top, int bottom)
@@ -90,7 +93,7 @@ internal sealed class HumanoidMap
             var path = new List<int>();
             for (var at = bottom; at >= 0 && at != top; at = model.Nodes[at].Parent) path.Add(at);
             path.Reverse();
-            return [.. path];
+            return [.. path.Where(bones.Contains)];
         }
 
         foreach (var side in Sides)

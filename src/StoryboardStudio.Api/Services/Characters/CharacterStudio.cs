@@ -17,11 +17,14 @@ public sealed class CharacterCache
     internal sealed record Header(int Joints, string JointNames, string[] Clips, CharacterMotionScript? Script);
     internal sealed record Loaded(SkinnedModel? Model, HumanoidMap? Map, string? Problem, GlbRigProfile Rig, GlbClipSummary[] Clips);
 
+    /// <summary>What a list of motions needs to know of a clip file, kept long after the file itself is let go.</summary>
+    internal sealed record ClipFile(string Fingerprint, (string Name, double Duration, bool Supported, string[] Findings)[] Clips);
+
     private const int Kept = 4;
     private readonly object gate = new();
     private readonly LinkedList<(string Hash, Loaded Value)> recent = [];
     internal ConcurrentDictionary<string, Header?> Headers { get; } = new(StringComparer.Ordinal);
-    internal ConcurrentDictionary<string, string> Fingerprints { get; } = new(StringComparer.Ordinal);
+    internal ConcurrentDictionary<string, ClipFile> ClipFiles { get; } = new(StringComparer.Ordinal);
 
     internal Loaded? Find(string hash)
     {
@@ -91,7 +94,8 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
             body is null ? [] : [.. CharacterMotions.All.Select(entry => new CharacterMotionSummary(
                 entry.Id, entry.Name, entry.Kind, entry.Description, Round(entry.Script.Duration), entry.Script.Loop))],
             await ClipsAsync(asset, loaded, cancellationToken), body is null ? [] : Handles(body),
-            body is null ? [] : [.. Lines(body).Select(line => new[] { line.Node, line.Parent })]));
+            body is null ? [] : [.. Lines(body).Select(line => new[] { line.Node, line.Parent })],
+            loaded.Rig.HasSkeleton ? null : await RiggingAsync(asset.Id, cancellationToken)));
     }
 
     public async Task<RepositoryResult<CharacterPoseResult>> PoseAsync(Guid assetId, CharacterPoseRequest request, CancellationToken cancellationToken)
@@ -137,7 +141,7 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
         if (baked.Kind != RepositoryResultKind.Ok) return Pass<CharacterMotionFrames>(baked);
         var (body, motion) = baked.Value!;
         return RepositoryResult<CharacterMotionFrames>.Ok(new CharacterMotionFrames(
-            motion.Name, motion.FramesPerSecond, motion.Frames.Length, motion.Duration, motion.Loop, Tracks(body.Model, motion.Frames), motion.Notes));
+            motion.Name, motion.FramesPerSecond, motion.Frames.Length, motion.Duration, motion.Loop, Tracks(body.Model, motion.Frames), [.. motion.Notes.Select(note => note.Text)]));
     }
 
     public async Task<RepositoryResult<CharacterMotionReport>> MeasureAsync(Guid assetId, CharacterMotionSource source, CancellationToken cancellationToken)
@@ -165,7 +169,7 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
     public async Task<RepositoryResult<byte[]>> PictureAsync(Guid assetId, CharacterPictureRequest request, CancellationToken cancellationToken)
     {
         if (request?.Source is null) return RepositoryResult<byte[]>.Invalid("Say what to picture: a motion, a clip, a pose or a script.");
-        var views = request.Views is { Length: > 0 } asked ? asked : ["front", "left"];
+        string[] views = request.Views is { Length: > 0 } asked ? [.. asked.Distinct()] : ["front", "left"];
         if (views.FirstOrDefault(view => !CharacterPicture.Views.Contains(view)) is { } unknown)
             return RepositoryResult<byte[]>.Invalid($"There is no \"{unknown}\" view. Choose {string.Join(", ", CharacterPicture.Views)}.");
         if (request.CellHeight is < 120 or > 900) return RepositoryResult<byte[]>.Invalid("A picture is 120 to 900 pixels tall.");
@@ -179,6 +183,8 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
         var moments = request.Times is { Length: > 0 } chosen ? chosen
             : motion.Frames.Length == 1 ? [0d]
             : [.. Enumerable.Range(0, count).Select(index => motion.Duration * index / (motion.Loop ? count : count - 1d))];
+        if ((long)moments.Length * views.Length * request.CellHeight * request.CellHeight > CharacterPicture.MaxArea)
+            return RepositoryResult<byte[]>.Invalid($"{moments.Length * views.Length} pictures {request.CellHeight} pixels tall are more than one sheet holds. Ask for fewer, or smaller ones.");
         var shots = moments.Select(time =>
         {
             var frame = motion.FrameAt(time);
@@ -200,29 +206,49 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
         if (ready.Kind != RepositoryResultKind.Ok) return Pass<AssetSummary>(ready);
         var (asset, loaded, body) = ready.Value!;
         if (loaded.Rig.Fingerprint is null) return RepositoryResult<AssetSummary>.Invalid("This skeleton cannot be identified exactly, so a clip made for it could not be matched to it again.");
-        if (request.Replaces is { } replaces)
-        {
-            var before = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == replaces, cancellationToken);
-            if (before is null) return RepositoryResult<AssetSummary>.NotFound();
-            if (before.Kind != nameof(AssetKind.Model) || await HeaderAsync(before, cancellationToken) is not { Script: not null })
-                return RepositoryResult<AssetSummary>.Invalid("Only a motion made here can be saved over with a new version.");
-        }
 
         var script = request.Script with { Name = name };
-        var clip = MotionClipWriter.Write(await File.ReadAllBytesAsync(assets.ResolveContentPath(asset), cancellationToken), body, BakedMotion.Of(body, script), script);
+        var (source, motion) = (await File.ReadAllBytesAsync(assets.ResolveContentPath(asset), cancellationToken), BakedMotion.Of(body, script));
+        var clip = MotionClipWriter.Write(source, body, motion, script);
         // The promise a clip makes is that it fits this skeleton, so it is checked before it is kept.
         var inspected = GlbModelInspector.Inspect(clip, skeletonProfiles: profiles.Load());
         if (!inspected.Ok) return RepositoryResult<AssetSummary>.Invalid($"The motion could not be written as a clip: {inspected.Error}");
         if (inspected.Profile!.Rig.Fingerprint != loaded.Rig.Fingerprint) return RepositoryResult<AssetSummary>.Invalid("The motion could not be written onto this exact skeleton, so nothing was saved.");
         if (inspected.Profile.Clips is not [{ Supported: true }]) return RepositoryResult<AssetSummary>.Invalid("Nothing moves in this motion, so there is no clip to save.");
 
+        // Asked last, so the answer is about the library as it is now and not as it was when the page was opened.
+        if (request.Replaces is { } replaces)
+        {
+            var before = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == replaces, cancellationToken);
+            if (before is null) return RepositoryResult<AssetSummary>.NotFound();
+            if (before.Kind != nameof(AssetKind.Model) || await HeaderAsync(before, cancellationToken) is not { Script: not null })
+                return RepositoryResult<AssetSummary>.Invalid("Only a motion made here can be saved over with a new version.");
+            if (await ClipFileAsync(before, cancellationToken) is not { } made || made.Fingerprint != loaded.Rig.Fingerprint)
+                return RepositoryResult<AssetSummary>.Invalid("That motion was made for a different skeleton, so this cannot be a new version of it.");
+            if (before.IsArchived) return RepositoryResult<AssetSummary>.Conflict("That motion was archived meanwhile. Save this as another motion, or restore it first.");
+            if (before.RevisionFamilyId is not null && !before.IsCurrentRevision)
+                return RepositoryResult<AssetSummary>.Conflict("A newer version of that motion was saved meanwhile. Save this as another motion, or open the newer one.");
+        }
+
+        // The library keeps one asset for one set of bytes. Saving a motion that is already there and in use changes nothing;
+        // going back to an older version of it, or to one that was archived, is a new thing to keep and gets bytes of its own.
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(clip)).ToLowerInvariant();
+        if (await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.ContentHash == hash, cancellationToken) is { } same
+            && same.Id != request.Replaces
+            && (request.Replaces is not null || same.IsArchived || same.RevisionFamilyId is not null && !same.IsCurrentRevision))
+            clip = MotionClipWriter.Write(source, body, motion, script, Guid.NewGuid());
+
         using var stream = new MemoryStream(clip);
-        var saved = await assets.ImportGeneratedModelAsync(stream, $"{name}.glb", clip.Length, cancellationToken, madeBy);
-        if (saved.Kind != RepositoryResultKind.Ok || request.Replaces is not { } parent || saved.Value!.Id == parent) return saved;
-        var revised = await assets.AddRevisionAsync(parent, new AddAssetRevisionRequest(saved.Value!.Id, $"Changed in {MadeHere}", madeBy), cancellationToken);
-        if (revised.Kind != RepositoryResultKind.Ok) return revised;
-        var kept = revised.Value!;
-        return await assets.UpdateAsync(kept.Id, new UpdateAssetRequest(name, kept.CollectionId, kept.Tags ?? [], kept.Notes), cancellationToken);
+        var saved = await assets.ImportGeneratedModelAsync(stream, "motion.glb", clip.Length, cancellationToken, madeBy);
+        if (saved.Kind != RepositoryResultKind.Ok || saved.Value!.Id == request.Replaces) return saved;
+        if (request.Replaces is { } parent)
+        {
+            saved = await assets.AddRevisionAsync(parent, new AddAssetRevisionRequest(saved.Value!.Id, $"Changed in {MadeHere}", madeBy), cancellationToken);
+            if (saved.Kind != RepositoryResultKind.Ok) return saved;
+        }
+        // Named afterwards rather than by a file name, which would lose everything before a slash.
+        var kept = saved.Value!;
+        return kept.DisplayName == name ? saved : await assets.UpdateAsync(kept.Id, new UpdateAssetRequest(name, kept.CollectionId, kept.Tags ?? [], kept.Notes), cancellationToken);
     }
 
     // ---- reading ----
@@ -271,18 +297,20 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
         var (_, loaded, body) = ready.Value!;
         if (source.Clip is { } clipName)
         {
-            var clips = loaded.Clips;
+            var (clips, holder) = (loaded.Clips, ready.Value!.Asset);
             if (source.ClipAssetId is { } file && file != assetId)
             {
                 var from = await OpenAsync(file, cancellationToken);
                 if (from.Kind != RepositoryResultKind.Ok) return Pass<Baked>(from);
                 if (loaded.Rig.Fingerprint is null || from.Value!.Loaded.Rig.Fingerprint != loaded.Rig.Fingerprint)
                     return RepositoryResult<Baked>.Invalid("That clip was made for a different skeleton. Having it moved onto this one is the compiler's work.");
-                clips = from.Value.Loaded.Clips;
+                (clips, holder) = (from.Value.Loaded.Clips, from.Value.Asset);
             }
             if (clips.FirstOrDefault(clip => clip.Name == clipName) is not { } chosen) return RepositoryResult<Baked>.Invalid($"There is no clip called \"{clipName}\" there.");
             if (!chosen.Supported) return RepositoryResult<Baked>.Invalid($"\"{clipName}\" cannot be played exactly: {string.Join(" ", chosen.Findings)}");
-            return RepositoryResult<Baked>.Ok(new(body, BakedMotion.Of(body.Model, chosen)));
+            // A clip file cannot say that it loops, but one made here was written as a script that does.
+            var loops = await HeaderAsync(holder, cancellationToken) is { Script.Loop: true };
+            return RepositoryResult<Baked>.Ok(new(body, BakedMotion.Of(body.Model, chosen) with { Loop = loops }));
         }
         var script = source.Script ?? (source.Pose is { } pose ? new CharacterMotionScript("Pose", 0, false, [new(0, pose)]) : CharacterMotions.Find(source.Motion)?.Script);
         if (script is null) return RepositoryResult<Baked>.Invalid($"There is no \"{source.Motion}\". Choose {string.Join(", ", CharacterMotions.All.Select(entry => entry.Id))}.");
@@ -300,17 +328,33 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
             if (asset.Id == character.Id || asset.RevisionFamilyId is not null && !asset.IsCurrentRevision) continue;
             // The same bones by name is cheap to ask, and only then is a whole file read.
             if (await HeaderAsync(asset, cancellationToken) is not { Clips.Length: > 0 } header || header.JointNames != own.JointNames) continue;
-            if (!cache.Fingerprints.TryGetValue(asset.ContentHash, out var fingerprint) || fingerprint == wanted)
-            {
-                var opened = await OpenAsync(asset.Id, cancellationToken);
-                if (opened.Kind != RepositoryResultKind.Ok) continue;
-                cache.Fingerprints[asset.ContentHash] = fingerprint = opened.Value!.Loaded.Rig.Fingerprint ?? "";
-                if (fingerprint == wanted)
-                    found.AddRange(opened.Value.Loaded.Clips.Select(clip => new CharacterClipSummary(
-                        asset.Id, clip.Name, Round(clip.Duration), false, clip.Supported, clip.Findings, header.Script, header.Script is null ? null : asset.Source)));
-            }
+            if (await ClipFileAsync(asset, cancellationToken) is { } file && file.Fingerprint == wanted)
+                found.AddRange(file.Clips.Select(clip => new CharacterClipSummary(
+                    asset.Id, clip.Name, clip.Duration, false, clip.Supported, clip.Findings, header.Script, header.Script is null ? null : asset.Source)));
         }
         return [.. found];
+    }
+
+    /// <summary>The clips in a file and the skeleton they are for. Read once and remembered small, so listing motions never pushes the open character out of memory.</summary>
+    private async Task<CharacterCache.ClipFile?> ClipFileAsync(AssetRecord asset, CancellationToken cancellationToken)
+    {
+        if (cache.ClipFiles.TryGetValue(asset.ContentHash, out var known)) return known;
+        if (!assets.StoredFileExists(asset.StoragePath)) return null;
+        var inspection = GlbModelInspector.Inspect(await File.ReadAllBytesAsync(assets.ResolveContentPath(asset), cancellationToken), skeletonProfiles: profiles.Load());
+        // One that cannot be read fits no skeleton, and is not read again to find that out.
+        if (!inspection.Ok) return cache.ClipFiles[asset.ContentHash] = new("", []);
+        return cache.ClipFiles[asset.ContentHash] = new(inspection.Profile!.Rig.Fingerprint ?? "",
+            [.. inspection.Profile.Clips.Select(clip => (clip.Name, Round(clip.Duration), clip.Supported, clip.Findings))]);
+    }
+
+    /// <summary>A rig already being made from this model, so coming back to the page finds it rather than starting another.</summary>
+    private async Task<Guid?> RiggingAsync(Guid assetId, CancellationToken cancellationToken)
+    {
+        var waiting = await db.Jobs.AsNoTracking()
+            .Where(job => job.Kind == "Rig" && (job.State == nameof(JobState.Queued) || job.State == nameof(JobState.Running)) && job.RequestJson != null)
+            .Select(job => new { job.Id, job.RequestJson, job.CreatedAt }).ToListAsync(cancellationToken);
+        return waiting.OrderByDescending(job => job.CreatedAt)
+            .FirstOrDefault(job => job.RequestJson!.Contains(assetId.ToString(), StringComparison.OrdinalIgnoreCase))?.Id;
     }
 
     /// <summary>What a file says about itself, from its JSON chunk alone.</summary>

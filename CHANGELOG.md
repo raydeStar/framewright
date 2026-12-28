@@ -6,6 +6,14 @@
 - Framewright is now licensed under the MIT License, with matching .NET and
   npm package metadata.
 
+### Rig & Animate
+- **A new Animate page.** Pick a character, give it a skeleton, bend it through
+  test poses to find weak spots, and make it move by dragging its hands, feet
+  and hips. What you save is an ordinary motion that scenes can use.
+- **Assistants can animate too.** Connected over MCP, one can pose a character,
+  look at it from several sides, measure sliding feet and stretched skin, and
+  save a motion for you to review.
+
 ### Easier to start with
 - **Empty screens say what to do next.** A shot with no picture offers to
   sketch it or set up image generation. The empty References board, 3D stage

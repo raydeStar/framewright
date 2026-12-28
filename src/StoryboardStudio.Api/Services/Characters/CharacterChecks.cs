@@ -169,7 +169,7 @@ internal static class CharacterChecks
             foreach (var role in watched)
                 if (Vector3.Distance(paths[role][0], paths[role][^1]) is var gap && gap > 0.01f * h)
                     findings.Add(new("problem", $"The loop does not close: the {HumanoidMap.Words(role)} ends away from where it starts.", HumanoidMap.Words(role), 0, Round(motion.Duration), Round(gap * 100), "cm"));
-        findings.AddRange(motion.Notes.Select(note => new CharacterFinding("watch", note, "reach")));
+        findings.AddRange(motion.Notes.Select(note => new CharacterFinding(note.Time is null ? "info" : "watch", note.Text, note.Time is null ? "clip" : "reach", note.Time, note.Time)));
         return [.. findings.OrderBy(finding => finding.Level switch { "problem" => 0, "watch" => 1, _ => 2 }).ThenBy(finding => finding.From ?? 0).Take(40)];
     }
 

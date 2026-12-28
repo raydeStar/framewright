@@ -12,9 +12,18 @@ test('a pose set on a key changes that key, and anywhere else becomes a key in i
   assert.deepEqual(changed.keys[1], { time: 1, pose: { spine: [40, 0, 0] }, ease: 'out' })
   const added = withKey(script, 0.5, { head: [10, 0, 0] })
   assert.deepEqual(added.keys.map(key => key.time), [0, 0.5, 1, 2])
-  assert.equal(withKey(script, 9, {}).keys.length, 4)
+  // Past the end is the end, and the key already there.
+  assert.equal(withKey(script, 9, {}).keys.length, 3)
   assert.equal(withKey(script, 9, {}).keys.at(-1)?.time, 2)
   assert.equal(script.keys.length, 3)
+})
+
+test('a key at the end of a motion whose length is not on a frame stays inside it', () => {
+  const odd = { ...script, duration: 1.25, keys: [{ time: 0, pose: {} }, { time: 1, pose: {} }] }
+  assert.deepEqual(closed(odd).keys.map(key => key.time), [0, 1, 1.25])
+  const walk = { ...script, duration: 32 / 30, keys: [{ time: 0, pose: {} }] }
+  assert.ok(withKey(walk, 32 / 30, {}).keys[1].time <= walk.duration)
+  assert.equal(withKey(withKey(odd, 1.25, {}), 1.25, { spine: [1, 0, 0] }).keys.length, 3)
 })
 
 test('a key can be taken away, but never the only one', () => {

@@ -947,7 +947,7 @@ test('every workspace in the bar is on screen and answers a pointer at its own p
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Shot board' })).toBeVisible()
   const bar = page.getByRole('navigation', { name: 'Production workspaces' })
-  const labels = ['Board', 'Assets', 'Sounds', 'World', 'Scene', 'Shot', 'Review', 'Sequence']
+  const labels = ['Board', 'Assets', 'Sounds', 'World', 'Animate', 'Scene', 'Shot', 'Review', 'Sequence']
   await expect(bar.getByRole('button')).toHaveCount(labels.length)
   const viewport = page.viewportSize()!
   for (const label of labels) {

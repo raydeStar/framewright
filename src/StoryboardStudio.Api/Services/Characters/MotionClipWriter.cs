@@ -21,7 +21,7 @@ internal static class MotionClipWriter
     public const string ScriptField = "framewrightMotion";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
-    public static byte[] Write(byte[] source, CharacterBody body, BakedMotion motion, CharacterMotionScript script)
+    public static byte[] Write(byte[] source, CharacterBody body, BakedMotion motion, CharacterMotionScript script, Guid? copy = null)
     {
         var from = JsonNode.Parse(SkinnedModel.Chunks(source)!.Value.Json.Span)!.AsObject();
         var model = body.Model;
@@ -92,12 +92,15 @@ internal static class MotionClipWriter
         var roots = new JsonArray([.. model.Nodes.Where(node => node.Parent < 0).Select(node => (JsonNode)node.Index), figure]);
         var name = script.Name ?? motion.Name;
         while (binary.Length % 4 != 0) binary.WriteByte(0);
+        var extras = new JsonObject { [ScriptField] = JsonSerializer.SerializeToNode(script with { Name = name }, Web) };
+        // A copy of a motion the library already holds, told apart so it can be kept in its own right.
+        if (copy is { } apart) extras["framewrightCopy"] = apart.ToString();
         var document = new JsonObject
         {
             ["asset"] = new JsonObject
             {
                 ["version"] = "2.0", ["generator"] = "Framewright",
-                ["extras"] = new JsonObject { [ScriptField] = JsonSerializer.SerializeToNode(script with { Name = name }, Web) },
+                ["extras"] = extras,
             },
             ["scene"] = 0,
             ["scenes"] = new JsonArray(new JsonObject { ["nodes"] = roots }),
