@@ -78,7 +78,30 @@ on the same skeleton is already listed.
 
 ## 5. Evidence
 
-LEDGER
+All on `64c5448` (2026-12-28, Windows 11), except where a line says otherwise.
+
+| Check | Kind | Result |
+| --- | --- | --- |
+| Whole backend suite, three groups at once | D | 857 tests: 852 passed, 5 skipped |
+| Types, lint, format and 253 page unit tests | D | Pass |
+| Whole browser suite, desktop Chromium and iPad-sized WebKit | A | 356 tests: 340 passed, 10 skipped, 6 failed while the machine was at 95-98% processor load from six copies and other work. All 6 passed when rerun two copies at a time |
+| Rig & Animate journeys on both devices | A | 8 of 8 |
+| Saved motion in a scene, root motion Offset | A | Every joint within 1 mm |
+| Release-content audit | D | Pass |
+| Eleven deliberate faults | D | All caught, then restored |
+| Two private rigs, 88 joints each | A | Picked, bent, walked, dragged and saved on an earlier build of this branch; opened again on this one |
+| "Lift a sack", authored through the MCP tools alone by a script client | A | Saved, listed on the page and open as eight key poses. The numbers were clean while a picture showed the hands behind the shins, so an assistant is told to look as well as measure |
+
+An independent review found twelve faults, all fixed in `64c5448` with tests
+wherever a test could hold them. One of the six browser failures reported a
+wrong place and not a timeout: `directed-performance-p01`, a character 300 mm
+off in one capture. It passed 4 of 4 reruns, and this branch does not touch
+that code; it may be an older race that only heavy load shows.
+
+**Not run:** a real agent host connected over MCP (**H**), a real character
+rigged by the live compiler from this page (the journeys use its stand-in), a
+finger or stylus, `scripts/verify.ps1` as one command, and the packaged
+runtime (**P**). Artist acceptance (**V**) is owed.
 
 ## 6. For the artist to judge
 
