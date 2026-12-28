@@ -2,9 +2,9 @@
 
 **Project:** Framewright
 **Created:** 2026-12-28
-**Branch:** A01-A03 `feat/rig-and-animate`, merged as `1e76f5c`; A07 and A08 `feat/rig-repair`, from there.
+**Branch:** A01-A03 `feat/rig-and-animate`, merged as `1e76f5c`; A07 and A08 `feat/rig-repair`, from there; A09 `feat/walk-and-jog`, from `9d7c360`.
 **Overall status:** IN_PROGRESS.
-**Active milestone:** none in engineering. A01-A03, A07 and A08 wait on the artist's look. A04-A06 are proposals and need the artist's go-ahead.
+**Active milestone:** none in engineering. A01-A03 and A07-A09 wait on the artist's look. A04-A06 are proposals and need the artist's go-ahead.
 
 Status words and evidence labels follow
 [the Director Mode goal](director-mode-3d-scenes.md#status-and-evidence-vocabulary):
@@ -144,6 +144,29 @@ page did not say so. It now says so until a rig is made from those joints, and
 again if that rig fails. The two joint journeys hold it on both devices, and
 four deliberate faults were caught; the whole browser suite passes with it (362 tests: 352 passed, 10 skipped), as do
 types, lint, format and 260 page unit tests.
+
+**A09**, on `6fb5649` (`feat/walk-and-jog`), 2026-12-28, except where a line says otherwise:
+
+| Check | Kind | Result |
+| --- | --- | --- |
+| Whole backend suite, three groups at once, on `f40c495` | D | 910 tests: 905 passed, 5 skipped. One line of `CharacterChecks` was tidied after it, and the 103 character tests were run again |
+| Whole browser suite, desktop Chromium and iPad-sized WebKit, three copies at once | A | 366 tests: 356 passed, 10 skipped |
+| Types, lint, format and the page unit tests; release-content audit | D | Pass |
+| The six motions measured on the test figure and two private characters, an adult and a boy | D | Nothing slides, sinks, jumps or bends the wrong way; pictures of them looked at by the assistant only |
+| A copied walk saved, then played in a scene held on its mark and moving, on two orders of topmost bones | A | Drawn and reported within 5 mm where the scene can be saved; travel applied once |
+| Twenty-four deliberate faults | D | All caught, then restored |
+
+An independent review of A09 found five faults, all fixed with tests: the hips
+slider pulled a walking character back to where it began, **Loops** could do
+the same to a copy with one foot out of place, the hips ran from the finger
+when a drag paused, the loop check forgave a small drift and blamed every part
+for one stray foot, and a binding made without a motion version lost the
+shared travel.
+
+**Known limits of A09.** On one armoured character the toes slide about 7 cm
+at push-off and dip up to 2 cm below the floor, when last measured on an
+earlier build; the test walk dips there too. The motions are worked out, not
+captured, and have no turns, stairs or run.
 
 **Not run:** a real agent host connected over MCP (**H**), a first
 skeleton made by the live compiler from this page (the journeys use its
