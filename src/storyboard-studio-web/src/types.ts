@@ -473,6 +473,8 @@ export interface ModelGenerationReadiness {
   pixalGeometryChecks?: boolean
   pixalSolidExport?: boolean
   pixalMounts?: boolean
+  /** True when this compiler builds a rig on joints a person placed. */
+  rigTakesJoints?: boolean
 }
 /** A way of making the shape, in an artist's terms, and what it costs. */
 export interface ModelEngineChoice { engine: string; description: string; cost: string }
@@ -776,7 +778,18 @@ export interface CharacterDetail {
   checks: CharacterFinding[]; motions: CharacterMotionSummary[]; clips: CharacterClipSummary[]; handles: CharacterHandle[]; lines: [number, number][]
   /** A rig being made from this model right now. */
   rigJobId?: string | null
+  /** How this rig can be put right, when it can. */
+  repair?: CharacterRepair | null
 }
+/** A joint a person may put where it belongs, and the joints of the back or neck carried along with it. */
+export interface CharacterPlacedJoint { role: string; words: string; node: number; position: Triple; followers: { node: number; position: Triple; share: number }[] }
+export interface CharacterRepair { unriggedAssetId?: string | null; unriggedRevision?: number | null; problem?: string | null; joints: CharacterPlacedJoint[] }
+/** What someone saw wrong, or what an assistant suggests, with the pose, moment and side it was seen from. */
+export interface CharacterNote {
+  id: string; assetId: string; revisionNumber: number; body: string; state: string; createdAt: string; viewYaw?: number | null; viewPitch?: number | null
+  context: { part?: string | null; source?: CharacterMotionSource | null; time?: number | null; byAssistant: boolean; joints?: Record<string, Triple> | null }
+}
+export interface CharacterNoteRequest { body: string; part?: string; source?: CharacterMotionSource; time?: number; viewYaw?: number; viewPitch?: number }
 export interface CharacterNodeTrack { node: number; bone: string; rotations: number[]; translations?: number[] | null; scales?: number[] | null }
 export interface CharacterMotionFrames { name: string; framesPerSecond: number; frameCount: number; duration: number; loop: boolean; tracks: CharacterNodeTrack[]; notes: string[] }
 export interface CharacterPoseResult { pose: CharacterPose; tracks: CharacterNodeTrack[]; handles: CharacterHandle[]; notes: string[] }

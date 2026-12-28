@@ -71,6 +71,10 @@ for assemblies with loose parts and models with intentional open edges.
   fingerprint match means *these clips were made for this skeleton*, and claims
   nothing about retargeting.
 
+- **Joints placed by hand.** The rig stage is offered placed joints only when it
+  lists `reference-asset-compiler.placed-joints.v1` under `accepts`. An older
+  compiler can still find every joint again, and the page says which it is.
+
 ## Running it
 
 The browser scene/rig integration was validated against compiler commit

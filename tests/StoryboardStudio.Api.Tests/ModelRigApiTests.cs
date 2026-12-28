@@ -31,11 +31,17 @@ public sealed class ModelRigApiTests
         /// <summary>Where the receipt says the evidence is. Null means beside the output, as the real stage does.</summary>
         public string? EvidenceOverride { get; set; }
         public List<string> Calls { get; } = [];
+        /// <summary>What the rig stage says it reads. An older compiler says nothing.</summary>
+        public string[]? Accepts { get; set; } = ["reference-asset-compiler.placed-joints.v1"];
+        /// <summary>Builds its own rig whatever joints it was handed.</summary>
+        public bool Ignores { get; set; }
+        /// <summary>The placed joints each rig was asked for, as the compiler would read them.</summary>
+        public List<JsonElement?> Placed { get; } = [];
 
-        private static CompilerStage Stage(string name) => new(
+        private CompilerStage Stage(string name) => new(
             name, name is "review-views" or "rig" ? "powershell" : "blender",
             $"The {name} stage.", $"reference-asset-compiler.{name}.v1", true, [],
-            OutputSuffix: name == "review-views" ? "" : ".glb");
+            OutputSuffix: name == "review-views" ? "" : ".glb", Accepts: name == "rig" ? Accepts : null);
 
         public Task<CompilerCapabilities> DescribeAsync(CancellationToken cancellationToken) =>
             Task.FromResult(new CompilerCapabilities(
@@ -72,7 +78,11 @@ public sealed class ModelRigApiTests
             }
             else
             {
-                await File.WriteAllBytesAsync(outputPath, Payload, cancellationToken);
+                var asked = options?.ToArray() ?? [];
+                Assert.All(asked, option => Assert.Equal("joints", option.Key));
+                Placed.Add(asked is [var joints] ? JsonDocument.Parse(await File.ReadAllTextAsync(joints.Value, cancellationToken)).RootElement : null);
+                var moved = Placed[^1]?.GetProperty("moved").EnumerateObject().ToDictionary(joint => joint.Name, joint => joint.Value.EnumerateArray().Select(value => value.GetDouble()).ToArray());
+                await File.WriteAllBytesAsync(outputPath, moved is null || Ignores ? Payload : ModelFixtures.CompilerNamed("placed", moved), cancellationToken);
                 var of = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(sourcePath, cancellationToken)));
                 var attempt = Path.Combine(Path.GetDirectoryName(outputPath)!,
                     Path.GetFileNameWithoutExtension(outputPath) + "-rig-attempt001");
@@ -238,12 +248,178 @@ public sealed class ModelRigApiTests
         Assert.Single(await db.Assets.Where(asset => asset.Kind == "Model").ToArrayAsync());
     }
 
-    /// <summary>The rigged fixture with its skin removed: the same triangles, no skeleton.</summary>
-    private static byte[] Unrigged()
+    private static readonly double[] KneeAt = [0.12, 0.55, 0.01];
+
+    /// <summary>A figure with the bones the compiler names, rigged through the page's own route.</summary>
+    private static async Task<(Guid Plain, Guid Rigged)> RiggedAsync(StudioApiFactory factory, HttpClient client, RigCompiler compiler)
     {
-        var bytes = ModelFixtures.RiggedFigure();
-        var jsonLength = (int)BitConverter.ToUInt32(bytes, 12);
-        var document = JsonNode.Parse(Encoding.UTF8.GetString(bytes, 20, jsonLength))!.AsObject();
+        compiler.Payload = ModelFixtures.CompilerNamed("first");
+        var plain = await ImportModelAsync(client, "courier.glb", Unrigged());
+        var finished = await RunAsync(factory, (await QueueAsync(client, plain.Id)).Id);
+        Assert.Equal(JobState.Completed, finished.State);
+        compiler.Payload = ModelFixtures.CompilerNamed("second");
+        return (plain.Id, finished.OutputAssetId!.Value);
+    }
+
+    [Fact]
+    public async Task AKneePlacedByHandBecomesANewVersionAndTheOldRigStays()
+    {
+        var compiler = new RigCompiler();
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var (plain, rigged) = await RiggedAsync(factory, client, compiler);
+        var detail = await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{rigged}");
+        Assert.Equal((plain, 1, null), (detail!.Repair!.UnriggedAssetId, detail.Repair.UnriggedRevision, detail.Repair.Problem));
+        var knee = Assert.Single(detail.Repair.Joints, joint => joint.Role == "leftLowerLeg");
+        Assert.Equal("left knee", knee.Words);
+
+        // The hips are where they already were, so only the knee is asked for.
+        var hips = detail.Repair.Joints.Single(joint => joint.Role == "hips").Position;
+        using var queued = await client.PostAsJsonAsync($"/api/characters/{rigged}/repair", new { joints = new Dictionary<string, double[]> { ["leftLowerLeg"] = KneeAt, ["hips"] = hips } });
+        Assert.True(queued.IsSuccessStatusCode, await queued.Content.ReadAsStringAsync());
+        var job = (await queued.Content.ReadFromJsonAsync<JobSummary>())!;
+        // Found again on the version it is for, and not started twice.
+        Assert.Equal(job.Id, (await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{rigged}"))!.RigJobId);
+        using (var twice = await client.PostAsJsonAsync($"/api/characters/{rigged}/repair", new { })) Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
+        var finished = await RunAsync(factory, job.Id);
+        Assert.True(finished.State == JobState.Completed, finished.Error);
+
+        var request = compiler.Placed[^1]!.Value;
+        Assert.Equal("reference-asset-compiler.placed-joints.v1", request.GetProperty("schema").GetString());
+        Assert.Equal("gltf_metres_y_up", request.GetProperty("space").GetString());
+        Assert.Equal(["calf_l"], request.GetProperty("moved").EnumerateObject().Select(joint => joint.Name).ToArray());
+        Assert.Equal(KneeAt, request.GetProperty("moved").GetProperty("calf_l").EnumerateArray().Select(value => value.GetDouble()).ToArray());
+        // Every other joint is named where it is, so finding them again cannot shift one.
+        Assert.Equal(17, request.GetProperty("base").EnumerateObject().Count());
+        Assert.Equal(0.47, request.GetProperty("base").GetProperty("calf_l")[1].GetDouble(), 3);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        var (source, before, after) = (await db.Assets.SingleAsync(x => x.Id == plain), await db.Assets.SingleAsync(x => x.Id == rigged), await db.Assets.SingleAsync(x => x.Id == finished.OutputAssetId));
+        // Bound to the exact mesh the compiler is handed, which is the one with no skeleton.
+        Assert.Equal(source.ContentHash.ToLowerInvariant(), request.GetProperty("source_sha256").GetString()!.ToLowerInvariant());
+        Assert.Equal(3, after.RevisionNumber);
+        Assert.False(after.IsCurrentRevision);
+        Assert.Null(after.PreparationAcceptedAt);
+        Assert.Contains("Made after version 2, with joints placed by hand: left knee 8.", after.RevisionPrompt, StringComparison.Ordinal);
+        Assert.False(before.IsArchived);
+        Assert.Equal((2, plain), (before.RevisionNumber, before.ParentAssetId));
+    }
+
+    [Fact]
+    public async Task ARigThatIgnoresThePlacedJointsIsNotKept()
+    {
+        var compiler = new RigCompiler { Ignores = true };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var (_, rigged) = await RiggedAsync(factory, client, compiler);
+        using var queued = await client.PostAsJsonAsync($"/api/characters/{rigged}/repair", new { joints = new Dictionary<string, double[]> { ["leftLowerLeg"] = KneeAt } });
+        var finished = await RunAsync(factory, (await queued.Content.ReadFromJsonAsync<JobSummary>())!.Id);
+        Assert.Equal(JobState.Failed, finished.State);
+        Assert.Contains("left knee 8.3 cm from where it was placed", finished.Error, StringComparison.Ordinal);
+        Assert.Equal(2, (await client.GetFromJsonAsync<CharacterListItem[]>("/api/characters"))!.Length);
+    }
+
+    [Fact]
+    public async Task AnArchivedVersionWithoutASkeletonIsNamedAndItsNotesAreLeftOut()
+    {
+        var compiler = new RigCompiler();
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var (plain, rigged) = await RiggedAsync(factory, client, compiler);
+        using (var said = await client.PostAsJsonAsync($"/api/characters/{plain}/notes", new { body = "The boots are too big." })) Assert.True(said.IsSuccessStatusCode);
+        Assert.Single((await client.GetFromJsonAsync<CharacterNote[]>($"/api/characters/{rigged}/notes"))!);
+        using (var scope = factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<StudioDbContext>().Assets.Where(x => x.Id == plain).ExecuteUpdateAsync(row => row.SetProperty(x => x.IsArchived, true));
+        Assert.Contains("Version 1, the one without a skeleton, is archived.", (await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{rigged}"))!.Repair!.Problem, StringComparison.Ordinal);
+        Assert.Empty((await client.GetFromJsonAsync<CharacterNote[]>($"/api/characters/{rigged}/notes"))!);
+    }
+
+    [Fact]
+    public async Task JointsAreNotCarriedToAVersionOfAnotherShape()
+    {
+        var compiler = new RigCompiler();
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var plain = await ImportModelAsync(client, "block.glb", ModelFixtures.AsymmetricBlock());
+        var other = await ImportModelAsync(client, "figure.glb", ModelFixtures.CompilerNamed("other shape"));
+        using (var stacked = await client.PostAsJsonAsync($"/api/assets/{plain.Id}/revisions", new { assetId = other.Id })) Assert.True(stacked.IsSuccessStatusCode, await stacked.Content.ReadAsStringAsync());
+        using var refused = await client.PostAsJsonAsync($"/api/characters/{other.Id}/repair", new { joints = new Dictionary<string, double[]> { ["leftLowerLeg"] = KneeAt } });
+        Assert.Contains("has a different shape from this one", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Empty(compiler.Calls);
+    }
+
+    [Fact]
+    public async Task ABadRigCanHaveEveryJointFoundAgainByAnOlderCompilerToo()
+    {
+        var compiler = new RigCompiler { Accepts = null };
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var (_, rigged) = await RiggedAsync(factory, client, compiler);
+
+        // This compiler cannot be handed a joint, and is not started to find that out.
+        Assert.False((await client.GetFromJsonAsync<ModelGenerationReadiness>("/api/models/rig/readiness"))!.RigTakesJoints);
+        using (var placed = await client.PostAsJsonAsync($"/api/characters/{rigged}/repair", new { joints = new Dictionary<string, double[]> { ["leftLowerLeg"] = KneeAt } }))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, placed.StatusCode);
+            Assert.Contains("older than placing joints", await placed.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        Assert.Single(compiler.Placed);
+
+        using var queued = await client.PostAsJsonAsync($"/api/characters/{rigged}/repair", new { });
+        Assert.True(queued.IsSuccessStatusCode, await queued.Content.ReadAsStringAsync());
+        var finished = await RunAsync(factory, (await queued.Content.ReadFromJsonAsync<JobSummary>())!.Id);
+        Assert.True(finished.State == JobState.Completed, finished.Error);
+        Assert.Null(compiler.Placed[^1]);
+        using var scope = factory.Services.CreateScope();
+        var made = await scope.ServiceProvider.GetRequiredService<StudioDbContext>().Assets.SingleAsync(x => x.Id == finished.OutputAssetId);
+        Assert.Contains("Made after version 2, with every joint found again from the mesh.", made.RevisionPrompt, StringComparison.Ordinal);
+
+        // The same answer twice is not a new version.
+        using var again = await client.PostAsJsonAsync($"/api/characters/{rigged}/repair", new { });
+        var same = await RunAsync(factory, (await again.Content.ReadFromJsonAsync<JobSummary>())!.Id);
+        Assert.Equal(JobState.Failed, same.State);
+        Assert.Contains("exactly the same as version 3", same.Error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("leftLowerLeg", 0.1, 1.2, 0, "not above the left knee")]
+    [InlineData("leftLowerLeg", 0.1, 9, 0, "outside the character")]
+    [InlineData("leftLowerArm", 0.18, 1.49, 0, "left shoulder is on top of the left elbow")]
+    [InlineData("leftLowerLeg", 0.1, 0.47, 0, "No joint was moved")]
+    [InlineData("leftTail", 0.1, 0.5, 0, "leftTail")]
+    public async Task AJointThatCannotBeThereIsRefusedBeforeAnythingStarts(string role, double x, double y, double z, string says)
+    {
+        var compiler = new RigCompiler();
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var (_, rigged) = await RiggedAsync(factory, client, compiler);
+        double[] at = [x, y, z];
+        using var refused = await client.PostAsJsonAsync($"/api/characters/{rigged}/repair", new { joints = new Dictionary<string, double[]> { [role] = at } });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains(says, await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Single(compiler.Placed);
+    }
+
+    [Fact]
+    public async Task ARigWithNothingToStartFromSaysSo()
+    {
+        var compiler = new RigCompiler();
+        using var factory = Factory(compiler);
+        using var client = factory.CreateClient();
+        var alone = await ImportModelAsync(client, "alone.glb", ModelFixtures.CompilerNamed("alone"));
+        Assert.Contains("no version of this character without a skeleton", (await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{alone.Id}"))!.Repair!.Problem, StringComparison.Ordinal);
+        using var refused = await client.PostAsJsonAsync($"/api/characters/{alone.Id}/repair", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        // Bones under other names can be found again as a whole, but not one at a time.
+        var foreign = await ImportModelAsync(client, "foreign.glb", ModelFixtures.RiggedFigure());
+        Assert.Empty((await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{foreign.Id}"))!.Repair!.Joints);
+        Assert.Empty(compiler.Calls);
+    }
+
+    /// <summary>The rigged fixture with its skin removed: the same triangles, no skeleton.</summary>
+    private static byte[] Unrigged() => ModelFixtures.Rewritten(document =>
+    {
         document.Remove("skins");
         document.Remove("animations");
         foreach (var node in document["nodes"]!.AsArray()) node!.AsObject().Remove("skin");
@@ -254,19 +430,7 @@ public sealed class ModelRigApiTests
                 attributes.Remove("JOINTS_0");
                 attributes.Remove("WEIGHTS_0");
             }
-        var rewritten = Encoding.UTF8.GetBytes(document.ToJsonString());
-        if (rewritten.Length % 4 != 0) rewritten = [.. rewritten, .. Enumerable.Repeat((byte)' ', 4 - rewritten.Length % 4)];
-        var binary = bytes.AsSpan(20 + jsonLength).ToArray();
-        var output = new List<byte>();
-        output.AddRange(BitConverter.GetBytes(0x46546C67u));
-        output.AddRange(BitConverter.GetBytes(2u));
-        output.AddRange(BitConverter.GetBytes((uint)(12 + 8 + rewritten.Length + binary.Length)));
-        output.AddRange(BitConverter.GetBytes((uint)rewritten.Length));
-        output.AddRange(BitConverter.GetBytes(0x4E4F534Au));
-        output.AddRange(rewritten);
-        output.AddRange(binary);
-        return [.. output];
-    }
+    });
 
     private static StudioApiFactory Factory(RigCompiler compiler) =>
         new(Path.Combine(Path.GetTempPath(), "storyboard-studio-tests", Guid.NewGuid().ToString("N")), true,

@@ -11,7 +11,8 @@ namespace StoryboardStudio.Api.Services;
 /// Rig &amp; Animate for an assistant: look at a character, bend it, measure what
 /// happened and keep a motion worth showing. Every answer comes from the service
 /// the page uses. Rigging is not here because it starts compiler work, which is
-/// the artist's to start; a saved motion begins unreviewed and changes no scene.
+/// the artist's to start; joints suggested here wait on the page until the artist
+/// tries them. A saved motion begins unreviewed and changes no scene.
 /// </summary>
 [McpServerToolType]
 public sealed class CharacterMcpTools(CharacterStudio studio)
@@ -83,6 +84,31 @@ public sealed class CharacterMcpTools(CharacterStudio studio)
     {
         var saved = Value(await studio.SaveAsync(await FindAsync(character, cancellationToken), new SaveCharacterMotionRequest(name, script), CharacterStudio.MadeByAssistant, cancellationToken));
         return new { assetId = saved.Id, saved.DisplayName, review = saved.ReviewDecision.ToString(), next = "The artist can open it under this character on the Rig & Animate page." };
+    }
+
+    private const string JointsHelp = "Joints by the roles listed in get_character's repair.joints, each as [x, y, z] in metres in the model's own space, standing at rest. Name only the ones that belong somewhere else.";
+
+    [McpServerTool(ReadOnly = true, Destructive = false, OpenWorld = false), Description("Read what the artist said looks wrong with a character: their words, the part, and the pose or motion, moment and view it was seen in, across all its versions, newest first. Look at the same moment yourself before answering a note. The artist closes notes. Read-only.")]
+    public async Task<IReadOnlyList<CharacterNote>> ListCharacterNotes(
+        [Description("Character asset UUID, or its exact name")] string character,
+        [Description("Also list the ones already dealt with")] bool resolved = false, CancellationToken cancellationToken = default)
+        => [.. Value(await studio.NotesAsync(await FindAsync(character, cancellationToken), cancellationToken)).Where(note => resolved || note.State == "Open")];
+
+    [McpServerTool(ReadOnly = true, Destructive = false, OpenWorld = false), Description("See where joints would go before suggesting them: the character standing, front and left, with its skeleton as it is now beside its skeleton with these joints moved. A knee belongs in the middle of the knee, not of the leg. Nothing is kept. Read-only.")]
+    public async Task<IEnumerable<ContentBlock>> PreviewCharacterJoints(
+        [Description("Character asset UUID, or its exact name")] string character,
+        [Description(JointsHelp)] Dictionary<string, double[]> joints, CancellationToken cancellationToken = default)
+        => [ImageContentBlock.FromBytes(Value(await studio.JointPictureAsync(await FindAsync(character, cancellationToken), joints, cancellationToken)), "image/png")];
+
+    [McpServerTool(ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description("Suggest where joints belong. It is kept as a note on this version of the character, where the artist can try it, change it, and make a new rig from it. It moves nothing and rigs nothing. Preview it first.")]
+    public async Task<object> SuggestCharacterJoints(
+        [Description("Character asset UUID, or its exact name")] string character,
+        [Description(JointsHelp)] Dictionary<string, double[]> joints,
+        [Description("Why, in a sentence or two the artist will read")] string why, CancellationToken cancellationToken = default)
+    {
+        if (joints is not { Count: > 0 }) throw new McpException("Name at least one joint and where it belongs.");
+        var note = Value(await studio.AddNoteAsync(await FindAsync(character, cancellationToken), new CharacterNoteRequest(why, Joints: joints), byAssistant: true, cancellationToken));
+        return new { noteId = note.Id, note.State, next = "The artist can try these joints from the notes on the Rig & Animate page. Nothing has moved." };
     }
 
     private async Task<Guid> FindAsync(string character, CancellationToken cancellationToken)

@@ -868,7 +868,9 @@ public sealed record ModelGenerationReadiness(
     ModelDetailChoice[]? Details = null, BlenderInstallSummary? BlenderInstall = null,
     bool RemeshDecidesBudget = false, bool PreparationKeepsPaint = false,
     ModelSectionsOffer? PaintSections = null, ModelEngineChoice[]? Engines = null,
-    bool PixalGeometryChecks = false, bool PixalSolidExport = false, bool PixalMounts = false);
+    bool PixalGeometryChecks = false, bool PixalSolidExport = false, bool PixalMounts = false,
+    // True when this compiler builds a rig on joints a person placed.
+    bool RigTakesJoints = false);
 
 /// <summary>
 /// A way of making the shape that this compiler can run: "hunyuan3d" or

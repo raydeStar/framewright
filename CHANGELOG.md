@@ -13,6 +13,16 @@
 - **Assistants can animate too.** Connected over MCP, one can pose a character,
   look at it from several sides, measure sliding feet and stretched skin, and
   save a motion for you to review.
+- **Fix a rig by hand.** Drag a knee, a hip or any other main joint to where it
+  belongs and make a new rig from it. The old rig stays until you accept the new
+  one. This needs a Reference Asset Compiler that takes placed joints.
+- **Find every joint again.** A character that already has a bad skeleton can be
+  rigged afresh from the version without one.
+- **Something's wrong.** Write down what looks off, and the note keeps the pose,
+  the moment and the side you saw it from. An assistant reads the same notes and
+  can answer with joints for you to try.
+- **The rig check notices misplaced hips.** Hip joints built partway down the
+  thigh, which look like a second knee, are now called out.
 
 ### Easier to start with
 - **Empty screens say what to do next.** A shot with no picture offers to

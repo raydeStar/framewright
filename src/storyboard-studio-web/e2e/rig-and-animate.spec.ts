@@ -4,12 +4,18 @@ import { fileURLToPath } from 'node:url'
 
 const figure = fileURLToPath(new URL('../../../fixtures/glb/rigged-figure.glb', import.meta.url))
 
-/** The figure as a file of its own for this run, with its skeleton or without. */
-function character(name: string, skeleton: boolean) {
+const COMPILER_NAMES: Record<string, string> = {
+  Hips: 'pelvis', Spine: 'spine_01', Chest: 'spine_05', Neck: 'neck_01', Head: 'head',
+  ...Object.fromEntries([['Left', 'l'], ['Right', 'r']].flatMap(([side, end]) => Object.entries({ UpperArm: 'upperarm', LowerArm: 'lowerarm', Hand: 'hand', UpperLeg: 'thigh', LowerLeg: 'calf', Foot: 'foot' }).map(([part, bone]) => [`${side}${part}`, `${bone}_${end}`]))),
+}
+
+/** The figure as a file of its own for this run, with its skeleton or without, or with it under the names the compiler gives. */
+function character(name: string, skeleton: boolean | 'compiler') {
   const bytes = readFileSync(figure)
   const jsonLength = bytes.readUInt32LE(12)
   const document = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8'))
   document.scenes[0].name = name
+  if (skeleton === 'compiler') for (const node of document.nodes) node.name = COMPILER_NAMES[node.name] ?? node.name
   if (!skeleton) {
     delete document.skins
     for (const node of document.nodes) delete node.skin
@@ -27,7 +33,7 @@ function character(name: string, skeleton: boolean) {
   return Buffer.concat([header, json, binary])
 }
 
-async function add(page: Page, name: string, skeleton = true) {
+async function add(page: Page, name: string, skeleton: boolean | 'compiler' = true) {
   const answer = await page.request.post('/api/assets/models', {
     headers: { 'X-Storyboard-Studio': '1' },
     multipart: { file: { name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: character(name, skeleton) } },
@@ -219,5 +225,177 @@ test('Back and Forward move between characters, and an assistant\'s motion appea
   })
   expect(call.ok(), await call.text()).toBe(true)
   await expect(page.getByTestId('saved-motion').filter({ hasText: `Nod for ${two}` })).toContainText('Made by the assistant', { timeout: 12_000 })
+  clean()
+})
+
+/** A rigged version and the version it was rigged from, as the compiler leaves them. */
+async function rigged(page: Page, name: string) {
+  const [plain, made] = [await add(page, name, false), await add(page, `${name} rigged`, 'compiler')]
+  const stacked = await page.request.post(`/api/assets/${plain}/revisions`, { headers: { 'X-Storyboard-Studio': '1' }, data: { assetId: made } })
+  expect(stacked.ok(), await stacked.text()).toBe(true)
+  return { plain, made }
+}
+
+test('a joint in the wrong place is dragged to where it belongs, and the rig made from it waits beside the old one', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  const clean = watchErrors(page)
+  const name = `courier-${testInfo.project.name}`
+  const { made } = await rigged(page, name)
+  await page.goto(`/animate/${made}`)
+  await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+  await page.getByTestId('pose-squat').click()
+  await page.getByTestId('joints-fix').click()
+  await expect(page.getByTestId('joint-fixer')).toBeVisible()
+  await page.getByRole('button', { name: 'Front', exact: true }).click()
+  await expect(page.getByTestId('joints-rig')).toBeDisabled()
+  // It stands at rest while its joints are placed, whatever it was doing before.
+  await expect.poll(async () => (await place(page, 'leftLowerLeg'))[1]).toBeCloseTo(0.47, 2)
+  const [left, right, hip] = [await place(page, 'leftLowerLeg'), await place(page, 'rightLowerLeg'), await place(page, 'leftUpperLeg')]
+
+  // Dragged up, the other knee goes with it and nothing else does.
+  const grip = (await page.getByTestId('grip-leftLowerLeg').boundingBox())!
+  await page.waitForTimeout(400)
+  await page.mouse.move(grip.x + 22, grip.y + 22)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + 22, grip.y + 10, { steps: 4 })
+  await page.mouse.move(grip.x + 22, grip.y - 8, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await place(page, 'leftLowerLeg'))[1]).toBeGreaterThan(left[1] + 0.03)
+  const raised = await place(page, 'leftLowerLeg')
+  expect((await place(page, 'rightLowerLeg'))[1] - right[1]).toBeCloseTo(raised[1] - left[1], 2)
+  expect(await place(page, 'leftUpperLeg')).toEqual(hip)
+  // Let go of, it is inside the leg and not on its skin.
+  expect(Math.abs(raised[2])).toBeLessThan(0.05)
+  await expect(page.getByTestId('joint-choice')).toHaveValue('leftLowerLeg')
+  await expect(page.getByTestId('joint-moved')).toContainText('from where it was')
+  await page.screenshot({ path: testInfo.outputPath('joints.png') })
+
+  // One drag is one step back, and the keyboard places a joint too.
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(left)
+  await page.getByRole('button', { name: 'Redo' }).click()
+  await page.getByTestId('grip-leftLowerLeg').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(async () => (await place(page, 'leftLowerLeg'))[1]).toBeGreaterThan(raised[1] + 0.005)
+  const wanted = await place(page, 'leftLowerLeg')
+
+  // Left and come back to, the joints are where they were put.
+  await page.reload()
+  await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+  await page.getByTestId('joints-fix').click()
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(wanted)
+  await page.getByTestId('joints-rig').click()
+
+  // The rig finishes while something else is being done, and takes none of it away.
+  await page.getByTestId('joints-close').click()
+  await page.getByTestId('note-write').click()
+  await page.getByTestId('note-body').fill('Half a thought')
+  await expect(page.getByTestId('rig-made')).toBeVisible({ timeout: 45_000 })
+  await expect(page.getByTestId('note-body')).toHaveValue('Half a thought')
+  await expect(page.getByTestId('animate-version').locator('option')).toHaveCount(3)
+
+  // The new version waits for a verdict; the old one is still there, unchanged.
+  await page.getByRole('button', { name: 'Open the new version' }).click()
+  await expect(page.getByTestId('rig-decision')).toBeVisible()
+  const next = page.url().split('/').at(-1)!
+  expect(next).not.toBe(made)
+  const versions = await (await page.request.get(`/api/assets/${next}/revisions`)).json() as { id: string; revisionPrompt?: string }[]
+  expect(versions.map(version => version.id)).toEqual(expect.arrayContaining([made, next]))
+  expect(JSON.stringify(versions)).toContain('joints placed by hand: left knee')
+  await page.getByTestId('pose-squat').click()
+  await page.getByRole('button', { name: 'At rest' }).click()
+  await expect.poll(async () => Math.abs((await place(page, 'leftFoot'))[1] - 0.07)).toBeLessThan(0.02)
+
+  // The first placements are still there for a second try.
+  await page.getByTestId('animate-version').selectOption(made)
+  await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+  await page.getByTestId('joints-fix').click()
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(wanted)
+  await page.getByRole('button', { name: 'Put both back' }).click()
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(left)
+  await expect.poll(async () => place(page, 'rightLowerLeg')).toEqual(right)
+  clean()
+})
+
+test('something wrong is written down where it is seen, found again there, and answered by an assistant with joints to try', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  const clean = watchErrors(page)
+  const name = `kangaroo-${testInfo.project.name}`
+  const { plain, made } = await rigged(page, name)
+  await page.goto(`/animate/${made}`)
+  await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+  await page.getByTestId('motion-walk').click()
+  await expect(page.getByTestId('character-play')).toHaveText('Pause')
+  await page.getByRole('button', { name: 'Left', exact: true }).click()
+  await page.getByTestId('character-play').click()
+  await page.getByTestId('character-time').fill('0.5')
+  const seen = await place(page, 'leftFoot')
+  await page.getByTestId('note-write').click()
+  await expect(page.getByTestId('note-writer')).toContainText('Walk')
+  await page.getByTestId('note-body').fill('It bends as if it had a second knee.')
+  await page.getByTestId('note-part').selectOption('leftUpperLeg')
+  await page.getByTestId('note-save').click()
+  const note = page.getByTestId('character-note').filter({ hasText: 'second knee' })
+  await expect(note).toContainText('left hip')
+
+  // Said while it plays, it stops there, and that is the moment kept.
+  await page.getByTestId('motion-wave').click()
+  await expect.poll(async () => Number(await stage(page).getAttribute('data-time'))).toBeGreaterThan(0.6)
+  await page.getByTestId('note-write').click()
+  await expect(page.getByTestId('character-play')).toHaveText('Play')
+  const stopped = Number(await stage(page).getAttribute('data-time'))
+  expect(stopped).toBeGreaterThan(0.6)
+  await page.getByTestId('note-body').fill('This hand is stiff.')
+  await page.getByTestId('note-save').click()
+  await expect(page.getByTestId('character-note').filter({ hasText: 'stiff' })).toBeVisible()
+  const kept = await (await page.request.get(`/api/characters/${made}/notes`)).json() as { body: string; context: { time: number } }[]
+  expect(kept.find(entry => entry.body.includes('stiff'))!.context.time).toBeCloseTo(stopped, 2)
+
+  // A motion left half made there is only let go of when the artist says so, and then it is.
+  await page.getByTestId('motion-new').click()
+  await page.getByTestId('motion-name').fill('Never saved')
+  page.once('dialog', dialog => void dialog.accept())
+
+  // Found again from another version of the character, at the same moment of the same motion.
+  await page.goto(`/animate/${plain}`)
+  await expect(note).toContainText('Version 2')
+  await note.getByTestId('note-show').click()
+  await expect(page).toHaveURL(new RegExp(`${made}$`))
+  await expect(stage(page)).toHaveAttribute('data-state', 'ready')
+  await expect.poll(async () => Number(await stage(page).getAttribute('data-time'))).toBeCloseTo(0.5, 2)
+  await expect.poll(async () => place(page, 'leftFoot')).toEqual(seen)
+  await expect(page.getByTestId('motion-editor')).toHaveCount(0)
+
+  // The assistant's answer turns up by itself, and trying it changes only what is on screen.
+  const call = await page.request.post('/mcp', {
+    headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+    data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'suggest_character_joints', arguments: { character: made, joints: { leftLowerLeg: [0.12, 0.56, 0.02] }, why: 'The knee sits in the shin.' } } },
+  })
+  expect(call.ok(), await call.text()).toBe(true)
+  const idea = page.getByTestId('character-note').filter({ hasText: 'sits in the shin' })
+  await expect(idea).toContainText('From the assistant', { timeout: 12_000 })
+  // The artist has placed a joint of their own; the suggestion comes on top of it, and Undo gives theirs back.
+  await page.getByTestId('joints-fix').click()
+  await page.getByTestId('joint-both').uncheck()
+  await page.getByTestId('grip-rightLowerLeg').focus()
+  await page.keyboard.press('ArrowUp')
+  const [before, mine] = [await place(page, 'leftLowerLeg'), await place(page, 'rightLowerLeg')]
+  await page.getByTestId('joints-close').click()
+  await idea.getByRole('button', { name: 'Try this joint' }).click()
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual([0.12, 0.56, 0.02])
+  expect(await place(page, 'rightLowerLeg')).toEqual(mine)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(async () => place(page, 'leftLowerLeg')).toEqual(before)
+  expect(await place(page, 'rightLowerLeg')).toEqual(mine)
+  await page.getByRole('button', { name: 'Redo' }).click()
+  await expect(page.getByTestId('joints-rig')).toBeEnabled()
+  await expect(page.getByTestId('joint-choice')).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('suggested.png') })
+  await page.getByTestId('joints-close').click()
+
+  await note.getByTestId('note-done').click()
+  await expect(note).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show 1 dealt with' }).click()
+  await expect(note).toHaveCount(1)
   clean()
 })

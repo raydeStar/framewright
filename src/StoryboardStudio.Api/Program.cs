@@ -1481,6 +1481,22 @@ app.MapPost("/api/characters/{assetId:guid}/picture", async Task<IResult> (
     var picture = await characters.PictureAsync(assetId, request, cancellationToken);
     return picture.Kind == RepositoryResultKind.Ok ? Results.Bytes(picture.Value!, "image/png") : ToHttpResult(picture);
 });
+// Rigging again starts compiler work, so it is asked for here by the artist and is not among the MCP tools.
+app.MapPost("/api/characters/{assetId:guid}/repair", async Task<IResult> (
+    Guid assetId, RepairCharacterRequest? request, CharacterStudio characters, ModelGenerationService models, GenerationJobSignal queue, CancellationToken cancellationToken) =>
+{
+    var plan = await characters.PlanRepairAsync(assetId, request, cancellationToken);
+    if (plan is not { Kind: RepositoryResultKind.Ok, Value: { } repair }) return ToHttpResult(plan);
+    var queued = await models.EnqueueRigAsync(new CreateModelRigRequest(repair.UnriggedAssetId, null), cancellationToken, repair);
+    if (queued is { Kind: RepositoryResultKind.Ok, Value: { } job }) await queue.QueueAsync(job.Id, cancellationToken);
+    return ToHttpResult(queued);
+});
+app.MapGet("/api/characters/{assetId:guid}/notes", async Task<IResult> (
+    Guid assetId, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.NotesAsync(assetId, cancellationToken)));
+app.MapPost("/api/characters/{assetId:guid}/notes", async Task<IResult> (
+    Guid assetId, CharacterNoteRequest request, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.AddNoteAsync(assetId, request, byAssistant: false, cancellationToken)));
 app.MapPost("/api/characters/{assetId:guid}/motions", async Task<IResult> (
     Guid assetId, SaveCharacterMotionRequest request, CharacterStudio characters, CancellationToken cancellationToken)
     => ToHttpResult(await characters.SaveAsync(assetId, request, CharacterStudio.MadeHere, cancellationToken)));

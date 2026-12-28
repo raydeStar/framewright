@@ -85,7 +85,47 @@ public sealed record CharacterDetail(
     // Pairs of nodes, a joint and the one it hangs from, that make up the body.
     int[][] Lines,
     // A rig being made from this model right now.
-    Guid? RigJobId = null);
+    Guid? RigJobId = null,
+    // How this rig can be put right, when it can.
+    CharacterRepair? Repair = null);
+
+/// <summary>
+/// A joint a person may put where it belongs. <c>Words</c> is what they would
+/// call it. <c>Followers</c> are the joints of the back or neck carried along
+/// between it and the next one, each with its share of the way moved.
+/// </summary>
+public sealed record CharacterPlacedJoint(string Role, string Words, int Node, double[] Position, CharacterFollower[] Followers);
+public sealed record CharacterFollower(int Node, double[] Position, double Share);
+
+/// <summary>
+/// Making a rig again. It always starts from the version without a skeleton, so
+/// with none there is nothing to start from and <c>Problem</c> says so.
+/// <c>Joints</c> is empty when this skeleton is not one the compiler builds:
+/// then every joint can be found again, but not one of them moved.
+/// </summary>
+public sealed record CharacterRepair(Guid? UnriggedAssetId, int? UnriggedRevision, string? Problem, CharacterPlacedJoint[] Joints);
+
+/// <summary>Rig a character again, with the joints named by role where a person put them, or with none to have them all found again.</summary>
+public sealed record RepairCharacterRequest(IReadOnlyDictionary<string, double[]>? Joints = null);
+
+/// <summary>
+/// What someone saw wrong with a character, or a suggestion from an assistant.
+/// It keeps the pose or motion, the moment and the side it was seen from, so
+/// whoever reads it sees the same thing. <c>Joints</c> is a suggestion of where
+/// joints belong; a person tries it and decides.
+/// </summary>
+public sealed record CharacterNoteRequest(
+    string Body, string? Part = null, CharacterMotionSource? Source = null, double? Time = null,
+    double? ViewYaw = null, double? ViewPitch = null, IReadOnlyDictionary<string, double[]>? Joints = null);
+
+/// <summary>The part of a character note kept beside its words.</summary>
+public sealed record CharacterNoteContext(
+    string? Part = null, CharacterMotionSource? Source = null, double? Time = null, bool ByAssistant = false,
+    IReadOnlyDictionary<string, double[]>? Joints = null);
+
+public sealed record CharacterNote(
+    Guid Id, Guid AssetId, int RevisionNumber, string Body, string State, DateTimeOffset CreatedAt,
+    double? ViewYaw, double? ViewPitch, CharacterNoteContext Context);
 
 /// <summary>Local transforms for one node of the file, by its index there: a turn per frame, and a place per frame when it moves.</summary>
 public sealed record CharacterNodeTrack(int Node, string Bone, double[] Rotations, double[]? Translations, double[]? Scales = null);

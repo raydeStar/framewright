@@ -443,6 +443,12 @@ public sealed class AssetReviewNoteRecord
     public double? TimeSeconds { get; set; }
     public double? ViewYaw { get; set; }
     public double? ViewPitch { get; set; }
+
+    /// <summary>
+    /// What a note about a character also keeps, as JSON: the part, the pose or
+    /// motion and the moment it was seen in, and joints an assistant suggested.
+    /// </summary>
+    public string? Context { get; set; }
 }
 
 public sealed class ShotRevisionProposalRecord

@@ -1,16 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
-import { AmbientLight, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, GridHelper, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, PerspectiveCamera, Plane, PMREMGenerator, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, type Material, type Object3D, type Quaternion } from 'three'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { AmbientLight, Box3, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, GridHelper, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Plane, PMREMGenerator, Raycaster, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, type Material, type Object3D, type Quaternion } from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { Pause, Play, SkipBack } from 'lucide-react'
 import { PART_WORDS, sampleTrack, seconds } from '../characterMotion'
 import { watchGraphicsReset, type GraphicsState } from '../graphicsReset'
-import type { CharacterDetail, CharacterMotionFrames, CharacterNodeTrack, CharacterPart, Triple } from '../types'
+import { middleOf, nodePlaces, type Places } from '../jointEdits'
+import type { CharacterDetail, CharacterMotionFrames, CharacterNodeTrack, CharacterPart, CharacterPlacedJoint, Triple } from '../types'
 import GraphicsResetNotice from './GraphicsResetNotice'
 import { sharpenTextures } from './textureQuality'
 
 export type StageView = 'front' | 'left' | 'right' | 'back' | 'three-quarter' | 'top'
+/** A side to look from, a direction someone looked from before, or a joint to look at closely. */
+export type StageLook = { from: StageView } | { yaw: number; pitch: number } | { near: string }
+
+/** Joints being put where they belong. The character stands at rest while they are. */
+export interface JointFixing {
+  joints: CharacterPlacedJoint[]
+  places: Places
+  selected?: string
+  /** Let go of, a joint moves to the middle of the limb along the line of sight. */
+  centred: boolean
+  onPick: (role: string) => void
+  /** Settled once the drag is over. */
+  onMove: (role: string, to: Triple, settled: boolean) => void
+}
 
 interface Props {
   character: CharacterDetail
@@ -22,8 +37,14 @@ interface Props {
   editing: boolean
   clay: boolean
   bones: boolean
-  /** Look from a side; a new object each time it is asked. */
-  view: { from: StageView }
+  /** Joints can be dragged instead. */
+  fixing?: JointFixing
+  /** Where to look from; a new object each time it is asked. */
+  view: StageLook
+  /** Kept at where the character is being looked at from. */
+  orbit?: RefObject<{ yaw: number; pitch: number }>
+  /** Kept at the moment that is on screen, playing or not. */
+  moment?: RefObject<number>
   /** Go to a moment, playing or paused; a new object each time it is asked. */
   go: { time: number; play: boolean }
   /** Moments that have a key pose, marked under the scrubber. */
@@ -36,9 +57,11 @@ interface Props {
 }
 
 interface Surface {
-  draw: () => void; pose: () => void; play: (on: boolean) => void; seek: (time: number) => void; look: (from: StageView) => void; dress: () => void
-  grab: (part: CharacterPart, x: number, y: number) => ((x: number, y: number) => Triple | undefined) | undefined
-  nudge: (part: CharacterPart, right: number, up: number, near: number) => Triple | undefined
+  draw: () => void; pose: () => void; play: (on: boolean) => void; seek: (time: number) => void; look: (at: StageLook) => void; dress: () => void
+  grab: (node: number, x: number, y: number) => ((x: number, y: number) => Triple | undefined) | undefined
+  nudge: (node: number, right: number, up: number, near: number) => Triple | undefined
+  /** The same point on screen, moved to the middle of whatever is there. */
+  centre: (place: Triple) => Triple
 }
 
 /**
@@ -49,9 +72,9 @@ interface Surface {
  * and what a scene will play. The model's file is never changed.
  */
 export default function CharacterStage(props: Props) {
-  const { character, motion, still, editing, clay, bones, view, go, keys, onRest, onPlay, onDrag } = props
+  const { character, motion, still, editing, clay, bones, fixing, view, orbit, moment, go, keys, onRest, onPlay, onDrag } = props
   const host = useRef<HTMLDivElement>(null)
-  const grips = useRef(new Map<CharacterPart, HTMLButtonElement>())
+  const grips = useRef(new Map<string, HTMLButtonElement>())
   const surface = useRef<Surface | undefined>(undefined)
   const [state, setState] = useState<'loading' | 'ready' | 'failed' | 'unsupported'>('loading')
   const [graphics, setGraphics] = useState<GraphicsState>('live')
@@ -60,8 +83,11 @@ export default function CharacterStage(props: Props) {
   const [time, setTime] = useState(0)
   const [speed, setSpeed] = useState(1)
   // The surface reads these as it draws; changing one must not rebuild it.
-  const now = useRef({ motion, still, clay, bones, speed, time: 0, playing: false, onRest })
-  now.current = { ...now.current, motion, still, clay, bones, speed, onRest }
+  const now = useRef({ motion, still, clay, bones, speed, time: 0, playing: false, onRest, fixing, view, orbit, moment, places: new Map<number, Triple>() })
+  const joints = fixing?.joints
+  const jointPlaces = fixing?.places
+  const places = useMemo(() => joints && jointPlaces ? nodePlaces(joints, jointPlaces) : new Map<number, Triple>(), [joints, jointPlaces])
+  now.current = { ...now.current, motion, still, clay, bones, speed, onRest, fixing, view, orbit, moment, places }
 
   const { contentUrl, handles, lines, forward } = character
   useEffect(() => {
@@ -103,15 +129,22 @@ export default function CharacterStage(props: Props) {
     scene.add(skeleton)
     const point = new Vector3()
 
+    // Where a node is drawn: where its joint was put, or where the file and the pose have it.
+    const locate = (node: number, into: Vector3) => {
+      const put = now.current.places.get(node)
+      if (put) return into.set(...put)
+      return nodes.get(node)?.getWorldPosition(into)
+    }
     const draw = () => {
       if (disposed) return
+      const { fixing, orbit } = now.current
       scene.updateMatrixWorld()
-      skeleton.visible = now.current.bones
+      skeleton.visible = now.current.bones || Boolean(fixing)
       if (skeleton.visible) {
         const places = lineGeometry.getAttribute('position') as BufferAttribute
         lines.forEach(([node, parent], index) => {
           for (const [end, id] of [node, parent].entries()) {
-            nodes.get(id)?.getWorldPosition(point)
+            locate(id, point)
             places.setXYZ(index * 2 + end, point.x, point.y, point.z)
           }
         })
@@ -121,11 +154,13 @@ export default function CharacterStage(props: Props) {
       // How much of the view's height the standing character fills, for anything checking that it is in frame.
       container.dataset.fills = (height / (2 * camera.position.distanceTo(controls.target) * Math.tan(camera.fov * Math.PI / 360))).toFixed(2)
       // Grips are ordinary buttons laid over the picture, so a finger, a pen and a keyboard can all reach them.
-      for (const { part, node } of handles) {
+      if (orbit) {
+        const from = point.copy(camera.position).sub(controls.target).normalize()
+        orbit.current = { yaw: Math.atan2(from.x, from.z), pitch: Math.asin(Math.min(1, Math.max(-1, from.y))) }
+      }
+      for (const { part, node } of fixing ? fixing.joints.map(joint => ({ part: joint.role, node: joint.node })) : handles) {
         const grip = grips.current.get(part)
-        const object = nodes.get(node)
-        if (!object) continue
-        object.getWorldPosition(point)
+        if (!locate(node, point)) continue
         container.dataset[part] = point.toArray().map(value => value.toFixed(3)).join(',')
         if (!grip) continue
         point.project(camera)
@@ -145,8 +180,10 @@ export default function CharacterStage(props: Props) {
       }
     }
     const pose = () => {
-      const { motion, still, playing, time } = now.current
-      if (still && !playing) lay(still, 1, 30, 0)
+      const { motion, still, playing, time, fixing, moment } = now.current
+      if (moment) moment.current = time
+      if (fixing) lay([], 1, 30, 0)
+      else if (still && !playing) lay(still, 1, 30, 0)
       else if (motion) lay(motion.tracks, motion.frameCount, motion.framesPerSecond, time)
       else lay([], 1, 30, 0)
       container.dataset.time = time.toFixed(3)
@@ -187,13 +224,25 @@ export default function CharacterStage(props: Props) {
     controls.addEventListener('change', draw)
     let floor = 0
     const middle = new Vector3()
-    const look = (from: StageView) => {
+    const look = (at: StageLook) => {
+      const half = Math.tan(camera.fov * Math.PI / 360)
+      if ('near' in at) {
+        // From the side it is seen from now, close enough to fill the view with a knee.
+        const node = now.current.fixing?.joints.find(joint => joint.role === at.near)?.node
+        const place = node === undefined ? undefined : locate(node, new Vector3())
+        if (!place) return
+        const from = camera.position.clone().sub(controls.target).normalize()
+        controls.target.copy(place)
+        camera.position.copy(place).addScaledVector(from, height * 0.2 / half)
+        controls.update()
+        draw()
+        return
+      }
       const ahead = new Vector3(...forward).setY(0).normalize()
       const left = new Vector3(0, 1, 0).cross(ahead)
-      const towards = { front: ahead, back: ahead.clone().negate(), left, right: left.clone().negate(),
+      const towards = 'yaw' in at ? new Vector3(Math.cos(at.pitch) * Math.sin(at.yaw), Math.sin(at.pitch), Math.cos(at.pitch) * Math.cos(at.yaw)) : { front: ahead, back: ahead.clone().negate(), left, right: left.clone().negate(),
         top: new Vector3(0, 1, 0).addScaledVector(ahead, 0.001),
-        'three-quarter': ahead.clone().addScaledVector(left, 0.7).setY(0.25) }[from].normalize()
-      const half = Math.tan(camera.fov * Math.PI / 360)
+        'three-quarter': ahead.clone().addScaledVector(left, 0.7).setY(0.25) }[at.from].normalize()
       const distance = height * 0.62 / half * Math.max(1, 1.05 / camera.aspect)
       controls.target.set(middle.x, floor + height * 0.5, middle.z)
       camera.position.copy(controls.target).addScaledVector(towards, distance)
@@ -222,23 +271,48 @@ export default function CharacterStage(props: Props) {
       ray.setFromCamera(new Vector2((x - box.left) / box.width * 2 - 1, 1 - (y - box.top) / box.height * 2), camera)
       return ray.ray.intersectPlane(plane, new Vector3()) ?? undefined
     }
-    const placeOf = (part: CharacterPart) => {
-      const object = nodes.get(handles.find(handle => handle.part === part)?.node ?? -1)
-      return object?.getWorldPosition(new Vector3())
-    }
-    const grab: Surface['grab'] = (part, x, y) => {
-      const start = placeOf(part)
+    const placeOf = (node: number) => locate(node, new Vector3())
+    const grab: Surface['grab'] = (node, x, y) => {
+      const start = placeOf(node)
       if (!start) return
       const plane = new Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new Vector3()), start)
       const offset = under(x, y, plane)?.sub(start) ?? new Vector3()
       return (toX, toY) => under(toX, toY, plane)?.sub(offset).toArray()
     }
-    const nudge: Surface['nudge'] = (part, right, up, near) => placeOf(part)
+    const nudge: Surface['nudge'] = (node, right, up, near) => placeOf(node)
       ?.addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 0), right * height)
       .addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 1), up * height)
       .addScaledVector(new Vector3().setFromMatrixColumn(camera.matrixWorld, 2), near * height).toArray()
 
-    surface.current = { draw, pose, play, seek, look, dress, grab, nudge }
+    // The standing surface with both of its sides, made the first time a joint is let go of.
+    let solid: Mesh | undefined
+    const standing = () => {
+      if (solid) return solid
+      scene.updateMatrixWorld()
+      const triangles: number[] = []
+      for (const { mesh } of dressed) {
+        const index = mesh.geometry.index
+        const count = index ? index.count : mesh.geometry.getAttribute('position').count
+        for (let at = 0; at < count; at++) {
+          mesh.getVertexPosition(index ? index.getX(at) : at, point).applyMatrix4(mesh.matrixWorld)
+          triangles.push(point.x, point.y, point.z)
+        }
+      }
+      const geometry = new BufferGeometry()
+      geometry.setAttribute('position', new BufferAttribute(new Float32Array(triangles), 3))
+      solid = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }))
+      return solid
+    }
+    const centre: Surface['centre'] = place => {
+      const to = new Vector3(...place)
+      const along = to.clone().sub(camera.position).normalize()
+      ray.set(camera.position, along)
+      const hits = ray.intersectObject(standing(), false).map(hit => ({ distance: hit.distance, entering: hit.face!.normal.dot(along) < 0 }))
+      const middle = middleOf(hits, to.distanceTo(camera.position), height)
+      return middle === undefined ? place : camera.position.clone().addScaledVector(along, middle).toArray()
+    }
+
+    surface.current = { draw, pose, play, seek, look, dress, grab, nudge, centre }
     const unwatch = watchGraphicsReset(renderer.domElement, {
       lost: () => { if (!disposed) setGraphics('lost') },
       stalled: () => { if (!disposed) setGraphics('stalled') },
@@ -247,7 +321,7 @@ export default function CharacterStage(props: Props) {
 
     let loaded: Object3D | undefined
     new GLTFLoader().load(contentUrl, gltf => {
-      if (disposed) { release(gltf.scene); return }
+      if (disposed) { dispose(gltf.scene); return }
       loaded = gltf.scene
       loaded.traverse(object => {
         // The service names nodes by their place in the file; three.js renames them.
@@ -272,7 +346,7 @@ export default function CharacterStage(props: Props) {
       grid.position.y = floor
       grid.scale.setScalar(height)
       sharpenTextures(loaded, renderer)
-      dress(); resize(); look('three-quarter'); pose()
+      dress(); resize(); look({ from: 'three-quarter' }); look(now.current.view); pose()
       setState('ready')
       void renderer.compileAsync(scene, camera).then(() => { if (!disposed) draw() })
     }, undefined, () => { if (!disposed) setState('failed') })
@@ -284,7 +358,8 @@ export default function CharacterStage(props: Props) {
       unwatch()
       controls.dispose()
       for (const { plain } of dressed) plain.dispose()
-      if (loaded) release(loaded)
+      if (loaded) dispose(loaded)
+      if (solid) dispose(solid)
       lineGeometry.dispose()
       ;(skeleton.material as Material).dispose()
       grid.dispose()
@@ -303,14 +378,34 @@ export default function CharacterStage(props: Props) {
   }, [motion, still, duration])
   useEffect(() => { surface.current?.dress() }, [clay])
   useEffect(() => { surface.current?.draw() }, [bones, editing])
-  useEffect(() => { surface.current?.look(view.from) }, [view])
+  const isFixing = Boolean(fixing)
+  useEffect(() => { surface.current?.pose() }, [isFixing, places])
+  useEffect(() => { surface.current?.look(view) }, [view])
   // Asked for once, with the motion already in hand. A motion worked out again while it is being changed keeps its time.
   useEffect(() => {
     surface.current?.seek(go.time)
     if (go.play) surface.current?.play(true)
   }, [go])
 
-  const holding = useRef<((x: number, y: number) => Triple | undefined) | undefined>(undefined)
+  const holding = useRef<{ id: string; to: (x: number, y: number) => Triple | undefined; last?: Triple } | undefined>(undefined)
+  const held = fixing ? fixing.joints.map(joint => ({ id: joint.role, node: joint.node, label: joint.words[0].toUpperCase() + joint.words.slice(1) }))
+    : editing ? handles.map(({ part, node }) => ({ id: part as string, node, label: PART_WORDS[part] })) : []
+  // Joints sit closer together than a finger is wide, so the one nearest the finger is the one meant.
+  const nearest = (id: string, x: number, y: number) => {
+    let [best, least] = [id, Infinity]
+    if (fixing) for (const [other, button] of grips.current) {
+      const box = button.getBoundingClientRect()
+      const away = Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2)
+      if (away < least) [best, least] = [other, away]
+    }
+    return best
+  }
+  const move = (id: string, to: Triple, settled: boolean) => { if (fixing) fixing.onMove(id, to, settled); else onDrag(id as CharacterPart, to) }
+  const release = () => {
+    const was = holding.current
+    holding.current = undefined
+    if (fixing && was?.last) fixing.onMove(was.id, fixing.centred ? surface.current?.centre(was.last) ?? was.last : was.last, true)
+  }
   const togglePlay = () => {
     if (playing) { surface.current?.seek(now.current.time); onRest(now.current.time) }
     else { onPlay(); surface.current?.play(true) }
@@ -321,25 +416,32 @@ export default function CharacterStage(props: Props) {
       {state !== 'ready' && <p className="animate-stage-note" role="status">{state === 'loading' ? 'Loading the character…'
         : state === 'unsupported' ? 'This browser cannot open a 3D view. The checks and pictures still work.'
         : 'This character could not be opened in the 3D view. Its file is unchanged.'}</p>}
-      {editing && !playing && state === 'ready' && handles.map(({ part }) => <button key={part} type="button" className={`animate-grip ${part}`} data-testid={`grip-${part}`}
-        ref={element => { if (element) grips.current.set(part, element); else grips.current.delete(part) }}
-        aria-label={`${PART_WORDS[part]}. Drag, or use the arrow keys; Page Up and Page Down move it nearer and further.`} title={PART_WORDS[part]}
+      {!playing && state === 'ready' && held.map(({ id, node, label }) => <button key={id} type="button" className={`animate-grip ${fixing ? 'joint' : ''} ${id}`} data-testid={`grip-${id}`} aria-pressed={fixing ? fixing.selected === id : undefined}
+        ref={element => { if (element) grips.current.set(id, element); else grips.current.delete(id) }}
+        aria-label={`${label}. Drag, or use the arrow keys; Page Up and Page Down move it nearer and further.`} title={label} onFocus={() => fixing?.onPick(id)}
         onPointerDown={event => {
           if (event.button !== 0) return
           event.preventDefault()
-          event.currentTarget.focus()
           event.currentTarget.setPointerCapture(event.pointerId)
-          holding.current = surface.current?.grab(part, event.clientX, event.clientY)
+          const meant = nearest(id, event.clientX, event.clientY)
+          grips.current.get(meant)?.focus()
+          const to = surface.current?.grab(held.find(entry => entry.id === meant)!.node, event.clientX, event.clientY)
+          holding.current = to && { id: meant, to }
         }}
-        onPointerMove={event => { const to = holding.current?.(event.clientX, event.clientY); if (to) onDrag(part, to) }}
-        onPointerUp={() => { holding.current = undefined }} onPointerCancel={() => { holding.current = undefined }}
+        onPointerMove={event => {
+          const to = holding.current?.to(event.clientX, event.clientY)
+          if (!to || !holding.current) return
+          holding.current.last = to
+          move(holding.current.id, to, false)
+        }}
+        onPointerUp={release} onPointerCancel={release}
         onKeyDown={event => {
-          const step = event.shiftKey ? 0.05 : 0.01
-          const move = ({ ArrowLeft: [-step, 0, 0], ArrowRight: [step, 0, 0], ArrowUp: [0, step, 0], ArrowDown: [0, -step, 0], PageUp: [0, 0, step], PageDown: [0, 0, -step] } as Record<string, Triple>)[event.key]
-          if (!move) return
+          const step = event.shiftKey ? 0.05 : fixing ? 0.005 : 0.01
+          const by = ({ ArrowLeft: [-step, 0, 0], ArrowRight: [step, 0, 0], ArrowUp: [0, step, 0], ArrowDown: [0, -step, 0], PageUp: [0, 0, step], PageDown: [0, 0, -step] } as Record<string, Triple>)[event.key]
+          if (!by) return
           event.preventDefault()
-          const to = surface.current?.nudge(part, ...move)
-          if (to) onDrag(part, to)
+          const to = surface.current?.nudge(node, ...by)
+          if (to) move(id, to, true)
         }} />)}
       <GraphicsResetNotice state={graphics} onReopen={() => setAttempt(value => value + 1)} />
     </div>
@@ -358,7 +460,7 @@ export default function CharacterStage(props: Props) {
   </div>
 }
 
-function release(root: Object3D) {
+function dispose(root: Object3D) {
   root.traverse(object => {
     if (!(object instanceof Mesh)) return
     object.geometry.dispose()

@@ -31,12 +31,13 @@ public sealed class DirectedPerformanceP05ProposalTests(ITestOutputHelper output
     private static readonly string[] CameraAndCasting = ["camera", "casting"];
     private static readonly string[] ApplyAudits = ["ScenePerformanceProposalApplied", "ScenePerformanceSaved"];
     private static readonly string[] PendingAndRejected = ["Pending", "Rejected"];
+    private static readonly string[] WritingCharacterTools = ["save_character_motion", "suggest_character_joints"];
     private static readonly string[] McpTools =
     [
         "check_character_rig", "get_authority", "get_character", "get_character_motion", "get_image_generation_packet",
         "get_performance_context", "get_revision_packet", "get_shot", "import_codex_candidate", "list_authorities",
-        "list_characters", "list_open_notes", "list_shots", "look_at_character", "measure_character_motion", "pose_character",
-        "propose_performance_change", "save_character_motion",
+        "list_character_notes", "list_characters", "list_open_notes", "list_shots", "look_at_character", "measure_character_motion", "pose_character",
+        "preview_character_joints", "propose_performance_change", "save_character_motion", "suggest_character_joints",
     ];
 
     [Fact]
@@ -436,9 +437,9 @@ public sealed class DirectedPerformanceP05ProposalTests(ITestOutputHelper output
         // Exactly one read and one stage for performances, and nothing that applies or rejects.
         var tools = (await hall.McpAsync("tools/list", new { })).GetProperty("tools").EnumerateArray().ToArray();
         Assert.Equal(McpTools, tools.Select(x => x.GetProperty("name").GetString()).Order());
-        // Of the character tools only one writes, and what it writes is a motion waiting for review.
-        Assert.Equal("save_character_motion", Assert.Single(tools, x => x.GetProperty("name").GetString()!.Contains("character", StringComparison.Ordinal)
-            && !x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()).GetProperty("name").GetString());
+        // Of the character tools only two write: a motion waiting for review, and a suggestion waiting to be tried.
+        Assert.Equal(WritingCharacterTools, tools.Where(x => x.GetProperty("name").GetString()!.Contains("character", StringComparison.Ordinal)
+            && !x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()).Select(x => x.GetProperty("name").GetString()).Order());
         var read = tools.Single(x => x.GetProperty("name").GetString() == "get_performance_context").GetProperty("annotations");
         Assert.True(read.GetProperty("readOnlyHint").GetBoolean());
         var propose = tools.Single(x => x.GetProperty("name").GetString() == "propose_performance_change");

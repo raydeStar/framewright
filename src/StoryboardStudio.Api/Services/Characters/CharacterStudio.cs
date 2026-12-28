@@ -15,7 +15,8 @@ namespace StoryboardStudio.Api.Services.Characters;
 public sealed class CharacterCache
 {
     internal sealed record Header(int Joints, string JointNames, string[] Clips, CharacterMotionScript? Script);
-    internal sealed record Loaded(SkinnedModel? Model, HumanoidMap? Map, string? Problem, GlbRigProfile Rig, GlbClipSummary[] Clips);
+    internal sealed record Loaded(SkinnedModel? Model, HumanoidMap? Map, string? Problem, GlbRigProfile Rig, GlbClipSummary[] Clips, Shape Shape);
+    internal sealed record Shape(int Triangles, double[] Min, double[] Max);
 
     /// <summary>What a list of motions needs to know of a clip file, kept long after the file itself is let go.</summary>
     internal sealed record ClipFile(string Fingerprint, (string Name, double Duration, bool Supported, string[] Findings)[] Clips);
@@ -51,11 +52,11 @@ public sealed class CharacterCache
 /// Rig &amp; Animate: everything the page and the MCP tools can ask of a character.
 ///
 /// Both ask here, so an assistant and an artist looking at the same pose are
-/// looking at the same numbers. Nothing in this service changes a character. The
-/// one thing it writes is a new clip in the library, which starts unreviewed
-/// like any other import.
+/// looking at the same numbers. Nothing in this service changes a character. It
+/// writes a new clip in the library, which starts unreviewed like any other
+/// import, and notes about what looks wrong.
 /// </summary>
-public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, CharacterCache cache, ICompilerSkeletonProfiles profiles)
+public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, CharacterCache cache, ICompilerSkeletonProfiles profiles, StudioRepository repository)
 {
     public const string MadeHere = "Rig & Animate";
     public const string MadeByAssistant = "Rig & Animate (assistant)";
@@ -95,7 +96,146 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
                 entry.Id, entry.Name, entry.Kind, entry.Description, Round(entry.Script.Duration), entry.Script.Loop))],
             await ClipsAsync(asset, loaded, cancellationToken), body is null ? [] : Handles(body),
             body is null ? [] : [.. Lines(body).Select(line => new[] { line.Node, line.Parent })],
-            loaded.Rig.HasSkeleton ? null : await RiggingAsync(asset.Id, cancellationToken)));
+            await RiggingAsync(asset.Id, cancellationToken), loaded.Rig.HasSkeleton ? await RepairableAsync(asset, body, cancellationToken) : null));
+    }
+
+    // ---- putting a rig right ----
+
+    private async Task<CharacterRepair> RepairableAsync(AssetRecord asset, CharacterBody? body, CancellationToken cancellationToken)
+    {
+        var (unrigged, archived) = await UnriggedAsync(asset, cancellationToken);
+        return new CharacterRepair(unrigged?.Id, unrigged?.RevisionNumber ?? (unrigged is null ? null : 1),
+            unrigged is not null ? null : archived is not null
+                ? $"Version {archived.RevisionNumber ?? 1}, the one without a skeleton, is archived. Restore it in Assets to rig this character again."
+                : "Framewright has no version of this character without a skeleton, so there is nothing to rig again.",
+            body is not null && RigRepair.Fits(body) ? RigRepair.Of(body) : []);
+    }
+
+    /// <summary>The nearest version this one came from that has no skeleton, or the archived one that could be restored for it.</summary>
+    private async Task<(AssetRecord? Unrigged, AssetRecord? Archived)> UnriggedAsync(AssetRecord rigged, CancellationToken cancellationToken)
+    {
+        var seen = new HashSet<Guid> { rigged.Id };
+        AssetRecord? archived = null;
+        for (var parent = rigged.ParentAssetId; parent is { } id && seen.Add(id);)
+        {
+            var asset = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+            if (asset is null) break;
+            if (asset.Kind == nameof(AssetKind.Model) && await HeaderAsync(asset, cancellationToken) is { Joints: 0 })
+            {
+                if (!asset.IsArchived) return (asset, null);
+                archived ??= asset;
+            }
+            parent = asset.ParentAssetId;
+        }
+        return (null, archived);
+    }
+
+    /// <summary>What to ask the compiler for. Nothing is started here.</summary>
+    public async Task<RepositoryResult<RigRepairPlan>> PlanRepairAsync(Guid assetId, RepairCharacterRequest? request, CancellationToken cancellationToken)
+    {
+        var opened = await OpenAsync(assetId, cancellationToken);
+        if (opened.Kind != RepositoryResultKind.Ok) return Pass<RigRepairPlan>(opened);
+        var (asset, loaded) = opened.Value!;
+        if (!loaded.Rig.HasSkeleton) return RepositoryResult<RigRepairPlan>.Invalid("This version has no skeleton yet, so there is no rig to put right.");
+        if (await RiggingAsync(assetId, cancellationToken) is not null) return RepositoryResult<RigRepairPlan>.Conflict("A new rig is already being made for this character.");
+        var body = Body(loaded);
+        var able = await RepairableAsync(asset, body, cancellationToken);
+        if (able.UnriggedAssetId is not { } source) return RepositoryResult<RigRepairPlan>.Invalid(able.Problem!);
+        RigRepairPlan Plan(IReadOnlyDictionary<string, double[]> from, IReadOnlyDictionary<string, double[]> moved, string said) =>
+            new(source, asset.Id, asset.RevisionNumber ?? 1, asset.ContentHash, from, moved, $"Made after version {asset.RevisionNumber ?? 1}, with {said}.");
+        var none = new Dictionary<string, double[]>();
+        if (request?.Joints is not { Count: > 0 } asked) return RepositoryResult<RigRepairPlan>.Ok(Plan(none, none, "every joint found again from the mesh"));
+
+        if (body is null || able.Joints.Length == 0)
+            return RepositoryResult<RigRepairPlan>.Invalid("This skeleton is not one the compiler builds, so one joint of it cannot be moved. Every joint can still be found again.");
+        var (moved, problem) = RigRepair.Read(body, asked);
+        if (moved is null) return RepositoryResult<RigRepairPlan>.Invalid(problem!);
+        if (moved.Count == 0) return RepositoryResult<RigRepairPlan>.Invalid("No joint was moved.");
+        // Joints are places on one exact mesh. A version reshaped since the rig was made is another mesh.
+        var plain = await OpenAsync(source, cancellationToken);
+        if (plain.Kind != RepositoryResultKind.Ok) return Pass<RigRepairPlan>(plain);
+        var (here, there) = (loaded.Shape, plain.Value!.Loaded.Shape);
+        if (here.Triangles != there.Triangles || here.Min.Concat(here.Max).Zip(there.Min.Concat(there.Max)).Any(pair => Math.Abs(pair.First - pair.Second) > 0.005 * body.Height))
+            return RepositoryResult<RigRepairPlan>.Invalid($"Version {able.UnriggedRevision}, the one without a skeleton, has a different shape from this one, so its joints cannot be carried over. Every joint can still be found again.");
+        return RepositoryResult<RigRepairPlan>.Ok(Plan(RigRepair.Base(body), RigRepair.Named(moved), RigRepair.Said(body, moved)));
+    }
+
+    /// <summary>The character standing, with its skeleton drawn as it would be with these joints moved.</summary>
+    public async Task<RepositoryResult<byte[]>> JointPictureAsync(Guid assetId, IReadOnlyDictionary<string, double[]>? joints, CancellationToken cancellationToken)
+    {
+        var ready = await BodyAsync(assetId, cancellationToken);
+        if (ready.Kind != RepositoryResultKind.Ok) return Pass<byte[]>(ready);
+        var body = ready.Value!.Body;
+        var (moved, problem) = RigRepair.Read(body, joints ?? new Dictionary<string, double[]>());
+        if (moved is null) return RepositoryResult<byte[]>.Invalid(problem!);
+        body.Reset();
+        var places = RigRepair.Places(body, moved);
+        Vector3 At(int node) => places.TryGetValue(node, out var place) ? place : body.Rest(node);
+        var surface = body.Skin();
+        return RepositoryResult<byte[]>.Ok(CharacterPicture.Sheet(body,
+            [new CharacterPicture.Shot("now", surface, [.. Lines(body).Select(line => (body.Rest(line.Node), body.Rest(line.Parent)))]),
+             new CharacterPicture.Shot("moved", surface, [.. Lines(body).Select(line => (At(line.Node), At(line.Parent)))])],
+            ["front", "left"], 520, showBones: true, showStretch: false));
+    }
+
+    // ---- notes ----
+
+    private static readonly JsonSerializerOptions NoteJson = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+    private const int LongestContext = 200_000;
+
+    /// <summary>What has been said about every version of this character that can still be opened, the newest first.</summary>
+    public async Task<RepositoryResult<IReadOnlyList<CharacterNote>>> NotesAsync(Guid assetId, CancellationToken cancellationToken)
+    {
+        var asset = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == assetId, cancellationToken);
+        if (asset is null) return RepositoryResult<IReadOnlyList<CharacterNote>>.NotFound();
+        var versions = asset.RevisionFamilyId is { } family
+            ? await db.Assets.AsNoTracking().Where(x => x.RevisionFamilyId == family && (!x.IsArchived || x.Id == assetId)).Select(x => new { x.Id, x.RevisionNumber }).ToListAsync(cancellationToken)
+            : [new { asset.Id, asset.RevisionNumber }];
+        var numbers = versions.ToDictionary(version => version.Id, version => version.RevisionNumber ?? 1);
+        var ids = numbers.Keys.ToArray();
+        var notes = await db.AssetReviewNotes.AsNoTracking().Where(note => ids.Contains(note.AssetId)).ToListAsync(cancellationToken);
+        return RepositoryResult<IReadOnlyList<CharacterNote>>.Ok([.. notes.OrderByDescending(note => note.CreatedAt).Select(note =>
+            new CharacterNote(note.Id, note.AssetId, numbers[note.AssetId], note.Body, note.State, note.CreatedAt, note.ViewYaw, note.ViewPitch, Context(note.Context)))]);
+    }
+
+    private static CharacterNoteContext Context(string? stored)
+    {
+        try { return stored is null ? new() : JsonSerializer.Deserialize<CharacterNoteContext>(stored, NoteJson) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
+
+    /// <summary>A note's context after its project was copied: a clip it names in the library has a new id there, or is not there at all.</summary>
+    internal static string? Moved(string? stored, IReadOnlyDictionary<Guid, Guid> assets)
+    {
+        if (stored is null || Context(stored) is not { Source.ClipAssetId: { } clip } context) return stored;
+        return JsonSerializer.Serialize(context with { Source = assets.TryGetValue(clip, out var now) ? context.Source with { ClipAssetId = now } : null }, NoteJson);
+    }
+
+    public async Task<RepositoryResult<CharacterNote>> AddNoteAsync(Guid assetId, CharacterNoteRequest? request, bool byAssistant, CancellationToken cancellationToken)
+    {
+        var opened = await OpenAsync(assetId, cancellationToken);
+        if (opened.Kind != RepositoryResultKind.Ok) return Pass<CharacterNote>(opened);
+        if (request is null) return RepositoryResult<CharacterNote>.Invalid("Say what looks wrong.");
+        if (request.Part is { } part && !RigRepair.Joints.Any(joint => joint.Role == part)) return RepositoryResult<CharacterNote>.Invalid($"There is no \"{part}\" to point at. Choose from {string.Join(", ", RigRepair.Joints.Select(joint => joint.Role))}.");
+        if (request.Time is { } time && (!double.IsFinite(time) || time is < 0 or > 3600)) return RepositoryResult<CharacterNote>.Invalid("A moment is a number of seconds from the start.");
+        if (request.Source is { } source)
+        {
+            if (new object?[] { source.Motion, source.Clip, source.Pose, source.Script }.Count(given => given is not null) != 1) return RepositoryResult<CharacterNote>.Invalid("A note is about one motion, clip, pose or script.");
+            if ((source.Script is { } script ? CharacterMotions.Problem(script) : source.Pose is { } pose ? CharacterMotions.Problem(pose) : null) is { } wrong) return RepositoryResult<CharacterNote>.Invalid(wrong);
+        }
+        if (request.Joints is { Count: > 0 } joints)
+        {
+            if (Body(opened.Value!.Loaded) is not { } body) return RepositoryResult<CharacterNote>.Invalid("This character has no body whose joints could be placed.");
+            var (moved, problem) = RigRepair.Read(body, joints);
+            if (moved is null) return RepositoryResult<CharacterNote>.Invalid(problem!);
+            if (moved.Count == 0) return RepositoryResult<CharacterNote>.Invalid("Those joints are already where they are.");
+        }
+        var context = JsonSerializer.Serialize(new CharacterNoteContext(request.Part, request.Source, request.Time, byAssistant, request.Joints is { Count: > 0 } ? request.Joints : null), NoteJson);
+        if (context.Length > LongestContext) return RepositoryResult<CharacterNote>.Invalid("That motion is too long to keep with a note. Save the motion first, then write about it.");
+        var saved = await repository.AddAssetReviewNoteAsync(assetId, new CreateAssetReviewNoteRequest(null, null, request.Body, null, request.ViewYaw, request.ViewPitch), cancellationToken, context);
+        return saved is { Kind: RepositoryResultKind.Ok, Value: { } note }
+            ? RepositoryResult<CharacterNote>.Ok(new CharacterNote(note.Id, assetId, opened.Value!.Asset.RevisionNumber ?? 1, note.Body, note.State, note.CreatedAt, note.ViewYaw, note.ViewPitch, Context(context)))
+            : Same<CharacterNote>(saved.Kind, saved.Error);
     }
 
     public async Task<RepositoryResult<CharacterPoseResult>> PoseAsync(Guid assetId, CharacterPoseRequest request, CancellationToken cancellationToken)
@@ -274,7 +414,8 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
         if (!inspection.Ok) return RepositoryResult<Opened>.Invalid(inspection.Error!);
         var (model, error) = SkinnedModel.Read(bytes);
         var (map, problem) = model is null ? (null, error) : HumanoidMap.Find(model);
-        var loaded = new CharacterCache.Loaded(model, map, problem, inspection.Profile!.Rig, inspection.Profile.Clips);
+        var loaded = new CharacterCache.Loaded(model, map, problem, inspection.Profile!.Rig, inspection.Profile.Clips,
+            new(inspection.Profile.TriangleCount, inspection.Profile.BoundsMin, inspection.Profile.BoundsMax));
         cache.Keep(asset.ContentHash, loaded);
         return RepositoryResult<Opened>.Ok(new(asset, loaded));
     }
@@ -442,6 +583,7 @@ public sealed class CharacterStudio(StudioDbContext db, AssetStore assets, Chara
     {
         RepositoryResultKind.NotFound => RepositoryResult<T>.NotFound(),
         RepositoryResultKind.Unavailable => RepositoryResult<T>.Unavailable(error ?? "That is not available."),
+        RepositoryResultKind.Conflict => RepositoryResult<T>.Conflict(error ?? "That changed meanwhile."),
         _ => RepositoryResult<T>.Invalid(error ?? "That cannot be done."),
     };
 }

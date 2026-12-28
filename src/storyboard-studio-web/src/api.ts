@@ -1,5 +1,5 @@
 import type { ComfyUiConnectionTest, GenerationSetup, GenerationSetupChange, ImageCutoutReadiness, AssetCollectionSummary, AssetPlacementSummary, AssetUsageSummary, AssetSummary, AudioMasteringStatus, BackupStatus, CandidateVersionSummary, CodexAssistResponse, CommentSummary, CredentialStatus, DraftWorkflowSummary, FrameMarkupSummary, GenerationAdapterSummary, GenerationManifestSummary, GenerationPreflightSummary, GenerationPurpose, GenerationRoute, ImprovedGenerationDirection, IntegrationSummary, JobSummary, LibraryAuthoritySummary, LibraryAuthorityVersionSummary, MusicCompositionDocument, MusicCompositionSummary, MusicGenerationStatus, MusicSection, PairingStatusSummary, PortableProjectImportSummary, PosePresetSummary, ProductionExportReadiness, ProjectDeletionSummary, ProjectInterviewProposal, ProjectListItem, ProjectSummary, ReferenceSummary, ReferenceVersionSummary, RuntimeReadinessSummary, ShotContinuityReport, ShotIntentSuggestion, ShotRevisionProposalSummary, ShotSummary, ShotVisualAuditSummary, SketchContent, SketchDocumentSummary, SketchJoint, SketchStroke, StudioSnapshot, TimelineClipSummary, TimelineTrackKind, VisualReconciliationAction, VisualReconciliationPlan, VoiceAuditionSummary, VoiceProfileKind, VoiceProfileSummary, VoiceSynthesisStatus, WebMcpEnvelope } from './types'
-import type { CharacterDetail, CharacterListItem, CharacterMotionFrames, CharacterMotionReport, CharacterMotionScript, CharacterMotionSource, CharacterPart, CharacterPose, CharacterPoseResult, Triple } from './types'
+import type { CharacterDetail, CharacterListItem, CharacterMotionFrames, CharacterMotionReport, CharacterMotionScript, CharacterMotionSource, CharacterNote, CharacterNoteRequest, CharacterPart, CharacterPose, CharacterPoseResult, Triple } from './types'
 import type { CameraMove } from './cameraMove'
 import type { NewAngleTilt, NewAngleZoom } from './newAngle'
 import type { FilmExportRequest, FilmExportStatus, SfxExportResult, SfxReviewBoard, SfxSoundSummary } from './types'
@@ -213,6 +213,12 @@ export const studioApi = {
   },
   saveCharacterMotion: (assetId: string, name: string, script: CharacterMotionScript, replaces?: string) =>
     request<AssetSummary>(`/api/characters/${assetId}/motions`, { method: 'POST', body: JSON.stringify({ name, script, replaces }) }),
+  /** Makes a new rig from the version without a skeleton: with these joints where they were put, or with none to have them all found again. */
+  repairCharacter: (assetId: string, joints?: Record<string, Triple>) =>
+    request<JobSummary>(`/api/characters/${assetId}/repair`, { method: 'POST', body: JSON.stringify({ joints }) }),
+  characterNotes: (assetId: string) => request<CharacterNote[]>(`/api/characters/${assetId}/notes`),
+  addCharacterNote: (assetId: string, note: CharacterNoteRequest) =>
+    request<CharacterNote>(`/api/characters/${assetId}/notes`, { method: 'POST', body: JSON.stringify(note) }),
   modelRigReadiness: () => request<ModelGenerationReadiness>('/api/models/rig/readiness'),
   rigModel: (sourceAssetId: string, name: string) =>
     request<JobSummary>('/api/models/rig', { method: 'POST', body: JSON.stringify({ sourceAssetId, name }) }),

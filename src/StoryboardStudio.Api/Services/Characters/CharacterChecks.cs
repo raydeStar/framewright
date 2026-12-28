@@ -30,6 +30,7 @@ internal static class CharacterChecks
             var uneven = Math.Abs(left - right) / Math.Max(left, right);
             if (uneven > 0.04f) findings.Add(new("watch", $"The {(left > right ? "left" : "right")} {name} is longer than the other.", $"{name}s", Amount: Round(uneven * 100), Unit: "%"));
         }
+        findings.AddRange(Proportions(body));
         var ankles = body.Rest("leftFoot").Y - body.Rest("rightFoot").Y;
         if (Math.Abs(ankles) > 0.015f * body.Height) findings.Add(new("watch", "One ankle rests higher than the other.", "feet", Amount: Round(Math.Abs(ankles) * 100), Unit: "cm"));
 
@@ -47,6 +48,27 @@ internal static class CharacterChecks
             if (!body.Map.Has(HumanoidMap.Role(side, "toe"))) findings.Add(new("info", $"No toe bone on the {side} foot, so it lifts its heel as one stiff piece.", $"{side} foot"));
         }
         return findings;
+    }
+
+    /// <summary>
+    /// Joints that are not where a body has them. A hip built halfway down the
+    /// thigh bends the leg there, which reads as a second knee, and nothing about
+    /// the surface says why. The limits are wide enough for a goblin and a child.
+    /// </summary>
+    private static IEnumerable<CharacterFinding> Proportions(CharacterBody body)
+    {
+        var below = (body.Rest("hips").Y - (body.Rest("leftUpperLeg").Y + body.Rest("rightUpperLeg").Y) / 2) / body.Height;
+        if (below > 0.1f)
+            yield return new("problem", "The hip joints sit too far down the legs, so each leg bends partway down the thigh as if it had a second knee.", "hips", Amount: Round(below * body.Height * 100), Unit: "cm below the hips");
+        foreach (var side in HumanoidMap.Sides)
+            foreach (var (joint, above, middle, end) in new[] { ("knee", "upperLeg", "lowerLeg", "foot"), ("elbow", "upperArm", "lowerArm", "hand") })
+            {
+                var (first, second) = (Vector3.Distance(body.Rest(HumanoidMap.Role(side, above)), body.Rest(HumanoidMap.Role(side, middle))),
+                    Vector3.Distance(body.Rest(HumanoidMap.Role(side, middle)), body.Rest(HumanoidMap.Role(side, end))));
+                var share = first / Math.Max(first + second, 1e-5f);
+                if (share is < 0.36f or > 0.66f)
+                    yield return new("watch", $"The {side} {joint} is not near the middle of its limb.", $"{side} {joint}", Amount: Round(share * 100), Unit: "% of the way down");
+            }
     }
 
     /// <summary>

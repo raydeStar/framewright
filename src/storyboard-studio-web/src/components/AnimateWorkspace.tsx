@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Bone, Check, CircleAlert, CopyPlus, FlipHorizontal2, Images, Info, LoaderCircle, PersonStanding, Plus, Redo2, Save, Search, Trash2, TriangleAlert, Undo2, X } from 'lucide-react'
+import { Bone, Check, CircleAlert, CopyPlus, Crosshair, FlipHorizontal2, Images, Info, LoaderCircle, MessageSquareWarning, PersonStanding, Plus, Redo2, RotateCcw, Save, Search, Trash2, TriangleAlert, Undo2, X, ZoomIn } from 'lucide-react'
 import { studioApi } from '../api'
 import { closed, families, keepDraft, keyAt, LONGEST, mirrored, readDraft, seconds, withDuration, withEase, withoutKey } from '../characterMotion'
+import { changed, keepJoints, movedBy, NOTHING_MOVED, otherSide, placed, readJoints, redone, undone, without, type JointHistory, type Places } from '../jointEdits'
 import { MotionEdits } from '../motionEdits'
-import type { CharacterClipSummary, CharacterDetail, CharacterFinding, CharacterListItem, CharacterMotionFrames, CharacterMotionReport, CharacterMotionScript, CharacterMotionSource, CharacterPart, CharacterPose, JobSummary, ModelGenerationReadiness, ModelPreparationEvidence, MotionEase, Triple } from '../types'
-import CharacterStage, { type StageView } from './CharacterStage'
+import type { CharacterClipSummary, CharacterDetail, CharacterFinding, CharacterListItem, CharacterMotionFrames, CharacterMotionReport, CharacterMotionScript, CharacterMotionSource, CharacterNote, CharacterPart, CharacterPose, CharacterRepair, JobSummary, ModelGenerationReadiness, ModelPreparationEvidence, MotionEase, Triple } from '../types'
+import CharacterStage, { type StageLook, type StageView } from './CharacterStage'
 import Dialog from './Dialog'
 import '../animate.css'
 
@@ -26,6 +27,8 @@ export default function AnimateWorkspace({ characterId, onCharacter, onToast }: 
   const [items, setItems] = useState<CharacterListItem[]>()
   const [error, setError] = useState<string>()
   const [query, setQuery] = useState('')
+  // A note about another version, to be shown once that version is open.
+  const [recalled, setRecalled] = useState<CharacterNote>()
   const reload = useCallback(async () => { const next = await studioApi.characters(); setItems(next); return next }, [])
   // Listed again on each choice: a rig may have been finished, or a model made, since the last one.
   useEffect(() => { void reload().catch(reason => setError(words(reason, 'Your characters could not be listed.'))) }, [characterId, reload])
@@ -45,13 +48,19 @@ export default function AnimateWorkspace({ characterId, onCharacter, onToast }: 
         onClick={() => onCharacter((entry.rigged ?? entry.working).assetId)}>
         {entry.rigged ? <PersonStanding size={18} /> : <Bone size={18} />}<span><strong>{entry.name}</strong><small>{entry.rigged?.jointCount ? `${entry.rigged.jointCount} joints` : `Version ${entry.working.revisionNumber}`}</small></span></button></li>)}</ul></section>)}
     </aside>
-    {characterId && family ? <Character key={characterId} assetId={characterId} versions={family.versions} onVersion={onCharacter} onChanged={reload} onToast={onToast} />
+    {characterId && family ? <Character key={characterId} assetId={characterId} versions={family.versions} onVersion={onCharacter} onChanged={reload} onToast={onToast}
+      recalled={recalled} onRecall={setRecalled} />
       : <div className="animate-empty"><PersonStanding size={34} /><h2>{characterId && items ? 'That character is not here' : 'Pick a character'}</h2>
         <p>{characterId && items ? 'It may have been archived, or belong to another project.' : 'Give it a skeleton, bend it through test poses to find weak spots, then make it move by dragging its hands and feet.'}</p></div>}
   </div>
 }
 
-function Character({ assetId, versions, onVersion, onChanged, onToast }: { assetId: string; versions: CharacterListItem[]; onVersion: (id: string) => void; onChanged: () => Promise<unknown>; onToast: (message: string) => void }) {
+interface CharacterProps {
+  assetId: string; versions: CharacterListItem[]; onVersion: (id: string) => void; onChanged: () => Promise<unknown>; onToast: (message: string) => void
+  recalled?: CharacterNote; onRecall: (note: CharacterNote | undefined) => void
+}
+
+function Character({ assetId, versions, onVersion, onChanged, onToast, recalled, onRecall }: CharacterProps) {
   const [character, setCharacter] = useState<CharacterDetail>()
   const [error, setError] = useState<string>()
   const [source, setSource] = useState<CharacterMotionSource>({ pose: {} })
@@ -59,7 +68,15 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
   const [report, setReport] = useState<CharacterMotionReport>()
   const [rigReport, setRigReport] = useState<CharacterMotionReport>()
   const [go, setGo] = useState({ time: 0, play: false })
-  const [view, setView] = useState<{ from: StageView }>({ from: 'three-quarter' })
+  const [view, setView] = useState<StageLook>({ from: 'three-quarter' })
+  const orbit = useRef({ yaw: 0, pitch: 0 })
+  const moment = useRef(0)
+  const [notes, setNotes] = useState<CharacterNote[]>([])
+  const [writing, setWriting] = useState<Seen>()
+  const [joints, setJoints] = useState<JointHistory>()
+  const [joint, setJoint] = useState('leftLowerLeg')
+  const [both, setBoth] = useState(true)
+  const [centred, setCentred] = useState(true)
   const [clay, setClay] = useState(false)
   const [bones, setBones] = useState(false)
   const [playing, setPlaying] = useState(false)
@@ -74,6 +91,13 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
   }))
   const { edit, time, posed } = edits
   const editing = Boolean(edit)
+  // Followed here and not beside the button that started it: the rig finishes whatever the artist has gone on to do,
+  // and is offered, so nothing half written or half moved is taken away by it. A first skeleton with nothing under way just opens.
+  const [made, setMade] = useState<string>()
+  const rigging = useRigJob(character?.rigJobId, async id => {
+    await onChanged()
+    if (character?.hasSkeleton === false && !writing) onVersion(id); else setMade(id)
+  })
 
   const load = useCallback(async () => {
     const next = await studioApi.character(assetId)
@@ -82,6 +106,8 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
       if (!current || current.contentHash !== next.contentHash) return next
       return JSON.stringify(current) === JSON.stringify(next) ? current : { ...next, forward: current.forward, handles: current.handles, lines: current.lines }
     })
+    const said = await studioApi.characterNotes(assetId)
+    setNotes(current => JSON.stringify(current) === JSON.stringify(said) ? current : said)
     return next
   }, [assetId])
   useEffect(() => {
@@ -97,8 +123,8 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
   const shown: CharacterMotionSource = useMemo(() => edit ? { script: edit.script } : source, [edit, source])
   const shownKey = JSON.stringify(shown)
   const ready = Boolean(character?.humanoid)
-  // Whether to play the motion being fetched, once it is here.
-  const wanted = useRef<boolean | undefined>(undefined)
+  // Where to go in one motion, once it is here. An earlier motion that arrives first is not the one meant.
+  const wanted = useRef<{ motion: string; time: number; play: boolean } | undefined>(undefined)
   useEffect(() => {
     if (!ready) return
     let live = true
@@ -106,7 +132,8 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
     void studioApi.characterFrames(assetId, asked).then(frames => {
       if (!live) return
       setMotion(frames); setError(undefined)
-      if (wanted.current !== undefined) setGo({ time: 0, play: wanted.current })
+      if (wanted.current?.motion !== shownKey) return
+      setGo({ time: wanted.current.time, play: wanted.current.play })
       wanted.current = undefined
     }).catch(reason => { if (live) setError(words(reason, 'That motion could not be worked out.')) })
     setReport(undefined)
@@ -122,11 +149,56 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
     return () => void edits.settle()
   }, [assetId, edits, ready])
 
-  const watch = (next: CharacterMotionSource, play: boolean) => {
-    if (JSON.stringify(next) === shownKey) { setGo({ time: 0, play }); return }
-    wanted.current = play
+  const watch = (next: CharacterMotionSource, play: boolean, time = 0) => {
+    setJoints(undefined)
+    const motion = JSON.stringify(next)
+    if (motion === shownKey) { setGo({ time, play }); return }
+    wanted.current = { motion, time, play }
     setSource(next)
   }
+  /** Opens the joints as they were left. A suggestion is one more step on top of them, so Undo gives the artist's own back. */
+  const fix = (suggested?: Places) => {
+    setGo({ time: 0, play: false })
+    setPlaying(false)
+    const own = joints ?? changed(NOTHING_MOVED, readJoints(assetId) ?? {}, true)
+    setJoints(suggested ? changed(own, { ...own.places, ...suggested }, true) : own)
+  }
+  // Placed joints stay with the version they were placed on, also after a rig was made from them: a second try starts from the first.
+  const placing = joints?.places
+  useEffect(() => { if (placing) keepJoints(assetId, placing) }, [assetId, placing])
+  const onMove = useCallback((role: string, to: Triple, settled: boolean) => {
+    if (character) setJoints(current => current && changed(current, placed(character.repair?.joints ?? [], current.before ?? current.places, role, to, both, character.forward), settled))
+  }, [both, character])
+
+  // What was just asked for opens at the top, so a panel scrolled down goes there.
+  const panel = useRef<HTMLElement>(null)
+  const [fixing, noting] = [Boolean(joints), Boolean(writing)]
+  useEffect(() => { if (fixing || noting) panel.current?.scrollTo({ top: 0 }) }, [fixing, noting])
+
+  /** What a note keeps: exactly what is on screen as the artist starts writing. */
+  const speak = () => {
+    // A motion still on its way is not on screen yet; it will open where it was going to, and wait there.
+    if (wanted.current) wanted.current.play = false
+    const at = wanted.current?.time ?? moment.current
+    jump(at)
+    setWriting({ source: ready && !joints ? shown : undefined, time: ready && !joints ? at : undefined, viewYaw: orbit.current.yaw, viewPitch: orbit.current.pitch })
+  }
+  const recall = (note: CharacterNote) => {
+    if (note.assetId !== assetId) { onRecall(note); onVersion(note.assetId); return }
+    if (edits.unsaved && !window.confirm('Discard the changes that are not saved?')) return
+    if (edits.edit) edits.discard()
+    if (ready) watch(note.context.source ?? { pose: {} }, false, note.context.time ?? 0)
+    if (note.viewYaw != null && note.viewPitch != null) setView({ yaw: note.viewYaw, pitch: note.viewPitch })
+    if (note.context.joints && character?.repair?.joints.length) { fix(note.context.joints); setJoint(Object.keys(note.context.joints)[0]) }
+    else if (note.context.part) setJoint(note.context.part)
+  }
+  const remind = useRef(recall)
+  remind.current = recall
+  useEffect(() => {
+    if (!character || recalled?.assetId !== assetId) return
+    onRecall(undefined)
+    remind.current(recalled)
+  }, [assetId, character, onRecall, recalled])
   const begin = (from: CharacterMotionScript, replaces?: string, saved = false) => {
     edits.open(from, { replaces, saved })
     setGo({ time: 0, play: false })
@@ -165,7 +237,7 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
   const key = script ? keyAt(script, time) : -1
   const poses = character.motions.filter(entry => entry.kind === 'Test pose')
   const tests = character.motions.filter(entry => entry.kind === 'Test motion')
-  const active = (next: CharacterMotionSource) => !editing && JSON.stringify(next) === JSON.stringify(source) ? 'active' : ''
+  const active = (next: CharacterMotionSource) => !editing && !joints && JSON.stringify(next) === JSON.stringify(source) ? 'active' : ''
   const clipSource = (clip: CharacterClipSummary): CharacterMotionSource => clip.inThisModel ? { clip: clip.name } : { clip: clip.name, clipAssetId: clip.assetId }
 
   return <>
@@ -174,18 +246,26 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
         <h2>{character.name}</h2>
         {versions.length > 1 && <label className="animate-version">Version <select value={assetId} onChange={event => onVersion(event.target.value)} data-testid="animate-version">{versions.map(version =>
           <option key={version.assetId} value={version.assetId}>{version.revisionNumber}{version.hasSkeleton ? ' · rigged' : ''}{version.isCurrentRevision ? ' · in use' : ''}</option>)}</select></label>}
-        <div className="animate-views" role="group" aria-label="Look from">{VIEWS.map(({ from, label }) => <button key={from} type="button" className={view.from === from ? 'active' : ''} aria-pressed={view.from === from} onClick={() => setView({ from })}>{label}</button>)}</div>
+        <div className="animate-views" role="group" aria-label="Look from">{VIEWS.map(({ from, label }) => <button key={from} type="button" className={'from' in view && view.from === from ? 'active' : ''} aria-pressed={'from' in view && view.from === from} onClick={() => setView({ from })}>{label}</button>)}</div>
         <label><input type="checkbox" checked={bones} onChange={event => setBones(event.target.checked)} /> Skeleton</label>
         <label><input type="checkbox" checked={clay} onChange={event => setClay(event.target.checked)} /> Clay</label>
+        <button type="button" className="secondary animate-wrong" data-testid="note-write" onClick={speak}><MessageSquareWarning size={16} />Something's wrong</button>
       </header>
       {error && <p className="animate-error" role="alert"><CircleAlert size={15} />{error}<button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setError(undefined)}><X size={14} /></button></p>}
-      <CharacterStage character={character} motion={motion} still={editing ? posed?.tracks : undefined} editing={editing} clay={clay} bones={bones} view={view} go={go}
+      <CharacterStage character={character} motion={joints ? undefined : motion} still={editing ? posed?.tracks : undefined} editing={editing} clay={clay} bones={bones} view={view} orbit={orbit} moment={moment} go={go}
+        fixing={joints && character.repair ? { joints: character.repair.joints, places: joints.places, selected: joint, centred, onPick: setJoint, onMove } : undefined}
         keys={script?.keys.map(entry => entry.time)} onRest={rested} onPlay={played} onDrag={drag} />
     </section>
-    <aside className="animate-panel" aria-label="Rig and motion">
+    <aside ref={panel} className="animate-panel" aria-label="Rig and motion">
+      {made && <section className="animate-decision" data-testid="rig-made" role="status"><h3>The new rig is ready</h3>
+        <p>It is a version of its own for you to check. Open it when you are done here.</p>
+        <button type="button" className="primary" onClick={() => onVersion(made)}>Open the new version</button></section>}
+      {writing && <NoteWriter seen={writing} character={character} onClose={() => setWriting(undefined)} onSaved={async () => { setWriting(undefined); onToast('Kept with this version, where it was seen.'); await load() }} />}
       {!character.isCurrentRevision && character.hasSkeleton && <RigDecision assetId={assetId} onDecided={async message => { onToast(message); await onChanged(); await load() }} />}
-      {!character.hasSkeleton ? <RigMaker character={character} onRigged={async id => { await onChanged(); onVersion(id) }} onToast={onToast} />
+      {!character.hasSkeleton ? <RigMaker character={character} rigging={rigging} onStart={() => setMade(undefined)} onToast={onToast} />
         : !character.humanoid ? <section><h3>This skeleton is not a person's</h3><p>{character.notHumanoid}</p><p className="animate-quiet">Test poses and motion making need hips, a head, two arms and two legs. Its own clips still play in Assets and in scenes.</p></section>
+        : joints ? <JointFixer character={character} history={joints} joint={joint} both={both} centred={centred} onJoint={setJoint} onBoth={setBoth} onCentred={setCentred} onNear={() => setView({ near: joint })}
+            onHistory={setJoints} />
         : <>
           {edit && script ? <section className="animate-editor" data-testid="motion-editor">
             <h3>{edit.replaces ? 'Changing a motion' : 'New motion'}{!edit.saved && <small> · not saved</small>}</h3>
@@ -229,6 +309,9 @@ function Character({ assetId, versions, onVersion, onChanged, onToast }: { asset
             : <Findings report={rigReport} clean="It stands straight and nothing tears in any test pose." onPose={name => { const found = poses.find(entry => entry.name === name); if (found) watch({ motion: found.id }, false) }} />}
             <p className="animate-quiet">{character.heightMetres.toFixed(2)} m tall · {character.animationReady ? character.profileName : 'not a skeleton scenes know by name'}</p></section>}
         </>}
+      {character.hasSkeleton && character.repair && (!editing || joints) && <RigRepair character={character} repair={character.repair} places={joints?.places} rigging={rigging} onFix={() => fix()}
+        onClose={() => { watch({ pose: {} }, false) }} onStart={() => setMade(undefined)} onToast={onToast} />}
+      <Notes notes={notes} assetId={assetId} character={character} onShow={recall} onDone={load} />
     </aside>
     {sheet && <Dialog labelledBy="animate-sheet-title" onClose={() => { URL.revokeObjectURL(sheet); setSheet(undefined) }}><div className="animate-sheet"><header><h2 id="animate-sheet-title">Picture sheet</h2><button type="button" className="icon-button" aria-label="Close" onClick={() => { URL.revokeObjectURL(sheet); setSheet(undefined) }}><X size={17} /></button></header>
       <img src={sheet} alt={`${character.name} from the front, left and back`} data-testid="sheet-image" /><p className="animate-quiet">Its left limbs are warm and its right limbs are cool. Red is surface stretched to more than twice its length.</p></div></Dialog>}
@@ -290,17 +373,15 @@ function Body({ pose, still, onChange }: { pose: CharacterPose; still: boolean; 
   })}</details>)}</fieldset>
 }
 
-/** A model with no skeleton, and the way to give it one: the compiler's own humanoid route, started by the artist. */
-function RigMaker({ character, onRigged, onToast }: { character: CharacterDetail; onRigged: (assetId: string) => Promise<void>; onToast: (message: string) => void }) {
-  const [readiness, setReadiness] = useState<ModelGenerationReadiness | null>()
-  const [jobId, setJobId] = useState(character.rigJobId ?? undefined)
+type Rigging = ReturnType<typeof useRigJob>
+/** Follows a rig being made until it is known how it ended, whether or not this page started it. */
+function useRigJob(started: string | null | undefined, onRigged: (assetId: string) => Promise<void>) {
+  const [jobId, setJobId] = useState(started ?? undefined)
   const [job, setJob] = useState<JobSummary>()
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const done = useRef(onRigged)
   done.current = onRigged
-  useEffect(() => { let live = true; studioApi.modelRigReadiness().then(answer => { if (live) setReadiness(answer) }).catch(() => { if (live) setReadiness(null) }); return () => { live = false } }, [])
-  const running = Boolean(jobId)
+  useEffect(() => { if (started) setJobId(current => current ?? started) }, [started])
   useEffect(() => {
     if (!jobId) return
     let live = true
@@ -326,22 +407,155 @@ function RigMaker({ character, onRigged, onToast }: { character: CharacterDetail
     void follow()
     return () => { live = false; window.clearTimeout(timer) }
   }, [jobId])
-  const rig = async () => {
-    setBusy(true); setError(undefined)
+  const running = Boolean(jobId)
+  const start = async (ask: () => Promise<JobSummary>) => {
+    setError(undefined)
     try {
-      const queued = await studioApi.rigModel(character.assetId, `${character.name} (rigged)`)
+      const queued = await ask()
       setJob(queued)
       setJobId(queued.id)
-      onToast(`Rigging ${character.name}. It keeps going if you leave this page.`)
-    } catch (reason) { setError(words(reason, 'That rig could not be started.')) } finally { setBusy(false) }
+      return true
+    } catch (reason) { setError(words(reason, 'That rig could not be started.')); return false }
+  }
+  const status = <>
+    {running && job && <p className="animate-quiet" role="status">{job.phase}</p>}
+    {job && !running && job.state !== 'Completed' && <p className="animate-error" role="alert"><CircleAlert size={15} />{job.error ?? 'The rig was stopped before it was finished.'}</p>}
+    {error && <p className="animate-error" role="alert"><CircleAlert size={15} />{error}</p>}
+  </>
+  return { running, start, status }
+}
+
+function useRigTools() {
+  const [readiness, setReadiness] = useState<ModelGenerationReadiness | null>()
+  useEffect(() => { let live = true; studioApi.modelRigReadiness().then(answer => { if (live) setReadiness(answer) }).catch(() => { if (live) setReadiness(null) }); return () => { live = false } }, [])
+  return readiness
+}
+const Unready = ({ readiness }: { readiness: ModelGenerationReadiness | null }) =>
+  <p className="animate-error"><CircleAlert size={15} />{readiness?.detail ?? 'The rigging tools could not be reached.'} You can set them up in Settings.</p>
+
+/** A model with no skeleton, and the way to give it one: the compiler's own humanoid route, started by the artist. */
+function RigMaker({ character, rigging: { running, start, status }, onStart, onToast }: { character: CharacterDetail; rigging: Rigging; onStart: () => void; onToast: (message: string) => void }) {
+  const readiness = useRigTools()
+  const [busy, setBusy] = useState(false)
+  const rig = async () => {
+    setBusy(true); onStart()
+    if (await start(() => studioApi.rigModel(character.assetId, `${character.name} (rigged)`))) onToast(`Rigging ${character.name}. It keeps going if you leave this page.`)
+    setBusy(false)
   }
   return <section data-testid="rig-maker"><h3>Give it a skeleton</h3>
     <p>Framewright finds the joints of one standing, person-shaped character and builds a skeleton inside it. It suits an A or T pose with the arms clear of the body. The result is a new version for you to check; this one stays as it is.</p>
     {readiness === undefined ? <p className="animate-quiet">Checking the rigging tools…</p>
       : readiness?.canRun ? <button type="button" className="primary" data-testid="rig-start" disabled={busy || running} onClick={() => void rig()}>{running ? <LoaderCircle size={15} className="spin" /> : <Bone size={15} />}{running ? 'Rigging…' : 'Rig this character'}</button>
-      : <p className="animate-error"><CircleAlert size={15} />{readiness?.detail ?? 'The rigging tools could not be reached.'} You can set them up in Settings.</p>}
-    {running && job && <p className="animate-quiet" role="status">{job.phase}</p>}
-    {job && !running && job.state !== 'Completed' && <p className="animate-error" role="alert"><CircleAlert size={15} />{job.error ?? 'The rig was stopped before it was finished.'}</p>}
+      : <Unready readiness={readiness} />}
+    {status}
+  </section>
+}
+
+/** The joint being put where it belongs, and the ones already moved. */
+function JointFixer({ character, history, joint, both, centred, onJoint, onBoth, onCentred, onNear, onHistory }: {
+  character: CharacterDetail; history: JointHistory; joint: string; both: boolean; centred: boolean; onJoint: (role: string) => void; onBoth: (on: boolean) => void; onCentred: (on: boolean) => void
+  onNear: () => void; onHistory: (history: JointHistory) => void
+}) {
+  const joints = character.repair?.joints ?? []
+  const chosen = joints.find(entry => entry.role === joint) ?? joints[0]
+  const moved = joints.filter(entry => history.places[entry.role])
+  const far = (role: string) => `${(movedBy(joints.find(entry => entry.role === role)!, history.places) * 100).toFixed(1)} cm`
+  const name = (text: string) => text[0].toUpperCase() + text.slice(1)
+  const twin = both ? otherSide(chosen.role) : undefined
+  const back = [chosen.role, ...(twin ? [twin] : [])].filter(role => history.places[role])
+  return <section data-testid="joint-fixer"><h3>Fix joints</h3>
+    <p>Drag a joint to where it belongs: a knee inside the knee, a hip where the leg meets the body. Then look from the side and do the same.</p>
+    <div className="animate-row animate-tools">
+      <button type="button" className="icon-button" aria-label="Undo" title="Undo" disabled={history.past.length === 0} onClick={() => onHistory(undone(history))}><Undo2 size={16} /></button>
+      <button type="button" className="icon-button" aria-label="Redo" title="Redo" disabled={history.future.length === 0} onClick={() => onHistory(redone(history))}><Redo2 size={16} /></button>
+      <button type="button" className="compact" disabled={moved.length === 0} onClick={() => onHistory(changed(history, {}, true))}><RotateCcw size={15} />Put all back</button>
+    </div>
+    <label className="animate-check"><input type="checkbox" checked={both} data-testid="joint-both" onChange={event => onBoth(event.target.checked)} /> Move left and right together</label>
+    <label className="animate-check"><input type="checkbox" checked={centred} onChange={event => onCentred(event.target.checked)} /> Keep it in the middle of the limb</label>
+    <div className="animate-row"><label className="animate-grow">Joint<select value={chosen.role} data-testid="joint-choice" onChange={event => onJoint(event.target.value)}>{joints.map(entry => <option key={entry.role} value={entry.role}>{name(entry.words)}</option>)}</select></label>
+      <button type="button" className="compact" onClick={onNear}><ZoomIn size={15} />Look closer</button></div>
+    <p className="animate-keyline"><span role="status" data-testid="joint-moved">{history.places[chosen.role] ? `${name(chosen.words)}: ${far(chosen.role)} from where it was` : `${name(chosen.words)}: not moved`}</span>
+      {history.places[chosen.role] && <button type="button" className="compact" onClick={() => onHistory(changed(history, without(history.places, ...back), true))}>{back.length > 1 ? 'Put both back' : 'Put back'}</button>}</p>
+    {moved.length > 0 && <ul className="animate-chips" aria-label="Moved joints">{moved.map(entry => <li key={entry.role}><button type="button" className={entry.role === chosen.role ? 'active' : ''} onClick={() => onJoint(entry.role)}>{name(entry.words)} · {far(entry.role)}</button></li>)}</ul>}
+    {both && !otherSide(chosen.role) && <p className="animate-quiet">There is only one of this joint, so nothing moves with it.</p>}
+  </section>
+}
+
+/** The ways to put a rig right. Each makes a new version; the one being looked at is never changed. */
+function RigRepair({ character, repair, places, rigging: { running, start, status }, onFix, onClose, onStart, onToast }: { character: CharacterDetail; repair: CharacterRepair; places?: Places; rigging: Rigging; onFix: () => void; onClose: () => void; onStart: () => void; onToast: (message: string) => void }) {
+  const readiness = useRigTools()
+  const [busy, setBusy] = useState(false)
+  const count = Object.keys(places ?? {}).length
+  const rig = async (joints?: Places) => {
+    setBusy(true); onStart()
+    if (await start(() => studioApi.repairCharacter(character.assetId, joints))) onToast(`Making a new rig for ${character.name}. It keeps going if you leave this page.`)
+    setBusy(false)
+  }
+  const kept = <p className="animate-quiet">It takes a few minutes and becomes a new version for you to check. This version stays, and so do the motions saved for it: they fit this skeleton, not the new one.</p>
+  return <section data-testid="rig-repair">{!places && <h3>Fix the rig</h3>}
+    {repair.problem ? <p>{repair.problem}</p> : readiness === undefined ? <p className="animate-quiet">Checking the rigging tools…</p> : !readiness?.canRun ? <Unready readiness={readiness} /> : <>
+      {places ? <>
+        {readiness.rigTakesJoints ? <button type="button" className="primary" data-testid="joints-rig" disabled={busy || running || count === 0} onClick={() => void rig(places)}>{running ? <LoaderCircle size={15} className="spin" /> : <Bone size={15} />}{running ? 'Rigging…' : 'Make a rig with these joints'}</button>
+          : <p className="animate-error"><CircleAlert size={15} />The rigging tools on this computer are older than placing joints by hand. Update the Reference Asset Compiler to use them. Your joints are kept.</p>}
+      </> : <div className="animate-row">
+        {repair.joints.length > 0 && <button type="button" className="primary" data-testid="joints-fix" onClick={onFix}><Crosshair size={15} />Fix joints by hand</button>}
+        <button type="button" className="secondary" data-testid="rig-again" disabled={busy || running} onClick={() => void rig()}>{running ? <LoaderCircle size={15} className="spin" /> : <RotateCcw size={15} />}{running ? 'Rigging…' : 'Find every joint again'}</button></div>}
+      {kept}</>}
+    {places && <button type="button" className="secondary" data-testid="joints-close" onClick={onClose}>Close</button>}
+    {status}
+  </section>
+}
+
+/** What was on screen when the artist began to write. */
+type Seen = { source?: CharacterMotionSource; time?: number; viewYaw: number; viewPitch: number }
+const seenAs = (character: CharacterDetail, source?: CharacterMotionSource | null, time?: number | null) => {
+  if (!source) return undefined
+  const name = source.motion ? character.motions.find(entry => entry.id === source.motion)?.name ?? source.motion : source.clip ?? (source.script ? source.script.name || 'A motion being made' : 'At rest')
+  return time ? `${name}, ${seconds(time)}` : name
+}
+
+function NoteWriter({ seen, character, onClose, onSaved }: { seen: Seen; character: CharacterDetail; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [body, setBody] = useState('')
+  const [part, setPart] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const save = async () => {
+    setBusy(true); setError(undefined)
+    try { await studioApi.addCharacterNote(character.assetId, { ...seen, body: body.trim(), part: part || undefined }); await onSaved() }
+    catch (reason) { setError(words(reason, 'That could not be kept.')); setBusy(false) }
+  }
+  const at = seenAs(character, seen.source, seen.time)
+  return <section className="animate-decision" data-testid="note-writer"><h3>What's wrong?</h3>
+    <textarea autoFocus rows={3} maxLength={2000} value={body} aria-label="What's wrong?" placeholder="The knee bends too low…" data-testid="note-body" onChange={event => setBody(event.target.value)} />
+    {(character.repair?.joints.length ?? 0) > 0 && <label>Where?<select value={part} data-testid="note-part" onChange={event => setPart(event.target.value)}><option value="">All of it</option>{character.repair!.joints.map(entry => <option key={entry.role} value={entry.role}>{entry.words[0].toUpperCase() + entry.words.slice(1)}</option>)}</select></label>}
+    <p className="animate-quiet">Kept with it: {at ? `${at}, ` : ''}seen from where you are looking now.</p>
+    <div className="animate-row"><button type="button" className="primary" data-testid="note-save" disabled={busy || !body.trim()} onClick={() => void save()}><Check size={15} />Keep this note</button><button type="button" className="secondary" onClick={onClose}>Cancel</button></div>
+    {error && <p className="animate-error" role="alert"><CircleAlert size={15} />{error}</p>}
+  </section>
+}
+
+/** What has been said about this character. An assistant reads the same list, and its suggestions arrive in it. */
+function Notes({ notes, assetId, character, onShow, onDone }: { notes: CharacterNote[]; assetId: string; character: CharacterDetail; onShow: (note: CharacterNote) => void; onDone: () => Promise<unknown> }) {
+  const [all, setAll] = useState(false)
+  const [error, setError] = useState<string>()
+  const open = notes.filter(note => note.state === 'Open')
+  const closed = notes.length - open.length
+  if (notes.length === 0) return null
+  const finish = async (note: CharacterNote) => {
+    setError(undefined)
+    try { await studioApi.resolveAssetReviewNote(note.id); await onDone() } catch (reason) { setError(words(reason, 'That note could not be closed.')) }
+  }
+  return <section data-testid="character-notes"><h3>Notes{open.length > 0 && <small> · {open.length} open</small>}</h3>
+    {open.length === 0 && <p className="animate-quiet">Everything said about this character is dealt with.</p>}
+    <ul className="animate-notes">{(all ? notes : open).map(note => {
+      const part = character.repair?.joints.find(entry => entry.role === note.context.part)?.words
+      const joints = note.context.joints ? Object.keys(note.context.joints).length : 0
+      const about = [note.context.byAssistant ? 'From the assistant' : undefined, note.assetId === assetId ? undefined : `Version ${note.revisionNumber}`, part, seenAs(character, note.context.source, note.context.time)].filter(Boolean)
+      return <li key={note.id} data-testid="character-note" className={note.state === 'Open' ? '' : 'done'}><p>{note.body}</p>{about.length > 0 && <small>{about.join(' · ')}</small>}
+        <div className="animate-row"><button type="button" className="compact" data-testid="note-show" onClick={() => onShow(note)}><Crosshair size={14} />{joints ? `Try ${joints === 1 ? 'this joint' : `these ${joints} joints`}` : 'Show me'}</button>
+          {note.state === 'Open' && <button type="button" className="compact" data-testid="note-done" onClick={() => void finish(note)}><Check size={14} />Done</button>}</div></li>
+    })}</ul>
+    {closed > 0 && <button type="button" className="compact" onClick={() => setAll(value => !value)}>{all ? 'Hide the ones dealt with' : `Show ${closed} dealt with`}</button>}
     {error && <p className="animate-error" role="alert"><CircleAlert size={15} />{error}</p>}
   </section>
 }

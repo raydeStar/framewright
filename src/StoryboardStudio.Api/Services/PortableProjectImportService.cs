@@ -205,7 +205,7 @@ public sealed class PortableProjectImportService(
             row.SourceManifestId = Optional(manifestIds, row.SourceManifestId, "generation manifest");
         }
         foreach (var row in package.Comments) { row.Id = Guid.NewGuid(); row.ProjectId = projectId; row.ShotId = Required(shotIds, row.ShotId, "shot"); }
-        foreach (var row in package.AssetReviewNotes) { row.Id = Guid.NewGuid(); row.ProjectId = projectId; row.AssetId = Required(assetIds, row.AssetId, "asset"); }
+        foreach (var row in package.AssetReviewNotes) { row.Id = Guid.NewGuid(); row.ProjectId = projectId; row.AssetId = Required(assetIds, row.AssetId, "asset"); row.Context = Characters.CharacterStudio.Moved(row.Context, assetIds); }
         foreach (var row in package.ShotVisualAudits)
         {
             row.Id = Guid.NewGuid(); row.ProjectId = projectId; row.ShotId = Required(shotIds, row.ShotId, "shot");

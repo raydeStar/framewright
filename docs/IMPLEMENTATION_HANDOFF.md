@@ -18,8 +18,22 @@
   1 mm of where the page showed it.
 - **MCP.** `list_characters`, `get_character`, `get_character_motion`,
   `check_character_rig`, `look_at_character`, `pose_character`,
-  `measure_character_motion` and `save_character_motion`. Only the last writes,
-  and what it writes waits for review. None rigs, approves or replaces.
+  `measure_character_motion`, `save_character_motion`, `list_character_notes`,
+  `preview_character_joints` and `suggest_character_joints`. Two write: a motion
+  that waits for review, and a suggestion kept as a note until the artist tries
+  it. None rigs, approves, closes a note or replaces anything.
+- **Putting a rig right.** `RigRepair` says which joints can be placed;
+  `CharacterStudio.PlanRepairAsync` finds the nearest version without a
+  skeleton, checks it is the same mesh, and freezes `RigRepairPlan` into the
+  ordinary rig job, so the compiler starts from that version and the result
+  stacks as a candidate. With joints, the job writes `placed-joints.json`
+  (`reference-asset-compiler.placed-joints.v1`) and passes `--joints`; that is
+  offered only when the compiler's rig stage lists the schema in `accepts`
+  (`rigTakesJoints`). Without joints, every joint is found again, which any
+  compiler version can do. Clips are tied to a skeleton's exact rest pose, so
+  motions saved for the old rig stay with it.
+- **Notes** are ordinary asset review notes with a nullable `Context` (schema
+  v39): part, pose or motion, moment, who wrote it, suggested joints.
 - **Boundaries.** Humanoids only. The stock motions are made from key poses,
   not captured. Putting captured clips on any rig is retargeting, and needs a
   compiler stage that does not exist yet. The rig check samples the test poses;

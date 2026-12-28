@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using StoryboardStudio.Api.Persistence;
 using System.Buffers.Binary;
@@ -508,9 +509,9 @@ public sealed class CharacterStudioTests
         var tools = (await McpAsync(client, "tools/list", new { })).GetProperty("tools").EnumerateArray()
             .Where(tool => tool.GetProperty("name").GetString()!.Contains("character", StringComparison.Ordinal))
             .ToDictionary(tool => tool.GetProperty("name").GetString()!, tool => tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
-        string[] names = ["check_character_rig", "get_character", "get_character_motion", "list_characters", "look_at_character", "measure_character_motion", "pose_character", "save_character_motion"];
+        string[] names = ["check_character_rig", "get_character", "get_character_motion", "list_character_notes", "list_characters", "look_at_character", "measure_character_motion", "pose_character", "preview_character_joints", "save_character_motion", "suggest_character_joints"];
         Assert.Equal(names, tools.Keys.Order(StringComparer.Ordinal));
-        Assert.All(tools, tool => Assert.Equal(tool.Key != "save_character_motion", tool.Value));
+        Assert.All(tools, tool => Assert.Equal(tool.Key is not ("save_character_motion" or "suggest_character_joints"), tool.Value));
 
         var look = await ToolAsync(client, "look_at_character", new { character = "rigged-figure", source = new { motion = "squat" }, views = FrontOnly, cellHeight = 200 });
         var image = look.GetProperty("content")[0];
@@ -525,6 +526,131 @@ public sealed class CharacterStudioTests
         var wrong = await ToolAsync(client, "measure_character_motion", new { character = "rigged-figure", source = new { motion = "moonwalk" } });
         Assert.True(wrong.GetProperty("isError").GetBoolean());
         Assert.Contains("moonwalk", wrong.GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(-0.25f, true)]
+    [InlineData(-0.08f, false)]
+    public void AHipBuiltPartwayDownTheThighIsCalledWhatItLooksLike(float lower, bool found)
+    {
+        // The rest of the figure is as it was: only where the leg is hung, and how long its thigh is, change.
+        var body = Rewired((name, at) => name is "LeftUpperLeg" or "RightUpperLeg" ? at with { Y = at.Y + lower } : name is "LeftLowerLeg" or "RightLowerLeg" ? at with { Y = at.Y - lower } : at);
+        var hips = CharacterChecks.Rig(body).Where(finding => finding.What.Contains("second knee", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(found, hips.Length == 1);
+        if (found) Assert.Equal(("problem", 31.0), (hips[0].Level, Math.Round(hips[0].Amount!.Value)));
+    }
+
+    [Fact]
+    public void AKneeNearTheAnkleIsWorthALook()
+    {
+        var body = Rewired((name, at) => name switch { "LeftLowerLeg" => at with { Y = at.Y - 0.15f }, "LeftFoot" => at with { Y = at.Y + 0.15f }, _ => at });
+        var found = Assert.Single(CharacterChecks.Rig(body), finding => finding.What.Contains("middle of its limb", StringComparison.Ordinal));
+        Assert.Equal(("watch", "left knee"), (found.Level, found.Where));
+        Assert.DoesNotContain(CharacterChecks.Rig(Figure()), finding => finding.What.Contains("middle of its limb", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ANoteKeepsWhatWasOnScreenAndIsReadByTheAssistantAcrossVersions()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var (first, second) = (await ImportAsync(client, "rigged-figure.glb"), await ImportAsync(client, "mannequin.glb", ModelFixtures.CompilerNamed()));
+        using (var stacked = await client.PostAsJsonAsync($"/api/assets/{first}/revisions", new AddAssetRevisionRequest(second))) Assert.True(stacked.IsSuccessStatusCode, await stacked.Content.ReadAsStringAsync());
+
+        using var kept = await client.PostAsJsonAsync($"/api/characters/{first}/notes",
+            new CharacterNoteRequest("The knee bends too low.", "leftLowerLeg", new CharacterMotionSource(Motion: "squat"), 0.5, 1.2, 0.1));
+        Assert.True(kept.IsSuccessStatusCode, await kept.Content.ReadAsStringAsync());
+        // Read from the other version, by a page and by an assistant alike.
+        var note = Assert.Single((await client.GetFromJsonAsync<CharacterNote[]>($"/api/characters/{second}/notes"))!);
+        Assert.Equal((first, "Open", "leftLowerLeg", "squat", 0.5, 1.2, false), (note.AssetId, note.State, note.Context.Part, note.Context.Source!.Motion, note.Context.Time, note.ViewYaw, note.Context.ByAssistant));
+        var read = await ToolAsync(client, "list_character_notes", new { character = second });
+        Assert.Contains("The knee bends too low.", read.GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+        // It is an ordinary review note in Assets as well.
+        Assert.Equal(note.Id, Assert.Single((await client.GetFromJsonAsync<AssetReviewNoteSummary[]>($"/api/assets/{first}/review-notes"))!).Id);
+
+        // A suggestion is a note too, and moves nothing.
+        double[] knee = [0.12, 0.55, 0.01], tail = [0, 1, 0];
+        var joints = new { leftLowerLeg = knee };
+        var preview = await ToolAsync(client, "preview_character_joints", new { character = second, joints });
+        Assert.Equal("image", preview.GetProperty("content")[0].GetProperty("type").GetString());
+        var before = await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{second}");
+        var suggested = await ToolAsync(client, "suggest_character_joints", new { character = second, joints, why = "It sits in the shin." });
+        Assert.False(suggested.TryGetProperty("isError", out var wrong) && wrong.GetBoolean(), suggested.ToString());
+        var idea = (await client.GetFromJsonAsync<CharacterNote[]>($"/api/characters/{second}/notes"))![0];
+        Assert.True(idea.Context.ByAssistant);
+        Assert.Equal(knee, idea.Context.Joints!["leftLowerLeg"]);
+        Assert.Equal(before!.ContentHash, (await client.GetFromJsonAsync<CharacterDetail>($"/api/characters/{second}"))!.ContentHash);
+        var refused = await ToolAsync(client, "suggest_character_joints", new { character = second, joints = new { tail }, why = "Because." });
+        Assert.True(refused.GetProperty("isError").GetBoolean());
+        Assert.Contains("tail", refused.GetProperty("content")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+
+        // Dealt with by a person: gone from what an assistant is asked to look at, still there to be read.
+        using (var done = await client.PostAsync($"/api/asset-review-notes/{note.Id}/resolve", null)) Assert.True(done.IsSuccessStatusCode);
+        Assert.DoesNotContain("too low", (await ToolAsync(client, "list_character_notes", new { character = second })).ToString(), StringComparison.Ordinal);
+        Assert.Contains("too low", (await ToolAsync(client, "list_character_notes", new { character = second, resolved = true })).ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"body":"  "}""", "note")]
+    [InlineData("""{"body":"x","part":"leftTail"}""", "leftTail")]
+    [InlineData("""{"body":"x","time":-1}""", "seconds")]
+    [InlineData("""{"body":"x","source":{"motion":"walk","pose":{}}}""", "one motion")]
+    public async Task ANoteThatSaysNothingUsefulIsRefused(string body, string says)
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        using var refused = await client.PostAsync($"/api/characters/{figure}/notes", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains(says, await refused.Content.ReadAsStringAsync(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task AProjectBroughtInAgainKeepsItsNotesOnItsOwnCopyOfTheClip()
+    {
+        using var factory = new StudioApiFactory();
+        using var client = factory.CreateClient();
+        var figure = await ImportAsync(client, "rigged-figure.glb");
+        var script = new CharacterMotionScript("Bow", 1, false, [new(0, new()), new(1, new(Spine: [30, 0, 0]))]);
+        var clip = (await (await client.PostAsJsonAsync($"/api/characters/{figure}/motions", new SaveCharacterMotionRequest("Bow", script))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using (var kept = await client.PostAsJsonAsync($"/api/characters/{figure}/notes", new CharacterNoteRequest("The bow is stiff.", "hips", new CharacterMotionSource(Clip: "Bow", ClipAssetId: clip), 0.5)))
+            Assert.True(kept.IsSuccessStatusCode, await kept.Content.ReadAsStringAsync());
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent(await client.GetByteArrayAsync("/api/export/working-package")) { Headers = { ContentType = new MediaTypeHeaderValue("application/zip") } }, "file", "notes.zip");
+        using var imported = await client.PostAsync("/api/projects/import", content);
+        Assert.True(imported.IsSuccessStatusCode, await imported.Content.ReadAsStringAsync());
+        var copy = (await imported.Content.ReadFromJsonAsync<PortableProjectImportSummary>())!.ProjectId;
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<StudioDbContext>();
+        var note = await db.AssetReviewNotes.IgnoreQueryFilters().SingleAsync(row => row.ProjectId == copy);
+        var context = JsonSerializer.Deserialize<CharacterNoteContext>(note.Context!, JsonSerializerOptions.Web)!;
+        Assert.Equal(("hips", 0.5, "Bow"), (context.Part, context.Time, context.Source!.Clip));
+        Assert.NotEqual(clip, context.Source.ClipAssetId);
+        Assert.Equal(copy, (await db.Assets.IgnoreQueryFilters().SingleAsync(asset => asset.Id == context.Source.ClipAssetId)).ProjectId);
+    }
+
+    [Fact]
+    public void ANoteCopiedWithItsProjectPointsAtTheCopiedClip()
+    {
+        var (old, now) = (Guid.NewGuid(), Guid.NewGuid());
+        var stored = JsonSerializer.Serialize(new CharacterNoteContext("hips", new CharacterMotionSource(Clip: "Wave", ClipAssetId: old), 1), JsonSerializerOptions.Web);
+        Assert.Contains(now.ToString(), CharacterStudio.Moved(stored, new Dictionary<Guid, Guid> { [old] = now }), StringComparison.Ordinal);
+        var lost = CharacterStudio.Moved(stored, new Dictionary<Guid, Guid>())!;
+        Assert.DoesNotContain(old.ToString(), lost, StringComparison.Ordinal);
+        Assert.Contains("hips", lost, StringComparison.Ordinal);
+        Assert.Null(CharacterStudio.Moved(null, new Dictionary<Guid, Guid>()));
+    }
+
+    /// <summary>The figure with its joints hung somewhere else.</summary>
+    private static CharacterBody Rewired(Func<string, Vector3, Vector3> hang)
+    {
+        var (model, _) = SkinnedModel.Read(Fixture("rigged-figure.glb"));
+        var moved = new SkinnedModel
+        {
+            Nodes = [.. model!.Nodes.Select(node => node with { Translation = hang(node.Name, node.Translation) })],
+            Order = model.Order, Joints = model.Joints, InverseBind = model.InverseBind, Parts = model.Parts,
+        };
+        return new CharacterBody(moved, HumanoidMap.Find(moved).Map!);
     }
 
     private static Task<JsonElement> ToolAsync(HttpClient client, string name, object arguments) => McpAsync(client, "tools/call", new { name, arguments });
@@ -544,10 +670,10 @@ public sealed class CharacterStudioTests
         return document.RootElement.GetProperty("result").Clone();
     }
 
-    private static async Task<Guid> ImportAsync(HttpClient client, string fixture)
+    private static async Task<Guid> ImportAsync(HttpClient client, string fixture, byte[]? bytes = null)
     {
         using var form = new MultipartFormDataContent();
-        var content = new ByteArrayContent(Fixture(fixture));
+        var content = new ByteArrayContent(bytes ?? Fixture(fixture));
         content.Headers.ContentType = new MediaTypeHeaderValue("model/gltf-binary");
         form.Add(content, "file", fixture);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/assets/models") { Content = form };

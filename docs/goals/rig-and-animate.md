@@ -43,8 +43,9 @@ to add the mcp hooks that help you work".
   shows its result as a candidate a person accepts or refuses. Nothing here
   makes or changes geometry, weights or a skeleton.
 - **What an assistant may not do.** No MCP tool starts a rig, approves,
-  replaces an existing motion, or touches a scene. Seven tools only read;
-  `save_character_motion` adds one unreviewed clip.
+  replaces an existing motion, closes a note, or touches a scene. Nine tools
+  only read; `save_character_motion` adds one unreviewed clip, and
+  `suggest_character_joints` adds one note.
 - **Works without an assistant.** Every result is reachable by hand.
 
 ## 3. Milestones
@@ -57,6 +58,8 @@ to add the mcp hooks that help you work".
 | A04 | Captured stock clips (idle, walk, run) on any rig | `NOT_STARTED` |
 | A05 | A pose taken from a picture | `NOT_STARTED` |
 | A06 | The same dragging for the scene's person stand-in | `NOT_STARTED` |
+| A07 | Put a rig right: drag joints, or find them all again | `CONTRACT_VERIFIED` |
+| A08 | "Something's wrong": notes that keep the moment, read and answered by an assistant | `CONTRACT_VERIFIED` |
 
 **A04** is retargeting, which belongs to the compiler. No compiler stage today
 moves a library clip onto a given character, so this is a change to the
@@ -66,6 +69,14 @@ wave), made from key poses, so they suit any humanoid but are not captured
 performances. When such clips exist they need nothing here: every library clip
 on the same skeleton is already listed.
 
+**A07 and A08** came from the artist on 2026-12-28, about a courier whose legs
+bent "like he has a second knee": "i am seeing the need for a feedback button"
+and "knee joint sucks, let me drag it up to fix just that. minor fixes to be
+sure, but things that the ai might have difficulty doing". The page says where a
+joint belongs; the compiler still builds the skeleton and binds the skin. The
+placed-joints request is a new input to its rig stage, so A07 by hand needs a
+compiler that has it. Finding every joint again does not.
+
 ## 4. Acceptance
 
 1. Pick a character from the rail; its address survives a refresh, and Back returns.
@@ -74,7 +85,9 @@ on the same skeleton is already listed.
 4. A hand, a foot and the hips can be dragged by pointer, touch and keyboard; undo and redo step through whole changes; unsaved work survives a reload.
 5. A saved motion survives a restart, opens again as key poses, and plays in a scene with every joint where it was made.
 6. A clip for another skeleton is neither offered nor played.
-7. An assistant can do 3 and 5 through MCP, see pictures, and is refused in words when it asks for something impossible.
+7. A joint can be dragged to where it belongs by pointer and keyboard, its twin with it; the placements survive a reload; the new rig waits beside the old one, and only the placed joints moved.
+8. A note opens the same version, motion, moment and view it was written from; a suggestion can be tried, changed or closed without anything being rigged.
+9. An assistant can do 3 and 5 through MCP, see pictures, and is refused in words when it asks for something impossible.
 
 ## 5. Evidence
 
