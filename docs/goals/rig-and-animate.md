@@ -2,9 +2,9 @@
 
 **Project:** Framewright
 **Created:** 2026-12-28
-**Branch:** `feat/rig-and-animate`, from `main` at `64213d0`.
+**Branch:** A01-A03 `feat/rig-and-animate`, merged as `1e76f5c`; A07 and A08 `feat/rig-repair`, from there.
 **Overall status:** IN_PROGRESS.
-**Active milestone:** none in engineering. A01-A03 wait on the artist's look. A04-A06 are proposals and need the artist's go-ahead.
+**Active milestone:** none in engineering. A01-A03, A07 and A08 wait on the artist's look. A04-A06 are proposals and need the artist's go-ahead.
 
 Status words and evidence labels follow
 [the Director Mode goal](director-mode-3d-scenes.md#status-and-evidence-vocabulary):
@@ -111,17 +111,38 @@ wrong place and not a timeout: `directed-performance-p01`, a character 300 mm
 off in one capture. It passed 4 of 4 reruns, and this branch does not touch
 that code; it may be an older race that only heavy load shows.
 
-**Not run:** a real agent host connected over MCP (**H**), a real character
-rigged by the live compiler from this page (the journeys use its stand-in), a
-finger or stylus, `scripts/verify.ps1` as one command, and the packaged
+**A07 and A08**, on `4e50e92` with the compiler at `4b2a6ee`
+(`feat/hand-placed-joints`), 2026-12-28:
+
+| Check | Kind | Result |
+| --- | --- | --- |
+| A private character rigged with the old setup, its hips 22 cm down the thigh: one hip and one knee dragged on the page, its twin following, and a rig made by the real compiler | A | On the builds just before the review: 13.2 cm and 8.6 cm moved; the legs bend at the knee and the hip warning is gone |
+| That rig corrected a second time, one knee by 20 mm | A | That knee moved 20.0 mm and the other 18 joints 0.00 mm |
+| Every joint found again on the same character | A | Hips and knees where a body has them, through the route an older compiler has too |
+| The hip warning over 25 rigs in one library | A | Only rigs from the old setup are named; no false alarm |
+| Whole backend suite | D | 879 tests: 874 passed, 5 skipped |
+| Whole browser suite, desktop Chromium and iPad-sized WebKit, three copies at once | A | 360 tests: 350 passed, 10 skipped |
+| Types, lint, format and 259 page unit tests; release-content audit | D | Pass |
+| Fourteen deliberate faults | D | All caught, then restored |
+| The compiler's own check: tests, lint, stage syntax, wheel | D | 2,436 passed, 97 skipped; the rest pass |
+
+An independent review of A07 and A08 found eleven faults, among them a note
+that kept the wrong moment when it was written during playback, and a
+suggestion that replaced the artist's own joints. All are fixed, with tests
+for the ones a test can hold.
+
+**Not run:** a real agent host connected over MCP (**H**), a first
+skeleton made by the live compiler from this page (the journeys use its
+stand-in; A07's new rigs were made by the real one), a finger or stylus, `scripts/verify.ps1` as one command, and the packaged
 runtime (**P**). Artist acceptance (**V**) is owed.
 
 ## 6. For the artist to judge
 
 1. **Animate**, then a rigged character. Try each **Test pose**, then **Walk on the spot**.
 2. **Make a motion**: move the time to the middle, drag a hand, press **Play**, name it, save it.
-3. In **Scene**, place that character and choose the motion as its **Clip source**.
-4. A character with no skeleton: **Rig this character**, look through the poses, then **Use this rig** or refuse it.
+3. **Fix joints by hand** on a character whose legs bend in the wrong place: drag a hip and a knee, then **Make a rig with these joints** and compare the two.
+4. In **Scene**, place that character and choose the motion as its **Clip source**.
+5. A character with no skeleton: **Rig this character**, look through the poses, then **Use this rig** or refuse it.
 
 ## 7. Origin
 
