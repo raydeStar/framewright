@@ -23,6 +23,7 @@ COPY src/StoryboardStudio.Api/StoryboardStudio.Api.csproj src/StoryboardStudio.A
 COPY src/StoryboardStudio.Api/packages.lock.json src/StoryboardStudio.Api/
 RUN dotnet restore src/StoryboardStudio.Api/StoryboardStudio.Api.csproj --locked-mode
 COPY src/ ./src/
+COPY THIRD_PARTY_NOTICES.md ./
 COPY workflows/ ./workflows/
 COPY tools/voice/ ./tools/voice/
 COPY tools/yue2/ ./tools/yue2/

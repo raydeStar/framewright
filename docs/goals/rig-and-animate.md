@@ -145,6 +145,13 @@ again if that rig fails. The two joint journeys hold it on both devices, and
 four deliberate faults were caught; the whole browser suite passes with it (362 tests: 352 passed, 10 skipped), as do
 types, lint, format and 260 page unit tests.
 
+**A finished rig in sight.** The artist made a rig from placed joints and the
+page "seems to do nothing": it had said the new version was ready at the top of
+a panel scrolled out of view. That message now stays at the top of the panel
+until the version is opened or judged, and the button that made the rig opens
+it. The two joint journeys hold it on both devices, and three deliberate faults
+were caught.
+
 **Not run:** a real agent host connected over MCP (**H**), a first
 skeleton made by the live compiler from this page (the journeys use its
 stand-in; A07's new rigs were made by the real one), a finger or stylus, `scripts/verify.ps1` as one command, and the packaged

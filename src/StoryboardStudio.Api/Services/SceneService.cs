@@ -405,17 +405,17 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
                 axis, row.MotionFrom, row.MotionTo, row.MotionSeconds, row.MotionPingPong)
             : null;
 
+    /// <summary>The rules for a binding nobody chose any for: shared travel for a clip that carries it, or it would walk off its object.</summary>
+    private async Task<int> NewMotionVersionAsync(SceneClipBindingSummary binding, CancellationToken cancellationToken) =>
+        (await assets.RigAndClipsAsync(binding.ClipAssetId, cancellationToken))?.Clips.FirstOrDefault(clip => clip.Name == binding.ClipName) is { SharedTravel: true }
+            ? SceneMotion.SharedTravelVersion : SceneMotion.CurrentVersion;
+
     /// <summary>
     /// A clip may only be bound to an object whose rig it actually fits. The
     /// clip's own file is read for this, so a binding can never outlive the
     /// skeleton it was checked against. Readiness is asked only of a new
     /// binding; the bone match and trim are checked on every save.
     /// </summary>
-    /// <summary>The rules for a binding nobody chose any for: shared travel for a clip that carries it, or it would walk off its object.</summary>
-    private async Task<int> NewMotionVersionAsync(SceneClipBindingSummary binding, CancellationToken cancellationToken) =>
-        (await assets.RigAndClipsAsync(binding.ClipAssetId, cancellationToken))?.Clips.FirstOrDefault(clip => clip.Name == binding.ClipName) is { SharedTravel: true }
-            ? SceneMotion.SharedTravelVersion : SceneMotion.CurrentVersion;
-
     private async Task<string?> ValidateClipAsync(SaveSceneInstanceRequest instance, bool alreadyBound, CancellationToken cancellationToken)
     {
         var binding = instance.Clip!;

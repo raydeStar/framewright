@@ -160,7 +160,7 @@ It's built with .NET 10, React 19, and SQLite. [Architecture](docs/ARCHITECTURE.
 
 ## License
 
-Framewright is released under the [MIT License](LICENSE). That covers the app, not the AI models you connect to it.
+Framewright is released under the [MIT License](LICENSE). That covers the app, not the AI models you connect to it. Work it builds on is credited in [third-party notices](THIRD_PARTY_NOTICES.md).
 
 <p align="center">
   <strong>Build every shot with intention.</strong><br>
