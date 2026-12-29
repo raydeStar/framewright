@@ -235,6 +235,46 @@ public sealed class SchemaMigrationTests
     }
 
     [Fact]
+    public async Task CharacterNotesV39KeepsTheNotesThatWereThereAndTakesNewOnes()
+    {
+        var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-schema-character-notes", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            Guid assetId;
+            using (var before = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var client = before.CreateClient())
+            {
+                assetId = (await AssetUploads.ImageAsync(client, "before-character-notes.png")).Id;
+                (await client.PostAsJsonAsync($"/api/assets/{assetId}/review-notes", new CreateAssetReviewNoteRequest(.4, .6, "Pinned before."))).EnsureSuccessStatusCode();
+            }
+            await using (var legacy = new SqliteConnection($"Data Source={Path.Combine(dataRoot, "test.db")};Pooling=False"))
+            {
+                await legacy.OpenAsync();
+                await using var downgrade = legacy.CreateCommand();
+                downgrade.CommandText = """
+                    DELETE FROM "SchemaMigrations" WHERE "Id" = '20261228-character-notes-v39';
+                    ALTER TABLE "AssetReviewNotes" DROP COLUMN "Context";
+                    """;
+                await downgrade.ExecuteNonQueryAsync();
+            }
+            using (var after = new StudioApiFactory(dataRoot, deleteDataRoot: false))
+            using (var client = after.CreateClient())
+            {
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready")).StatusCode);
+                var pin = Assert.Single(await client.GetFromJsonAsync<AssetReviewNoteSummary[]>($"/api/assets/{assetId}/review-notes") ?? []);
+                Assert.Equal(("Pinned before.", .4), (pin.Body, pin.X));
+                (await client.PostAsJsonAsync($"/api/assets/{assetId}/review-notes", new CreateAssetReviewNoteRequest(.1, .2, "Pinned after."))).EnsureSuccessStatusCode();
+            }
+            Assert.Single(Directory.GetFiles(Path.Combine(dataRoot, "schema-backups"), "framewright-before-20261228-character-notes-v39-*.db"));
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task AssetReviewV21UpgradesALibraryThatAlreadyHasAssetsAndImageNotes()
     {
         var dataRoot = Path.Combine(Path.GetTempPath(), "framewright-schema-asset-review", Guid.NewGuid().ToString("N"));

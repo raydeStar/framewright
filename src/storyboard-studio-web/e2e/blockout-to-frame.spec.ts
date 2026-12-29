@@ -577,7 +577,7 @@ test('an end still is rendered to match a start draft, and a blockout pair fills
   await pair.getByRole('button', { name: 'Use blockout pair' }).click()
   await expect(dialog.getByRole('combobox', { name: 'Start frame' })).toHaveValue(startVersion.id)
   await expect(dialog.getByRole('combobox', { name: 'End frame' })).toHaveValue(endVersion.id)
-  await expect(dialog.getByLabel('Motion and directing brief')).toHaveValue(brief)
+  await expect(dialog.getByLabel('What moves, and how')).toHaveValue(brief)
   // The ends still have to be checked by eye before anything is prepared.
   const confirm = dialog.locator('.endpoint-confirm input')
   await expect(confirm).not.toBeChecked()

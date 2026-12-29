@@ -91,7 +91,7 @@ are checked.
    malformed, a declared placeholder is missing, a node referenced in `inputs`
    does not exist, or `requiredModels` disagrees with the file.
 6. `GET /api/workflows` reports the same file checks for every entry.
-7. **Test connection** in Production setup then checks the live ComfyUI. For
+7. **Test connection** in Settings then checks the live ComfyUI. For
    each configured workflow file it reads the node types and the loader model
    files the file selects, and asks ComfyUI's `/object_info/{node}` (read-only)
    whether the node exists and lists that file among the loader's choices,
@@ -100,7 +100,7 @@ are checked.
    check for the packet it is about to send and blocks it when something is
    missing. If ComfyUI still refuses a prompt, the job error names the missing
    file or node instead of quoting ComfyUI's JSON. Install the files the
-   [main README](../README.md#set-up-comfyui-for-generation) lists first.
+   [ComfyUI setup guide](../docs/COMFYUI_SETUP.md) lists first.
 
 ---
 

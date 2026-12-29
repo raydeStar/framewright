@@ -2366,7 +2366,7 @@ public sealed class StudioApiTests : IClassFixture<StudioApiFactory>
         var readiness = await isolatedClient.GetFromJsonAsync<ProductionExportReadiness>("/api/export/production/status");
         Assert.Contains(readiness!.Blockers, blocker =>
             blocker.Contains(selected.Code, StringComparison.OrdinalIgnoreCase) &&
-            blocker.Contains("Ratify", StringComparison.OrdinalIgnoreCase));
+            blocker.Contains("Approve the current version", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Server;
 using StoryboardStudio.Api.Persistence;
 using StoryboardStudio.Api.Services;
+using StoryboardStudio.Api.Services.Characters;
 using StoryboardStudio.Core;
 
 var packagedRoot = File.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html"))
@@ -65,6 +66,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<StudioRepository>();
 builder.Services.AddSingleton<ICompilerSkeletonProfiles, CompilerSkeletonProfiles>();
 builder.Services.AddScoped<AssetStore>();
+builder.Services.AddSingleton<CharacterCache>();
+builder.Services.AddScoped<CharacterStudio>();
 builder.Services.AddScoped<SfxReviewService>();
 builder.Services.AddSingleton<AssetEventHub>();
 builder.Services.AddSingleton<IVideoMediaProbe, FfprobeVideoMediaProbe>();
@@ -166,7 +169,7 @@ builder.Services.AddHttpClient("qwen-voice-worker", client => client.Timeout = T
 builder.Services.AddHttpClient("yue2-health", client => client.Timeout = TimeSpan.FromSeconds(5));
 builder.Services.AddHttpClient("yue2-generation", client => client.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddSingleton<IntegrationDiscoveryService>();
-builder.Services.AddMcpServer().WithHttpTransport(options => options.Stateless = true).WithTools<FramewrightMcpTools>();
+builder.Services.AddMcpServer().WithHttpTransport(options => options.Stateless = true).WithTools<FramewrightMcpTools>().WithTools<CharacterMcpTools>();
 builder.Services.AddProblemDetails();
 // FormOptions defaults to roughly 128 MB and Kestrel defaults to roughly
 // 30 MB. Media imports deliberately support up to 500 MB, so the form parser
@@ -506,7 +509,7 @@ app.MapGet("/api/shots/{shotId:guid}/draft-workflow", async Task<IResult> (
     return Results.Ok(new DraftWorkflowSummary(
         entry?.Id ?? fallbackName.Replace(' ', '-').ToLowerInvariant(),
         entry?.Name ?? fallbackName,
-        useCurrentFrame == true ? "Current frame edit" : usesComposition ? "Sketch guided" : hasVisualReferences ? "Authority guided" : "Text to image",
+        useCurrentFrame == true ? "Current frame edit" : usesComposition ? "Sketch guided" : hasVisualReferences ? "Reference guided" : "Text to image",
         entry?.Summary ?? "Configured ComfyUI workflow.",
         usesComposition,
         entry?.Capabilities ?? [],
@@ -1451,6 +1454,52 @@ app.MapGet("/api/assets/{assetId:guid}/triangle-budget", async Task<IResult> (
 app.MapPost("/api/assets/{assetId:guid}/rig-pose", async Task<IResult> (
     Guid assetId, RigPoseRequest request, AssetStore assets, CancellationToken cancellationToken)
     => ToHttpResult(await assets.RigPoseAsync(assetId, request, cancellationToken)));
+
+// Rig & Animate. Every one of these but the last only works something out: the
+// same model and the same pose give the same answer, and nothing is kept.
+app.MapGet("/api/characters", async (CharacterStudio characters, CancellationToken cancellationToken)
+    => Results.Ok(await characters.ListAsync(cancellationToken)));
+app.MapGet("/api/characters/motions/{id}", (string id) => ToHttpResult(CharacterStudio.BuiltIn(id)));
+app.MapGet("/api/characters/{assetId:guid}", async Task<IResult> (
+    Guid assetId, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.DetailAsync(assetId, cancellationToken)));
+app.MapPost("/api/characters/{assetId:guid}/pose", async Task<IResult> (
+    Guid assetId, CharacterPoseRequest request, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.PoseAsync(assetId, request, cancellationToken)));
+app.MapPost("/api/characters/{assetId:guid}/frames", async Task<IResult> (
+    Guid assetId, CharacterMotionSource source, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.FramesAsync(assetId, source, cancellationToken)));
+app.MapPost("/api/characters/{assetId:guid}/measure", async Task<IResult> (
+    Guid assetId, CharacterMotionSource source, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.MeasureAsync(assetId, source, cancellationToken)));
+app.MapGet("/api/characters/{assetId:guid}/rig-check", async Task<IResult> (
+    Guid assetId, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.CheckRigAsync(assetId, cancellationToken)));
+app.MapPost("/api/characters/{assetId:guid}/picture", async Task<IResult> (
+    Guid assetId, CharacterPictureRequest request, CharacterStudio characters, CancellationToken cancellationToken) =>
+{
+    var picture = await characters.PictureAsync(assetId, request, cancellationToken);
+    return picture.Kind == RepositoryResultKind.Ok ? Results.Bytes(picture.Value!, "image/png") : ToHttpResult(picture);
+});
+// Rigging again starts compiler work, so it is asked for here by the artist and is not among the MCP tools.
+app.MapPost("/api/characters/{assetId:guid}/repair", async Task<IResult> (
+    Guid assetId, RepairCharacterRequest? request, CharacterStudio characters, ModelGenerationService models, GenerationJobSignal queue, CancellationToken cancellationToken) =>
+{
+    var plan = await characters.PlanRepairAsync(assetId, request, cancellationToken);
+    if (plan is not { Kind: RepositoryResultKind.Ok, Value: { } repair }) return ToHttpResult(plan);
+    var queued = await models.EnqueueRigAsync(new CreateModelRigRequest(repair.UnriggedAssetId, null), cancellationToken, repair);
+    if (queued is { Kind: RepositoryResultKind.Ok, Value: { } job }) await queue.QueueAsync(job.Id, cancellationToken);
+    return ToHttpResult(queued);
+});
+app.MapGet("/api/characters/{assetId:guid}/notes", async Task<IResult> (
+    Guid assetId, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.NotesAsync(assetId, cancellationToken)));
+app.MapPost("/api/characters/{assetId:guid}/notes", async Task<IResult> (
+    Guid assetId, CharacterNoteRequest request, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.AddNoteAsync(assetId, request, byAssistant: false, cancellationToken)));
+app.MapPost("/api/characters/{assetId:guid}/motions", async Task<IResult> (
+    Guid assetId, SaveCharacterMotionRequest request, CharacterStudio characters, CancellationToken cancellationToken)
+    => ToHttpResult(await characters.SaveAsync(assetId, request, CharacterStudio.MadeHere, cancellationToken)));
 
 app.MapPost("/api/assets/media", async Task<IResult> (
     HttpContext context, AssetKind kind, AssetStore assets, CancellationToken cancellationToken) =>

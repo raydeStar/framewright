@@ -1,5 +1,51 @@
 # Framewright implementation handoff
 
+## Rig & Animate (2026-12-28)
+
+- **What.** **Animate** in the rail (`/animate/<asset id>`): pick a character,
+  rig it through the existing compiler job, bend it through test poses, play
+  stock motions, and make a motion by dragging hands, feet and hips into key
+  poses. Goal and evidence: [rig-and-animate.md](goals/rig-and-animate.md).
+- **Engine.** `Services/Characters/`: `SkinnedModel` reads the GLB within
+  limits, `HumanoidMap` finds the body in a skeleton's names, `CharacterBody`
+  solves poses, `CharacterMotions` holds the built-in ones, `CharacterChecks`
+  measures, `CharacterPicture` draws clay sheets on the processor (no GPU or
+  browser), and `MotionClipWriter` saves. `CharacterStudio` is the one service
+  behind the page, `/api/characters` and `CharacterMcpTools`.
+- **A saved motion** is an ordinary clip GLB on the character's exact skeleton,
+  with its key poses in `asset.extras.framewrightMotion`. No schema change.
+  A clip bound to a scene with root motion **Offset** puts every joint within
+  1 mm of where the page showed it.
+- **Motions that go somewhere.** `CharacterGaits` works out the stock walk, jog,
+  start, stop and changes of pace (curves adapted from Gait Motion, credited in
+  `THIRD_PARTY_NOTICES.md`). The hips really travel and each foot is planted at
+  one place, so `BakedMotion.Journey` is non-null and the page, the pictures and
+  the loop check follow it. `MotionClipWriter` puts the travel on every topmost
+  bone, because a scene reads it from the first. `GlbClipSummary.SharedTravel`
+  marks such a clip, and a new binding of it starts at motion version 3.
+- **MCP.** `list_characters`, `get_character`, `get_character_motion`,
+  `check_character_rig`, `look_at_character`, `pose_character`,
+  `measure_character_motion`, `save_character_motion`, `list_character_notes`,
+  `preview_character_joints` and `suggest_character_joints`. Two write: a motion
+  that waits for review, and a suggestion kept as a note until the artist tries
+  it. None rigs, approves, closes a note or replaces anything.
+- **Putting a rig right.** `RigRepair` says which joints can be placed;
+  `CharacterStudio.PlanRepairAsync` finds the nearest version without a
+  skeleton, checks it is the same mesh, and freezes `RigRepairPlan` into the
+  ordinary rig job, so the compiler starts from that version and the result
+  stacks as a candidate. With joints, the job writes `placed-joints.json`
+  (`reference-asset-compiler.placed-joints.v1`) and passes `--joints`; that is
+  offered only when the compiler's rig stage lists the schema in `accepts`
+  (`rigTakesJoints`). Without joints, every joint is found again, which any
+  compiler version can do. Clips are tied to a skeleton's exact rest pose, so
+  motions saved for the old rig stay with it.
+- **Notes** are ordinary asset review notes with a nullable `Context` (schema
+  v39): part, pose or motion, moment, who wrote it, suggested joints.
+- **Boundaries.** Humanoids only. The stock motions are made from key poses,
+  not captured. Putting captured clips on any rig is retargeting, and needs a
+  compiler stage that does not exist yet. The rig check samples the test poses;
+  it does not replace looking, or a last check in the engine a game ships on.
+
 ## A turned part swings on its own hinge, and saved swings stay as they were (2026-12-22)
 
 - **Defect.** A rigid part's pivot is entered in the object's own space, but the
@@ -8,7 +54,7 @@
 - **Rule.** `RigidMotionSampler.cs` and `rigidMotion.ts` read the pivot and the
   axis as the object's own (`motionVersion` 2). The viewport, the motion sample
   and evaluation, and a still's blocking contract all use it.
-- **Saved scenes.** Migration `20261222-rigid-part-own-hinge-v39`, with a
+- **Saved scenes.** Migration `20261222-rigid-part-own-hinge-v40`, with a
   pre-migration backup, adds `SceneInstances.MotionVersion` (existing rows 1) and
   carries each swing over with `RigidMotionSampler.OwnHinge`: the pivot turned and
   scaled back into the object's space, kept only if both versions agree at 33 times

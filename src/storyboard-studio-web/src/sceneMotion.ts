@@ -26,12 +26,13 @@ export const currentMotionVersion = 2
 export const sharedTravelVersion = 3
 
 /** RAC video clips carry the actor transform on every top-level joint.
- * The compiler profile establishes that contract, including the root order. */
-export function clipDefaults(profileId: string | undefined, name: string) {
+ * The compiler profile establishes that contract, including the root order.
+ * Any other clip whose topmost bones are seen to cross the ground together is read the same way. */
+export function clipDefaults(profileId: string | undefined, name: string, sharedTravel = false) {
   if (profileId === 'coat_hero_video') {
     return { motionVersion: sharedTravelVersion, rootMotion: name.endsWith('_baked') ? 'Offset' : 'Hold' } as const
   }
-  return { motionVersion: currentMotionVersion, rootMotion: 'Hold' } as const
+  return { motionVersion: sharedTravel ? sharedTravelVersion : currentMotionVersion, rootMotion: 'Hold' } as const
 }
 
 /** Sample from keys each time. Three may skip writing unchanged tracks on repeated seeks. */

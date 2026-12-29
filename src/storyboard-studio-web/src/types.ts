@@ -1,6 +1,6 @@
 import type { JointTurns } from './scenePoses.ts'
 
-export type Workspace = 'board' | 'assets' | 'world' | 'authority' | 'scene' | 'shot' | 'review' | 'sequence' | 'sounds'
+export type Workspace = 'board' | 'assets' | 'world' | 'authority' | 'scene' | 'shot' | 'review' | 'sequence' | 'sounds' | 'animate'
 export type ShotStage = 'Sketch' | 'Draft' | 'Final' | 'Video'
 export type ApprovalState = 'Working' | 'NeedsWork' | 'Ratified'
 export type GenerationRoute = 'FastDraft' | 'PrecisionDraft'
@@ -473,6 +473,8 @@ export interface ModelGenerationReadiness {
   pixalGeometryChecks?: boolean
   pixalSolidExport?: boolean
   pixalMounts?: boolean
+  /** True when this compiler builds a rig on joints a person placed. */
+  rigTakesJoints?: boolean
 }
 /** A way of making the shape, in an artist's terms, and what it costs. */
 export interface ModelEngineChoice { engine: string; description: string; cost: string }
@@ -531,6 +533,8 @@ export interface ModelClipSummary {
   name: string; duration: number; channelCount: number
   targetBones: string[]; paths: string[]; movesRoot: boolean
   supported: boolean; findings: string[]
+  /** Every topmost bone crosses the ground together, so a scene takes the travel off all of them. */
+  sharedTravel?: boolean
 }
 /** A clip bound to one object, with that object's own playback settings. */
 export interface SceneClipBindingSummary {
@@ -746,3 +750,56 @@ export interface SfxReviewSources { listPath: string; takeRoots: string[]; expor
 export interface SfxReviewCounts { total: number; pending: number; approved: number; changesRequested: number; notGenerated: number }
 export interface SfxReviewBoard { sources: SfxReviewSources; listError?: string | null; manifestErrors: string[]; counts: SfxReviewCounts; sounds: SfxSoundSummary[] }
 export interface SfxExportResult { exportPath: string; written: { sound: string; cueFileName: string; takeSha256: string; path: string }[]; missing: string[]; manifestPath: string }
+
+/* ── Rig & Animate ──────────────────────────────────────────────────────
+   A limb's direction is [out, up, forward], where out is away from the body on
+   its own side; a turn is [lean forward, turn left, lean left] in degrees. */
+export type Triple = [number, number, number]
+export interface CharacterArmPose { upper?: Triple | null; fore?: Triple | null; hand?: Triple | null; curl?: number | null }
+export interface CharacterLegPose { foot?: Triple | null; thigh?: Triple | null; shin?: Triple | null; pitch?: number | null; kneeOut?: number | null }
+export interface CharacterPose {
+  hips?: Triple | null; hipsTurn?: Triple | null; spine?: Triple | null; head?: Triple | null
+  leftArm?: CharacterArmPose | null; rightArm?: CharacterArmPose | null; leftLeg?: CharacterLegPose | null; rightLeg?: CharacterLegPose | null
+}
+export type MotionEase = 'smooth' | 'linear' | 'in' | 'out' | 'hold'
+export interface CharacterMotionKey { time: number; pose: CharacterPose; ease?: MotionEase | null }
+export interface CharacterMotionScript { name?: string | null; duration: number; loop: boolean; keys: CharacterMotionKey[] }
+export interface CharacterMotionSource { motion?: string; clip?: string; clipAssetId?: string; pose?: CharacterPose; script?: CharacterMotionScript }
+export type CharacterPart = 'hips' | 'leftHand' | 'rightHand' | 'leftFoot' | 'rightFoot'
+export interface CharacterListItem {
+  assetId: string; familyId: string; name: string; revisionNumber: number; isCurrentRevision: boolean
+  hasSkeleton: boolean; jointCount: number; clipCount: number; revisionEngine?: string | null; createdAt: string
+}
+export interface CharacterMotionSummary { id: string; name: string; kind: 'Test pose' | 'Test motion'; description: string; duration: number; loop: boolean }
+export interface CharacterClipSummary {
+  assetId: string; name: string; duration: number; inThisModel: boolean; supported: boolean; findings: string[]
+  script?: CharacterMotionScript | null; madeBy?: string | null
+}
+export interface CharacterFinding { level: 'problem' | 'watch' | 'info'; what: string; where: string; from?: number | null; to?: number | null; amount?: number | null; unit?: string | null }
+export interface CharacterHandle { part: CharacterPart; node: number; position: Triple }
+export interface CharacterDetail {
+  assetId: string; name: string; contentHash: string; contentUrl: string; revisionNumber: number; isCurrentRevision: boolean
+  hasSkeleton: boolean; animationReady: boolean; profileName: string; fingerprint?: string | null; rigFindings: string[]
+  humanoid: boolean; notHumanoid?: string | null; bones: Record<string, string>
+  heightMetres: number; legMetres: number; armMetres: number; forward: Triple
+  checks: CharacterFinding[]; motions: CharacterMotionSummary[]; clips: CharacterClipSummary[]; handles: CharacterHandle[]; lines: [number, number][]
+  /** A rig being made from this model right now. */
+  rigJobId?: string | null
+  /** How this rig can be put right, when it can. */
+  repair?: CharacterRepair | null
+}
+/** A joint a person may put where it belongs, and the joints of the back or neck carried along with it. */
+export interface CharacterPlacedJoint { role: string; words: string; node: number; position: Triple; followers: { node: number; position: Triple; share: number }[] }
+export interface CharacterRepair { unriggedAssetId?: string | null; unriggedRevision?: number | null; problem?: string | null; joints: CharacterPlacedJoint[] }
+/** What someone saw wrong, or what an assistant suggests, with the pose, moment and side it was seen from. */
+export interface CharacterNote {
+  id: string; assetId: string; revisionNumber: number; body: string; state: string; createdAt: string; viewYaw?: number | null; viewPitch?: number | null
+  context: { part?: string | null; source?: CharacterMotionSource | null; time?: number | null; byAssistant: boolean; joints?: Record<string, Triple> | null }
+}
+export interface CharacterNoteRequest { body: string; part?: string; source?: CharacterMotionSource; time?: number; viewYaw?: number; viewPitch?: number }
+export interface CharacterNodeTrack { node: number; bone: string; rotations: number[]; translations?: number[] | null; scales?: number[] | null }
+export interface CharacterMotionFrames { name: string; framesPerSecond: number; frameCount: number; duration: number; loop: boolean; tracks: CharacterNodeTrack[]; notes: string[]
+  /** For a motion that goes somewhere: where on the ground it has got to at each frame, x and z. */
+  journey?: number[][] | null }
+export interface CharacterPoseResult { pose: CharacterPose; tracks: CharacterNodeTrack[]; handles: CharacterHandle[]; notes: string[] }
+export interface CharacterMotionReport { name: string; duration: number; frameCount: number; clean: boolean; findings: CharacterFinding[]; measured: string }

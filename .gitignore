@@ -52,6 +52,11 @@ tools/media/*
 !tools/media/tests/
 tools/media/tests/*
 !tools/media/tests/*.py
+# Two showcase clips on the front page, approved by the maintainer. Name any other one here.
+!docs/media/
+docs/media/*
+!docs/media/sketch-to-take.webp
+!docs/media/vault-before-after.webp
 renders/
 outputs/
 output/

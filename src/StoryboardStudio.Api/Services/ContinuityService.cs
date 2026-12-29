@@ -26,22 +26,22 @@ public sealed class ContinuityService(StudioDbContext db, TimeProvider timeProvi
         var checks = new List<ContinuityCheckSummary>();
 
         Add(checks, shot, "approval", openComments > 0 ? ContinuityCheckState.Block : shot.Approval == nameof(ApprovalState.Ratified) ? ContinuityCheckState.Pass : ContinuityCheckState.Review,
-            "Approval gate", openComments > 0 ? "Resolve every note before ratification." : shot.Approval == nameof(ApprovalState.Ratified) ? "This exact candidate is immutable authority." : "Artist ratification is still required.",
+            "Your approval", openComments > 0 ? "Resolve every open note before approving." : shot.Approval == nameof(ApprovalState.Ratified) ? "You approved this exact version." : "This version still needs your approval.",
             openComments > 0 ? $"{openComments} open note(s) on v{shot.Version}" : $"{shot.Stage} v{shot.Version} is {shot.Approval}");
 
         var missing = ids.Where(id => !references.ContainsKey(id)).ToArray();
         Add(checks, shot, "authority", missing.Length > 0 ? ContinuityCheckState.Block : ContinuityCheckState.Pass,
-            "Authority packet", missing.Length > 0 ? "One or more cited authorities no longer resolve." : "Every cited authority resolves to a versioned canon record.",
-            missing.Length > 0 ? string.Join(", ", missing) : $"{ids.Length} authority records");
+            "References", missing.Length > 0 ? "A reference this shot uses can no longer be found." : ids.Length == 0 ? "This shot uses no references." : "Every reference this shot uses is available.",
+            missing.Length > 0 ? string.Join(", ", missing) : $"{ids.Length} reference(s)");
 
         var hasStyle = ids.Any(id => references.TryGetValue(id, out var reference) && reference.Category == "Style");
         Add(checks, shot, "style", hasStyle ? ContinuityCheckState.Pass : ContinuityCheckState.Review,
-            "Style authority", hasStyle ? "An approved style authority travels with generation." : "Add a style authority before a production render.",
-            hasStyle ? string.Join(", ", ids.Where(id => references.TryGetValue(id, out var value) && value.Category == "Style")) : "No Style authority cited");
+            "Style reference", hasStyle ? "An approved style reference is used in every generation." : "Add a Style reference to keep the look consistent in the final picture.",
+            hasStyle ? string.Join(", ", ids.Where(id => references.TryGetValue(id, out var value) && value.Category == "Style")) : "No Style reference on this shot");
 
         Add(checks, shot, "constraints", constraints.Length > 0 ? ContinuityCheckState.Pass : ContinuityCheckState.Review,
-            "Explicit locks", constraints.Length > 0 ? "Shot-specific constraints are explicit and manifest-bound." : "Write observable constraints before generation.",
-            constraints.Length > 0 ? $"{constraints.Length} locked rule(s)" : "No locked rules");
+            "Rules for this shot", constraints.Length > 0 ? "The rules for this shot are sent with every generation." : "Add a rule for anything that must stay true, such as what someone wears.",
+            constraints.Length > 0 ? $"{constraints.Length} rule(s)" : "No rules yet");
 
         var currentAsset = shot.CurrentAssetId is null
             ? null
@@ -58,18 +58,18 @@ public sealed class ContinuityService(StudioDbContext db, TimeProvider timeProvi
             var projectRatio = project.DeliveryWidth / (double)project.DeliveryHeight;
             var ratioDrift = Math.Abs(sourceRatio - projectRatio) / projectRatio;
             Add(checks, shot, "delivery-shape", ratioDrift <= .01 ? ContinuityCheckState.Pass : ContinuityCheckState.Review,
-                "Project canvas", ratioDrift <= .01
-                    ? "The current frame matches the project delivery shape."
-                    : "The current frame will need a visible crop or padding choice before production video. Reframe the still if the edges matter.",
+                "Picture shape", ratioDrift <= .01
+                    ? "The current picture has the same shape as the finished film."
+                    : "The current picture is a different shape from the finished film, so its video will need cropping or padding. Reframe the picture if the edges matter.",
                 $"Current {currentAsset.Width}×{currentAsset.Height}; project {project.DeliveryWidth}×{project.DeliveryHeight} ({project.AspectRatio})");
             var pixelScale = Math.Min(currentAsset.Width.Value / (double)project.DeliveryWidth, currentAsset.Height.Value / (double)project.DeliveryHeight);
             Add(checks, shot, "delivery-resolution", pixelScale >= 1 ? ContinuityCheckState.Pass : pixelScale >= .5 ? ContinuityCheckState.Info : ContinuityCheckState.Review,
-                "Source resolution", pixelScale >= 1
-                    ? "The current still meets or exceeds the project delivery dimensions."
+                "Picture size", pixelScale >= 1
+                    ? "The current picture is at least as large as the finished film."
                     : pixelScale >= .5
-                        ? "This is a review-resolution source. Promote or upscale before final delivery."
-                        : "The source is substantially below delivery resolution; use it for blocking, not a production master.",
-                $"Source is {pixelScale:P0} of the delivery height/width floor");
+                        ? "Large enough to review. Make a larger one before the finished film."
+                        : "Much smaller than the finished film. Fine for planning the shot, not for the finished picture.",
+                $"The picture is {pixelScale:P0} of the film's size");
         }
 
         var subjectPins = currentComments
@@ -82,38 +82,38 @@ public sealed class ContinuityService(StudioDbContext db, TimeProvider timeProvi
             .ToArray();
         if (subjectPins.Length > 1 || subjectAuthorities.Length > 1)
             Add(checks, shot, "multi-subject", ContinuityCheckState.Review,
-                "Multi-subject composition", "Confirm subject count, full-body crop where requested, distinct faces for Role authorities, and no pasted reference portraits before approval.",
-                $"{subjectPins.Length} positioned subject pin(s); {subjectAuthorities.Length} character/role authority record(s)", true);
+                "More than one person", "Before approving, check that the right number of people are shown, each has their own face, nobody is cut off, and no reference picture is pasted in.",
+                $"{subjectPins.Length} placed on the frame; {subjectAuthorities.Length} character or role reference(s)", true);
 
         var allText = string.Join(" ", new[] { shot.Description, shot.Action }.Concat(constraints)).ToLowerInvariant();
         var offCamera = allText.Contains("off-camera", StringComparison.Ordinal) || allText.Contains("off camera", StringComparison.Ordinal);
         var canonProtected = constraints.Any(x => x.Contains("canon", StringComparison.OrdinalIgnoreCase) || x.Contains("remains", StringComparison.OrdinalIgnoreCase) || x.Contains("may be off-camera", StringComparison.OrdinalIgnoreCase));
         if (offCamera)
             Add(checks, shot, "world-crop", canonProtected ? ContinuityCheckState.Pass : ContinuityCheckState.Review,
-                "World canon vs. crop", canonProtected ? "The crop is explicitly separated from world truth." : "State that the unseen feature remains in world canon.",
-                canonProtected ? "Off-camera feature protected by a locked rule" : "Off-camera language without a canon-preservation rule");
+                "Things out of frame", canonProtected ? "A rule says the thing out of frame is still there." : "Add a rule saying that the thing out of frame remains there.",
+                canonProtected ? "Covered by a rule" : "Something is described as off-camera without a rule for it");
 
         var requestsMusic = allText.Contains("background music", StringComparison.Ordinal) && !allText.Contains("no background music", StringComparison.Ordinal);
         var mentionsMusic = allText.Contains("music", StringComparison.Ordinal);
         Add(checks, shot, "audio", requestsMusic ? ContinuityCheckState.Block : mentionsMusic ? ContinuityCheckState.Pass : ContinuityCheckState.Info,
-            "Audio separation", requestsMusic ? "Background music cannot be requested inside a video generation." : "Video and still prompts remain free of generated background music; music belongs on the post track.",
-            requestsMusic ? "Generation intent requests background music" : mentionsMusic ? "Explicit no-background-music constraint" : "No music instruction in the visual prompt");
+            "Music stays separate", requestsMusic ? "Background music cannot be made as part of a video. Add it in Sequence instead." : "Pictures and videos are made without music. Add music in Sequence.",
+            requestsMusic ? "The shot asks for background music" : mentionsMusic ? "The shot says no background music" : "The shot does not mention music");
 
         var previous = index > 0 ? shots[index - 1] : null;
         if (previous is not null)
         {
             var shared = ids.Intersect(Deserialize(previous.ReferenceIdsJson)).ToArray();
             Add(checks, shot, "adjacent-authority", shared.Length > 0 ? ContinuityCheckState.Pass : ContinuityCheckState.Info,
-                "Adjacent authority bridge", shared.Length > 0 ? "Shared canon anchors connect this shot to the previous slot." : "No shared authority is required by metadata; inspect the cut visually.",
-                shared.Length > 0 ? $"Shared with {previous.Code}: {string.Join(", ", shared)}" : $"Previous slot: {previous.Code}");
+                "Match with the shot before", shared.Length > 0 ? "This shot and the one before it share references." : "This shot shares no references with the one before it. Look at the cut to check it works.",
+                shared.Length > 0 ? $"Shared with {previous.Code}: {string.Join(", ", shared)}" : $"Previous shot: {previous.Code}");
             var previousDirection = string.Join(" ", new[] { previous.Action }.Concat(Deserialize(previous.ConstraintsJson))).ToLowerInvariant();
             var directional = previousDirection.Contains("left to right", StringComparison.Ordinal) || previousDirection.Contains("right to left", StringComparison.Ordinal) || previousDirection.Contains("screen direction", StringComparison.Ordinal);
             if (directional)
             {
                 var currentDirection = allText.Contains("screen direction", StringComparison.Ordinal) || allText.Contains("left to right", StringComparison.Ordinal) || allText.Contains("right to left", StringComparison.Ordinal);
                 Add(checks, shot, "screen-direction", currentDirection ? ContinuityCheckState.Pass : ContinuityCheckState.Review,
-                    "Screen direction", currentDirection ? "The current shot carries an explicit directional instruction." : "Carry or intentionally break the previous shot's screen direction.",
-                    $"Directional language detected in {previous.Code}");
+                    "Screen direction", currentDirection ? "This shot says which way things move." : "The shot before says which way things move. Say it here too, or change it on purpose.",
+                    $"Direction given in {previous.Code}");
             }
         }
 
@@ -131,12 +131,12 @@ public sealed class ContinuityService(StudioDbContext db, TimeProvider timeProvi
             var readable = firstAsset?.Width is > 0 && firstAsset.Height is > 0 && lastAsset?.Width is > 0 && lastAsset.Height is > 0;
             var ratiosAgree = readable && Math.Abs(firstAsset!.Width!.Value / (double)firstAsset.Height!.Value - lastAsset!.Width!.Value / (double)lastAsset.Height!.Value) <= .01;
             Add(checks, shot, "video-endpoints", !readable ? ContinuityCheckState.Block : ratiosAgree ? ContinuityCheckState.Pass : ContinuityCheckState.Review,
-                "First/last frame compatibility", !readable
-                    ? "Both endpoint images need readable dimensions before H3 interpolation."
+                "First and last frame", !readable
+                    ? "The size of the first or last frame could not be read, so a video cannot run between them."
                     : ratiosAgree
-                        ? "Both endpoint sources share a compatible canvas shape; still inspect pose, camera, lighting, and subject placement."
-                        : "The endpoint sources have different canvas shapes. Framewright normalizes them, but inspect the crop before spending a production pass.",
-                readable ? $"First {firstAsset!.Width}×{firstAsset.Height}; last {lastAsset!.Width}×{lastAsset.Height}" : "One or both endpoint assets are unavailable", true);
+                        ? "The first and last frame are the same shape. Check that pose, camera, light and placement fit too."
+                        : "The first and last frame have different shapes. Framewright adjusts them; check the crop before making the final video.",
+                readable ? $"First {firstAsset!.Width}×{firstAsset.Height}; last {lastAsset!.Width}×{lastAsset.Height}" : "One or both frames are unavailable", true);
         }
 
         var visualState = currentAsset is null ? ContinuityCheckState.Info

@@ -174,7 +174,7 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
             // approved scene is never quietly re-read under new ones. Moving an
             // old binding to scene motion is the artist's explicit choice, and
             // nothing new is ever bound under the legacy rules.
-            var version = instance.Clip!.MotionVersion ?? held?.ClipMotionVersion ?? SceneMotion.CurrentVersion;
+            var version = instance.Clip!.MotionVersion ?? held?.ClipMotionVersion ?? await NewMotionVersionAsync(instance.Clip, cancellationToken);
             if (version is not (SceneMotion.LegacyVersion or SceneMotion.CurrentVersion or SceneMotion.SharedTravelVersion))
                 return RepositoryResult<SceneSummary>.Invalid("A clip's motion version must be 1, as saved before scene motion, 2 for scene motion, or 3 for shared travel.");
             if (version == SceneMotion.LegacyVersion && held?.ClipMotionVersion != SceneMotion.LegacyVersion)
@@ -408,6 +408,11 @@ public sealed class SceneService(StudioDbContext db, AssetStore assets, IProject
                 [row.MotionPivotX, row.MotionPivotY, row.MotionPivotZ],
                 axis, row.MotionFrom, row.MotionTo, row.MotionSeconds, row.MotionPingPong, row.MotionVersion)
             : null;
+
+    /// <summary>The rules for a binding nobody chose any for: shared travel for a clip that carries it, or it would walk off its object.</summary>
+    private async Task<int> NewMotionVersionAsync(SceneClipBindingSummary binding, CancellationToken cancellationToken) =>
+        (await assets.RigAndClipsAsync(binding.ClipAssetId, cancellationToken))?.Clips.FirstOrDefault(clip => clip.Name == binding.ClipName) is { SharedTravel: true }
+            ? SceneMotion.SharedTravelVersion : SceneMotion.CurrentVersion;
 
     /// <summary>
     /// Moves a swing saved before the hinge was the object's own onto its own

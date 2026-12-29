@@ -18,7 +18,7 @@ namespace StoryboardStudio.Api.Tests;
 /// </summary>
 public sealed class RigidHingeUpgradeTests
 {
-    private const string Migration = "20261222-rigid-part-own-hinge-v39";
+    private const string Migration = "20261222-rigid-part-own-hinge-v40";
     private static readonly SceneCameraSummary Camera = new(0.2, 0.15, 9, [0, 1, 0], 45);
     private static readonly SceneEnvironmentSummary Lighting = new(2.2, 0.8, 0.9, 1.4);
 

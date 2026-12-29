@@ -48,7 +48,8 @@ public static class StudioDatabaseInitializer
     // v35 and v36 are taken by other directed-performance branches; P05 uses v37.
     private const string PerformanceProposalMigration = "20261217-performance-proposals-v37";
     private const string MotionPackageExportMigration = "20261218-motion-package-exports-v38";
-    private const string RigidHingeMigration = "20261222-rigid-part-own-hinge-v39";
+    private const string CharacterNoteMigration = "20261228-character-notes-v39";
+    private const string RigidHingeMigration = "20261222-rigid-part-own-hinge-v40";
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
@@ -570,7 +571,20 @@ public static class StudioDatabaseInitializer
                 () => EnsureMotionPackageExportTableAsync(db, cancellationToken), cancellationToken);
         }
 
-        // V39 reads a rigid part's pivot in the object's own space. Every swing
+        // A note about a character also keeps the pose, the moment and the part
+        // it is about. No existing note has any, so the column starts empty.
+        if (!await HasMigrationAsync(db, CharacterNoteMigration, cancellationToken))
+        {
+            if (existingDatabase && !migrationBackupCreated)
+            {
+                await CreatePreMigrationBackupAsync(db, databasePath, CharacterNoteMigration, cancellationToken);
+                migrationBackupCreated = true;
+            }
+            await RunMigrationAsync(db, CharacterNoteMigration,
+                () => EnsureColumnAsync(db, "AssetReviewNotes", "Context", "TEXT NULL", cancellationToken), cancellationToken);
+        }
+
+        // V40 reads a rigid part's pivot in the object's own space. Every swing
         // already saved is version 1, and is moved to its own hinge only where a
         // pivot plays it just as before; the rest stay version 1 and keep the old
         // rules. Scene versions are not raised, because nothing an artist sees
@@ -756,6 +770,7 @@ public static class StudioDatabaseInitializer
             PerformanceProposalMigration => "project-scoped-actor-and-range-bound-performance-proposals-with-base-state-token-applied-only-through-the-performance-save",
             MotionCandidateMigration => "owned-motion-candidate-attempts-with-frozen-requests-receipts-and-final-decisions-existing-performances-have-none",
             MotionPackageExportMigration => "immutable-versioned-motion-package-exports-of-approved-candidates-existing-candidates-and-shipments-have-none",
+            CharacterNoteMigration => "asset-review-notes-may-keep-the-pose-moment-and-part-a-character-was-seen-in-existing-notes-have-none",
             RigidHingeMigration => "scene-instance-swings-record-their-pivot-rules-and-move-to-their-own-hinge-only-where-a-pivot-plays-them-just-as-before",
             YuE2CompositionMigration => "provider-independent-immutable-music-compositions-revisions-and-render-associations",
             YuE2ArtifactManifestMigration => "music-revision-plan-artifact-manifest-linked-to-worker-output",

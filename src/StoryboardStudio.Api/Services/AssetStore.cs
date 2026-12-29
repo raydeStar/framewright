@@ -296,7 +296,7 @@ public sealed class AssetStore
     /// <summary>One clip as the artist reads it, without its keyframes.</summary>
     internal static ModelClipSummary Describe(GlbClipSummary clip) => new(
         clip.Name, clip.Duration, clip.ChannelCount, clip.TargetBones, clip.Paths,
-        clip.MovesRoot, clip.Supported, clip.Findings);
+        clip.MovesRoot, clip.Supported, clip.Findings, clip.SharedTravel);
 
     /// <summary>The stored model's rig and clips, read from its own bytes.</summary>
     public async Task<(GlbRigProfile Rig, GlbClipSummary[] Clips)?> RigAndClipsAsync(Guid assetId, CancellationToken cancellationToken)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, LoaderCircle, PackageCheck, Send } from 'lucide-react'
+import { Download, LoaderCircle, PackageCheck, Send, X } from 'lucide-react'
 import { studioApi } from '../api'
 import { REVIEW_LABELS } from '../assetReview'
 import { defaultDestination, shipSummary } from '../shipping'
@@ -82,7 +82,7 @@ export default function ShipDialog({ source, onClose, onShipped }: {
   return <Dialog className="edit-dialog ship-dialog" onClose={onClose} labelledBy="ship-title">
     <header>
       <div><p className="eyebrow">Ship to game</p><h2 id="ship-title">{source.name}</h2></div>
-      <button onClick={onClose} aria-label="Close ship to game">×</button>
+      <button onClick={onClose} aria-label="Close ship to game"><X size={18} /></button>
     </header>
     <div className="edit-dialog-body">
       {receipt

@@ -2146,7 +2146,8 @@ public sealed class StudioRepository(
     public async Task<RepositoryResult<AssetReviewNoteSummary>> AddAssetReviewNoteAsync(
         Guid assetId,
         CreateAssetReviewNoteRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? context = null)
     {
         var asset = await db.Assets.AsNoTracking()
             .Where(x => x.Id == assetId)
@@ -2164,6 +2165,7 @@ public sealed class StudioRepository(
             State = "Open",
             CreatedAt = timeProvider.GetUtcNow(),
             Anchor = AssetReviewNoteAnchors.None,
+            Context = context,
         };
         var pointed = request.X is not null || request.Y is not null;
         var timed = request.TimeSeconds is not null;

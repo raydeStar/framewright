@@ -70,13 +70,13 @@ test('a camera move sets both video endpoints from one image without generating 
       // 25% travel crops each window to 80% of the 1280x720 source.
       expect([window.width, window.height]).toEqual([1024, 576])
     }
-    const strip = page.getByRole('region', { name: 'Video endpoints' })
+    const strip = page.getByRole('region', { name: 'Video frames' })
     await expect(strip.getByLabel('Shot Start Frame')).toHaveValue(start.id)
     await expect(strip.getByLabel('Shot Last Frame')).toHaveValue(last.id)
 
     // The next video brief describes the same move.
     await page.getByRole('button', { name: 'Generate video from this image' }).click()
-    await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Motion and directing brief' })).toHaveValue(/Slow lateral truck right at constant framing/)
+    await expect(page.getByRole('dialog').getByRole('textbox', { name: 'What moves, and how' })).toHaveValue(/Slow lateral truck right at constant framing/)
   } finally {
     await restoreProject(page, original.id, name)
   }

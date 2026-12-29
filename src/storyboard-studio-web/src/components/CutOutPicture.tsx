@@ -48,7 +48,7 @@ export default function CutOutPicture({ asset, onQueued, onFinished }: {
     try {
       const job = await studioApi.cutOut(asset.id)
       setQueued(true)
-      onQueued(`Cutting out ${asset.displayName || asset.originalFileName}. The new revision appears in this stack when ComfyUI finishes.`)
+      onQueued(`Cutting out ${asset.displayName || asset.originalFileName}. The new version appears here when ComfyUI finishes.`)
       void follow(job)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The cut out could not be queued.')

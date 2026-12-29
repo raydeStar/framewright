@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Aperture, ArrowLeft, AudioLines, ArrowRight, BadgeCheck, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleDot, CircleSlash, Clapperboard, Plus, Film, GalleryHorizontalEnd, Globe2, Grid2X2, Library, LoaderCircle, LockKeyhole, MessageCircle, RefreshCw, Search, Sparkles, WandSparkles, X } from 'lucide-react'
+import { Aperture, ArrowLeft, AudioLines, ArrowRight, BadgeCheck, Bot, Boxes, Check, ChevronDown, CircleAlert, CircleDot, CircleSlash, Clapperboard, Plus, Film, GalleryHorizontalEnd, Globe2, Grid2X2, Library, LoaderCircle, LockKeyhole, MessageCircle, PersonStanding, RefreshCw, Search, Settings, Sparkles, WandSparkles, X } from 'lucide-react'
 import { ApiError, studioApi } from './api'
+import { approvalWords } from './approvalWords'
 import { drawingDraft } from './drawingFiles'
 import { getSupersededJobIds } from './jobState'
 import Dialog from './components/Dialog'
@@ -19,6 +20,7 @@ import { SampleArtContext } from './sampleArt'
 import AuthorityLibraryDialog from './components/AuthorityLibraryDialog'
 import WorldWorkspace from './components/WorldWorkspace'
 const SceneWorkspace = lazy(() => import('./components/SceneWorkspace'))
+const AnimateWorkspace = lazy(() => import('./components/AnimateWorkspace'))
 // Sound review only loads when someone opens it.
 const SfxReviewWorkspace = lazy(() => import('./components/SfxReviewWorkspace'))
 import { BoardWorkspace, MusicLibraryDialog, ReviewWorkspace, SequenceWorkspace, ShotWorkspace } from './components/StudioWorkspaces'
@@ -28,15 +30,16 @@ import type { AgentActivityEntry, AssetGenerationDraft, AssetSummary, CodexAssis
 
 const SketchWorkspace = lazy(() => import('./components/SketchWorkspace'))
 
-const workspaceItems: { id: Workspace; label: string; icon: React.ReactNode }[] = [
-  { id: 'board', label: 'Board', icon: <Grid2X2 /> },
-  { id: 'assets', label: 'Assets', icon: <Library /> },
-  { id: 'sounds', label: 'Sounds', icon: <AudioLines /> },
-  { id: 'world', label: 'World', icon: <Globe2 /> },
-  { id: 'scene', label: 'Scene', icon: <Boxes /> },
-  { id: 'shot', label: 'Shot', icon: <Aperture /> },
-  { id: 'review', label: 'Review', icon: <GalleryHorizontalEnd /> },
-  { id: 'sequence', label: 'Sequence', icon: <Clapperboard /> },
+const workspaceItems: { id: Workspace; label: string; hint: string; icon: React.ReactNode }[] = [
+  { id: 'board', label: 'Board', hint: 'Every shot and reference at a glance', icon: <Grid2X2 /> },
+  { id: 'assets', label: 'Assets', hint: 'Images, 3D models, audio and video', icon: <Library /> },
+  { id: 'sounds', label: 'Sounds', hint: 'Listen, compose music and review sound effects', icon: <AudioLines /> },
+  { id: 'world', label: 'World', hint: 'The look and rules every picture follows', icon: <Globe2 /> },
+  { id: 'animate', label: 'Animate', hint: 'Rig a character, test how it bends and make it move', icon: <PersonStanding /> },
+  { id: 'scene', label: 'Scene', hint: '3D staging, cameras and blockouts', icon: <Boxes /> },
+  { id: 'shot', label: 'Shot', hint: 'One shot: its picture, notes and details', icon: <Aperture /> },
+  { id: 'review', label: 'Review', hint: 'Compare versions and check a shot', icon: <GalleryHorizontalEnd /> },
+  { id: 'sequence', label: 'Sequence', hint: 'Play, add sound and export the film', icon: <Clapperboard /> },
 ]
 
 export default function App() {
@@ -68,6 +71,8 @@ export default function App() {
   const [assetLandingId, setAssetLandingId] = useState<string>()
   const [authorityGeneration, setAuthorityGeneration] = useState<{ authorityId: string; expectedVersion: number; description: string; lockedConstraint: string }>()
   const [selectedAuthorityId, setSelectedAuthorityId] = useState<string | undefined>(openedAt.authorityId)
+  // The character open in Rig & Animate, which its address names.
+  const [characterId, setCharacterId] = useState<string | undefined>(openedAt.characterId)
   const [directorMode, setDirectorMode] = useState(false)
   const [displayedRevision, setDisplayedRevision] = useState<{ shotId: string; version: number; archived: boolean }>()
   const [commentPin, setCommentPin] = useState<{ x: number; y: number } | null>(null)
@@ -190,8 +195,8 @@ export default function App() {
   // workspace, shot or reference adds a step that Back returns from.
   useEffect(() => {
     if (!studio || workspace === 'assets' || musicDialog) return
-    showRoute(formatWorkspaceRoute(workspace, selectedId || undefined, selectedAuthorityId))
-  }, [selectedAuthorityId, selectedId, studio, workspace, musicDialog])
+    showRoute(formatWorkspaceRoute(workspace, selectedId || undefined, selectedAuthorityId, characterId))
+  }, [characterId, selectedAuthorityId, selectedId, studio, workspace, musicDialog])
   // Back and Forward change the address first; the studio follows it. This is
   // the same move as choosing that workspace from the rail, so it leaves
   // unsaved edits exactly as the rail would. The library reads its own view,
@@ -201,6 +206,7 @@ export default function App() {
       const route = parseRoute(window.location.pathname, window.location.search)
       if (route.shotId) setSelectedId(route.shotId)
       if (route.authorityId) setSelectedAuthorityId(route.authorityId)
+      if (route.workspace === 'animate') setCharacterId(route.characterId)
       // What was open over the last place stays behind with it: a drawing, a
       // library launch, the music window unless this address names one. A
       // finished job points the library at its result for the next visit, but
@@ -326,7 +332,7 @@ export default function App() {
   const ratify = async () => {
     if (!selected || actionBusy) return
     setActionBusy(true)
-    try { await studioApi.ratify(selected.id, selected.version); setToast(`${selected.code} v${selected.version} is approved and protected.`); await refresh() }
+    try { await studioApi.ratify(selected.id, selected.version); setToast(`${selected.code} v${selected.version} is approved.`); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not approve this version.') }
     finally { setActionBusy(false) }
   }
@@ -342,7 +348,7 @@ export default function App() {
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save the comment.') }
   }
   const resolveComment = async (commentId: string) => {
-    try { await studioApi.resolveComment(commentId); setToast('Feedback resolved. The approval gate has been updated.'); await refresh() }
+    try { await studioApi.resolveComment(commentId); setToast('Feedback resolved.'); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not resolve the comment.') }
   }
   const moveComment = async (commentId: string, x: number, y: number) => {
@@ -369,7 +375,7 @@ export default function App() {
   const activeShotJob = selected && studio.jobs.find(job => job.shotId === selected.id && (job.state === 'Queued' || job.state === 'Running'))
   const generationBusy = actionBusy || Boolean(activeShotJob)
   // Board, Assets, and World are project-level workspaces; the others need a shot.
-  const active: Workspace = selected || workspace === 'assets' || workspace === 'sounds' || workspace === 'world' || workspace === 'scene' || (workspace === 'authority' && selectedAuthority) ? workspace : 'board'
+  const active: Workspace = selected || workspace === 'assets' || workspace === 'sounds' || workspace === 'world' || workspace === 'animate' || workspace === 'scene' || (workspace === 'authority' && selectedAuthority) ? workspace : 'board'
   const openAsset = (asset: AssetSummary) => {
     if (asset.projectId !== studio.project.id || asset.isArchived) return
     const view = ({ Image: 'images', Video: 'video', Model: 'models', Audio: 'audio' } as const)[asset.kind]
@@ -422,26 +428,26 @@ export default function App() {
     <a className="skip-link" href="#studio-workspace">Skip to workspace</a>
     <aside className="workspace-rail" aria-label="Workspaces">
       <button className="brand" onClick={() => setWorkspace('board')} aria-label="Framewright home" title="Framewright · Build every shot with intention"><div className="brand-glyph"><Film size={20} /></div><span>FRAME</span></button>
-      <nav aria-label="Production workspaces">{workspaceItems.map(item => <button key={item.id} aria-current={active === item.id ? 'page' : undefined} disabled={!selected && !['board', 'assets', 'sounds', 'world', 'scene'].includes(item.id)} title={!selected && !['board', 'assets', 'sounds', 'world', 'scene'].includes(item.id) ? 'Add a shot to this sequence first.' : undefined} className={active === item.id ? 'active' : ''} onClick={() => {
+      <nav aria-label="Production workspaces">{workspaceItems.map(item => <button key={item.id} aria-current={active === item.id ? 'page' : undefined} disabled={!selected && !['board', 'assets', 'sounds', 'world', 'animate', 'scene'].includes(item.id)} title={!selected && !['board', 'assets', 'sounds', 'world', 'animate', 'scene'].includes(item.id) ? 'Add a shot to this sequence first.' : item.hint} className={active === item.id ? 'active' : ''} onClick={() => {
           if (item.id === 'assets') { setAssetGenerationDraft(undefined); setLibraryLaunch(undefined); setAssetLandingId(undefined) }
           setWorkspace(item.id)
         }}>{item.icon}<span>{item.label}</span></button>)}</nav>
-      <div className="rail-bottom"><button className="rail-tools" onClick={() => setToolbox('updates')} title="New & updated tools" aria-label="New and updated tools"><Sparkles /><span>Updates</span></button></div>
+      <div className="rail-bottom"><button className="rail-tools" onClick={() => setToolbox('updates')} title="New tools and recent updates" aria-label="New tools and updates"><Sparkles /><span>New tools</span></button></div>
     </aside>
     <section className={`app-main workspace-${active}`}>
       <header className="context-bar">
-        <div className="project-lead"><button className="project-back" onClick={() => setWorkspace('board')} aria-label="Return to shot board"><ArrowLeft size={17} /></button><ProjectSwitcher project={studio.project} creating={creatingProject} onCreatingChange={setCreatingProject} onError={setError} onSwitched={message => {
+        <div className="project-lead">{active !== 'board' && <button className="project-back" onClick={() => setWorkspace('board')} aria-label="Return to shot board" title="Return to shot board"><ArrowLeft size={17} /></button>}<ProjectSwitcher project={studio.project} creating={creatingProject} onCreatingChange={setCreatingProject} onError={setError} onSwitched={message => {
           // Switching replaces every entity on screen, so shot-scoped state is
           // dropped rather than carried into a project that does not contain it.
-          setSelectedId(''); setSelectedAuthorityId(undefined); setReviewCandidateId(undefined)
+          setSelectedId(''); setSelectedAuthorityId(undefined); setCharacterId(undefined); setReviewCandidateId(undefined)
           setLibraryLaunch(undefined); setVideoLaunch(undefined); setSequenceTool(undefined); setMusicDialog(false); setToolbox(undefined)
           setAssetGenerationDraft(undefined); setAssetLandingId(undefined); setAuthorityGeneration(undefined)
           setCommentPin(null); setCommentReference(undefined); setCodexResult(null)
           setWorkspace('board'); setBoardView('shots')
           setToast(message); void refresh()
         }} /></div>
-        <div className="context-center"><span>{studio.project.sequenceCode}</span><i />{shotScoped && selected && <><span>{selected.code}</span><i /></>}{active === 'authority' && selectedAuthority && <><span>{selectedAuthority.name}</span><i /></>}<strong>{active === 'authority' ? 'Authority' : workspaceItems.find(x => x.id === active)?.label}</strong></div>
-        <div className="context-actions"><button className="agent-button" data-testid="agent-activity-button" onClick={() => { setAgentOpen(true); void loadAgentProposals() }}><Bot size={15} /><i className={webMcpAvailable ? 'online-dot' : 'offline-dot'} />Agent</button><button className="search-button studio-find" onClick={() => setCommandOpen(true)} aria-label="Open command palette"><Search size={16} /><span>Search studio</span><kbd>Ctrl K</kbd></button><button className="connection-button" title="Settings, connections and storage" onClick={() => { setSetupOpen(true); void inspectIntegrations() }}><CircleDot size={15} />Local studio</button><button className="primary studio-create" onClick={() => setToolbox('all')} aria-label="Create and explore" title="Create and explore"><Plus size={17} />Create</button></div>
+        <div className="context-center"><span>{studio.project.sequenceCode}</span><i />{shotScoped && selected && <><span>{selected.code}</span><i /></>}{active === 'authority' && selectedAuthority && <><span>{selectedAuthority.name}</span><i /></>}<strong>{active === 'authority' ? 'Reference' : workspaceItems.find(x => x.id === active)?.label}</strong></div>
+        <div className="context-actions"><button className="search-button studio-find" onClick={() => setCommandOpen(true)} aria-label="Search studio"><Search size={16} /><span>Search studio</span><kbd>Ctrl K</kbd></button><button className="agent-button" data-testid="agent-activity-button" title="Optional: suggestions from a connected AI agent" onClick={() => { setAgentOpen(true); void loadAgentProposals() }}><Bot size={15} />Agent{webMcpAvailable && <i className="online-dot" title="An agent can connect" />}</button><button className="connection-button" title="Image generation, connections and storage" onClick={() => { setSetupOpen(true); void inspectIntegrations() }}><Settings size={15} />Settings</button><button className="primary studio-create" onClick={() => setToolbox('all')} aria-label="Create and explore" title="Create and explore"><Plus size={17} />Create</button></div>
       </header>
 
       <div id="studio-workspace" className="workspace-host" tabIndex={-1}>
@@ -449,7 +455,7 @@ export default function App() {
         {active === 'board' && <BoardWorkspace shortcuts={<>
           <BoardShortcuts onTool={openTool} onMore={() => setToolbox('all')} />
           {!studio.shots.length && <BoardLibrary key={studio.project.id} projectId={studio.project.id} open={openAsset} onTool={openTool} />}
-        </>} studio={studio} selectedId={selected?.id ?? ''} initialView={boardView} banner={studio.project.isSample ? <SampleWelcome key={studio.project.id} projectId={studio.project.id} onStartProject={() => setCreatingProject(true)} /> : undefined} onViewChange={setBoardView} onSelect={setSelectedId} onOpen={id => { setSelectedId(id); setWorkspace('shot') }} onCreateShot={initialImage => setEntityEditor({ kind: 'shot', initialImage })} onCreateAuthority={() => setEntityEditor({ kind: 'authority' })} onEditAuthority={authority => { setBoardView('authorities'); setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenLibrary={() => setLibraryOpen(true)} onChanged={message => { if (message) setToast(message); void refresh() }} />}
+        </>} studio={studio} selectedId={selected?.id ?? ''} initialView={boardView} banner={studio.project.isSample ? <SampleWelcome key={studio.project.id} projectId={studio.project.id} onStartProject={() => setCreatingProject(true)} /> : undefined} onViewChange={setBoardView} onSelect={setSelectedId} onOpen={id => { setSelectedId(id); setWorkspace('shot') }} onCreateShot={initialImage => setEntityEditor({ kind: 'shot', initialImage })} onCreateAuthority={() => setEntityEditor({ kind: 'authority' })} onEditAuthority={authority => { setBoardView('authorities'); setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenLibrary={() => setLibraryOpen(true)} onOpenWorld={() => setWorkspace('world')} onChanged={message => { if (message) setToast(message); void refresh() }} />}
         {active === 'assets' && !assetGenerationDraft && <AssetWorkspace key={libraryLaunch?.token ?? studio.project.id} launch={libraryLaunch} onTool={openTool} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={noteAssetView} studio={studio} initialAssetId={assetLandingId} onEditAuthority={authority => { setSelectedAuthorityId(authority.id); setWorkspace('authority') }} onOpenGeneration={draft => { setDirectorMode(false); setLibraryLaunch(undefined); setAssetLandingId(undefined); setAssetGenerationDraft(draft) }} onOpenSequence={() => setWorkspace('sequence')} onJobQueued={acceptQueuedJob} onToast={setToast} />}
         {active === 'assets' && assetGenerationDraft && <Suspense fallback={<WorkspaceLoading label="Opening image workspace" />}><SketchWorkspace key={assetGenerationDraft.id} shot={selected ?? assetFallbackShot(assetGenerationDraft)} references={studio.references} assetDraft={assetGenerationDraft} onSwitchDrawing={setAssetGenerationDraft} onPictureSaved={id => {
           setAssetGenerationDraft(undefined)
@@ -459,11 +465,12 @@ export default function App() {
           setToast('Drawing saved in Images. Your editable draft stays in the drawing pad.')
         }} onOpenFrame={() => setAssetGenerationDraft(undefined)} onJobQueued={() => undefined} onAssetJobQueued={job => { acceptQueuedJob(job); setAssetGenerationDraft(undefined); setToast(`${job.shotCode} queued. You can keep working while Framewright renders it.`) }} /></Suspense>}
         {active === 'sounds' && <Suspense fallback={<WorkspaceLoading label="Opening sound review" />}><SfxReviewWorkspace onCompose={() => setMusicDialog(true)} onLibrary={() => openTool('audio')} key={studio.project.id} onToast={setToast} /></Suspense>}
+        {active === 'animate' && <Suspense fallback={<WorkspaceLoading label="Opening Rig & Animate" />}><AnimateWorkspace key={studio.project.id} characterId={characterId} onCharacter={setCharacterId} onToast={setToast} /></Suspense>}
         {active === 'scene' && <Suspense fallback={<WorkspaceLoading label="Opening scenes" />}><SceneWorkspace onTool={openTool} studio={studio} onToast={setToast} proposalSignal={sceneProposalSignal} performanceProposalSignal={performanceProposalSignal} blockoutSignal={sceneBlockoutSignal} directorMode={directorMode} onDirectorMode={setDirectorMode} onDirectorView={view => { sceneViewRef.current = view }} onShotRendered={shotId => { setSelectedId(shotId); setWorkspace('review'); void refresh() }} onTakeRendered={shotId => { setSelectedId(shotId); setWorkspace('shot'); void refresh() }} initialSceneId={sceneToOpen} /></Suspense>}
         {active === 'world' && <WorldWorkspace project={studio.project} onSaved={(saved, message) => { setStudio(current => current ? { ...current, project: saved } : current); setToast(message) }} />}
         {active === 'authority' && selectedAuthority && !assetGenerationDraft && <AuthorityWorkspace studio={studio} authority={selectedAuthority} onBack={() => { setBoardView('authorities'); setWorkspace('board') }} onOpenGeneration={(draft, revision) => { setAuthorityGeneration({ authorityId: selectedAuthority.id, expectedVersion: selectedAuthority.version, ...revision }); setAssetGenerationDraft(draft) }} onJobQueued={acceptQueuedJob} onChanged={(saved, message) => { setSelectedAuthorityId(saved.id); setToast(message); void refresh() }} onDeleted={message => { setSelectedAuthorityId(undefined); setBoardView('authorities'); setWorkspace('board'); setToast(message); void refresh() }} />}
         {active === 'authority' && selectedAuthority && assetGenerationDraft && authorityGeneration && <Suspense fallback={<WorkspaceLoading label="Opening reference workspace" />}><SketchWorkspace key={assetGenerationDraft.id} shot={selected ?? assetFallbackShot(assetGenerationDraft)} references={studio.references} assetDraft={assetGenerationDraft} authorityTarget={{ referenceId: authorityGeneration.authorityId, expectedVersion: authorityGeneration.expectedVersion, description: authorityGeneration.description, lockedConstraint: authorityGeneration.lockedConstraint }} onOpenFrame={() => { setAssetGenerationDraft(undefined); setAuthorityGeneration(undefined) }} onJobQueued={() => undefined} onAssetJobQueued={job => { acceptQueuedJob(job); setAssetGenerationDraft(undefined); setAuthorityGeneration(undefined); setToast(`${job.shotCode} queued. Its new reference version will attach automatically when ready.`) }} /></Suspense>}
-        {active === 'shot' && selected && <ShotWorkspace videoLaunch={videoLaunch} onVideoConsumed={() => setVideoLaunch(undefined)} studio={studio} shot={selected} comments={comments} references={references} tool={tool} setTool={setTool} directorMode={directorMode} onDirectorMode={setDirectorMode} onOpenSetup={() => { setSetupOpen(true); void inspectIntegrations() }} setupRevision={integrations} onDisplayedRevision={noteDisplayedRevision} onAddComment={(x, y, reference) => { setCommentPin({ x, y }); setCommentReference(reference); setCommentText(reference ? `Use this approved reference for the subject or region marked here.` : '') }} onMoveComment={moveComment} onResolveReferencePin={resolveComment} onRatify={ratify} onOpenReview={candidateId => { setReviewCandidateId(candidateId); setWorkspace('review') }} onOpenAssets={() => setWorkspace('assets')} onOpenScene={sceneId => { setSceneToOpen(sceneId); setWorkspace('scene') }} onEdit={() => setEntityEditor({ kind: 'shot', shot: selected })} onShotSaved={saved => { setStudio(current => current ? { ...current, shots: current.shots.map(item => item.id === saved.id ? saved : item) } : current); setToast(`${saved.code} intent saved${saved.version !== selected.version ? ` as working v${saved.version}` : ''}.`); void refresh(true) }} onShotContractSaved={(saved, message) => { setStudio(current => current ? { ...current, shots: current.shots.map(item => item.id === saved.id ? saved : item) } : current); setToast(message); void refresh(true) }} onCandidatesChanged={async message => { setToast(message); await refresh() }} onJobQueued={() => { setToast('Generation started. It will keep running if you leave this shot.'); void followGeneration(selected.id, selected.version) }} onAskCodex={() => void askCodex()} codexBusy={codexBusy} generationBusy={generationBusy} activeJob={activeShotJob} implementationRequest={codexImplementation} onImplementationConsumed={() => setCodexImplementation(undefined)} onSketchLaunchConsumed={() => undefined} />}
+        {active === 'shot' && selected && <ShotWorkspace videoLaunch={videoLaunch} onVideoConsumed={() => setVideoLaunch(undefined)} studio={studio} shot={selected} comments={comments} references={references} tool={tool} setTool={setTool} directorMode={directorMode} onDirectorMode={setDirectorMode} onOpenSetup={() => { setSetupOpen(true); void inspectIntegrations() }} setupRevision={integrations} onDisplayedRevision={noteDisplayedRevision} onAddComment={(x, y, reference) => { setCommentPin({ x, y }); setCommentReference(reference); setCommentText(reference ? `Use this approved reference for the subject or region marked here.` : '') }} onMoveComment={moveComment} onResolveReferencePin={resolveComment} onRatify={ratify} onOpenReview={candidateId => { setReviewCandidateId(candidateId); setWorkspace('review') }} onOpenAssets={() => setWorkspace('assets')} onOpenScene={sceneId => { setSceneToOpen(sceneId); setWorkspace('scene') }} onEdit={() => setEntityEditor({ kind: 'shot', shot: selected })} onShotSaved={saved => { setStudio(current => current ? { ...current, shots: current.shots.map(item => item.id === saved.id ? saved : item) } : current); setToast(`${saved.code} description saved${saved.version !== selected.version ? ` as working v${saved.version}` : ''}.`); void refresh(true) }} onShotContractSaved={(saved, message) => { setStudio(current => current ? { ...current, shots: current.shots.map(item => item.id === saved.id ? saved : item) } : current); setToast(message); void refresh(true) }} onCandidatesChanged={async message => { setToast(message); await refresh() }} onJobQueued={() => { setToast('Generation started. It will keep running if you leave this shot.'); void followGeneration(selected.id, selected.version) }} onAskCodex={() => void askCodex()} codexBusy={codexBusy} generationBusy={generationBusy} activeJob={activeShotJob} implementationRequest={codexImplementation} onImplementationConsumed={() => setCodexImplementation(undefined)} onSketchLaunchConsumed={() => undefined} />}
         {active === 'review' && selected && <ReviewWorkspace studio={studio} shot={selected} comments={comments} initialCandidateId={reviewCandidateId} onReturnToShot={() => setWorkspace('shot')} onResolveComment={id => void resolveComment(id)} onCandidatesChanged={async message => { setToast(message); await refresh() }} generationBusy={generationBusy} />}
         {active === 'sequence' && selected && <SequenceWorkspace musicOpen={musicDialog} setMusicOpen={setMusicDialog} launch={sequenceTool} onConsumed={() => setSequenceTool(undefined)} studio={studio} selectedId={selected.id} onSelect={setSelectedId} onReordered={() => void refresh()} onJobQueued={acceptQueuedJob} />}
         </ErrorBoundary>
@@ -486,7 +493,7 @@ export default function App() {
       setEntityEditor(null)
       // Bind the new shot immediately, without briefly displaying the previous one.
       if (!entityEditor.shot) setStudio(prev => prev && !prev.shots.some(s => s.id === saved.id) ? { ...prev, shots: [...prev.shots, saved] } : prev)
-      setSelectedId(saved.id); setWorkspace('shot'); setToast(`${saved.code} ${saved.currentAssetId ? 'image draft created' : 'intent saved'}.`); void refresh() }} />}
+      setSelectedId(saved.id); setWorkspace('shot'); setToast(`${saved.code} ${saved.currentAssetId ? 'added with its picture' : 'added to the board'}.`); void refresh() }} />}
     {entityEditor?.kind === 'authority' && <AuthorityEditorDialog onClose={() => setEntityEditor(null)} onSaved={saved => { setEntityEditor(null); setBoardView('authorities'); setSelectedAuthorityId(saved.id); setWorkspace('authority'); setToast(`${saved.name} v${saved.version} created as reference.`); void refresh() }} />}
     {libraryOpen && <AuthorityLibraryDialog onClose={() => setLibraryOpen(false)} onError={setError} onChanged={message => { setToast(message); void refresh() }} />}
     {agentOpen && <AgentActivityPanel available={webMcpAvailable} enabled={agentToolsEnabled} detail={webMcpDetail} activity={agentActivity} proposals={agentProposals} loadError={proposalLoadError} shots={studio.shots} onToggleEnabled={() => setAgentToolsEnabled(value => !value)} onClose={() => setAgentOpen(false)} onRefresh={() => void loadAgentProposals()} onUpdated={() => void loadAgentProposals()} onApply={applyProposal} />}
@@ -657,12 +664,12 @@ function AgentActivityPanel({ available, enabled, detail, activity, proposals, l
   // than in a toast that disappears before it is read.
   const apply = async (proposal: ShotRevisionProposalSummary) => { setBusy(true); setFailure(undefined); try { setFailure(await onApply(proposal)) } finally { setBusy(false) } }
   return <aside className="agent-activity-panel" data-testid="agent-activity-panel" role="dialog" aria-labelledby="agent-activity-title">
-    <header><div><p className="eyebrow">Shared human-agent workspace</p><h2 id="agent-activity-title">Agent activity</h2></div><button onClick={onClose} aria-label="Close agent activity"><X /></button></header>
+    <header><div><p className="eyebrow">Optional</p><h2 id="agent-activity-title">Agent activity</h2></div><button onClick={onClose} aria-label="Close agent activity"><X /></button></header>
+    <p className="agent-intro">An AI agent running in your browser can look at your project and suggest changes. Nothing here is needed to use Framewright, and a suggestion only changes a shot after you apply it.</p>
     <section className={`agent-availability ${available ? 'available' : ''}`}><CircleDot size={17} /><div><strong>{available ? 'WebMCP available' : enabled ? 'WebMCP unavailable' : 'WebMCP paused'}</strong><p>{detail}</p></div><button data-testid="agent-tools-toggle" onClick={onToggleEnabled}>{enabled ? 'Pause tools' : 'Enable tools'}</button></section>
-    <section><div className="agent-section-title"><h3>Registered tools</h3><span>{available ? FRAMEWRIGHT_WEBMCP_TOOL_NAMES.length : 0}</span></div><div className="agent-tools">{FRAMEWRIGHT_WEBMCP_TOOL_NAMES.map(name => <code key={name}>{name}</code>)}</div></section>
-    <section><div className="agent-section-title"><h3>Revision proposals</h3><button onClick={onRefresh}><RefreshCw size={14} />Refresh</button></div>
+    <section><div className="agent-section-title"><h3>Suggested changes</h3><button onClick={onRefresh}><RefreshCw size={14} />Refresh</button></div>
       {loadError && <p role="alert">{loadError}</p>}
-      {!loadError && proposals.length === 0 && <p className="agent-empty">No agent proposals yet. Your canonical shots remain untouched.</p>}
+      {!loadError && proposals.length === 0 && <p className="agent-empty">No agent proposals yet. Your shots are unchanged.</p>}
       {proposals.map(proposal => { const shot = shots.find(item => item.id === proposal.shotId); const draft = editing?.id === proposal.id ? editing : proposal; return <article className="proposal-card" key={proposal.id} data-testid="agent-proposal-card">
         <div className="proposal-heading"><div><span>{shot?.code ?? 'Shot'} · base v{proposal.baseVersion}</span><strong>{proposal.state}</strong></div><em>{proposal.desiredMediaType}</em></div>
         <div className="proposal-diff"><div><small>Before · shot intent</small><p>{shot?.description ?? 'Shot no longer available.'}</p><p>{shot?.action}</p></div><div><small>After · proposed direction</small>{proposal.state === 'Pending' ? <><textarea aria-label="Proposed creative direction" value={draft.creativeDirection} maxLength={1000} onChange={event => setEditing({ ...draft, creativeDirection: event.target.value })} /><textarea aria-label="Proposal rationale" value={draft.rationale} maxLength={600} onChange={event => setEditing({ ...draft, rationale: event.target.value })} /></> : <><p>{proposal.creativeDirection}</p><p>{proposal.rationale}</p></>}</div></div>
@@ -674,7 +681,8 @@ function AgentActivityPanel({ available, enabled, detail, activity, proposals, l
         {failure && <p className="proposal-failure" role="alert" data-testid="agent-proposal-failure">{failure}</p>}
       </article> })}
     </section>
-    <section><div className="agent-section-title"><h3>Recent calls</h3><span>{activity.length}</span></div>{activity.length === 0 ? <p className="agent-empty">Waiting for the first browser tool call.</p> : <ol className="agent-log">{activity.map(item => <li key={item.id}><i className={item.state.toLowerCase()} /><div><strong>{item.tool}</strong><span>{item.message}</span></div><time>{new Date(item.at).toLocaleTimeString()}</time></li>)}</ol>}</section>
+    <section><div className="agent-section-title"><h3>Recent activity</h3><span>{activity.length}</span></div>{activity.length === 0 ? <p className="agent-empty">No agent has used this project in this tab yet.</p> : <ol className="agent-log">{activity.map(item => <li key={item.id}><i className={item.state.toLowerCase()} /><div><strong>{item.tool}</strong><span>{item.message}</span></div><time>{new Date(item.at).toLocaleTimeString()}</time></li>)}</ol>}</section>
+    <details className="agent-tool-list"><summary>What an agent can do here <span>{available ? `${FRAMEWRIGHT_WEBMCP_TOOL_NAMES.length} tools` : 'not connected'}</span></summary><div className="agent-tools">{FRAMEWRIGHT_WEBMCP_TOOL_NAMES.map(name => <code key={name}>{name}</code>)}</div></details>
   </aside>
 }
 
@@ -747,12 +755,12 @@ function CommandPalette({ studio, onClose, onWorkspace, onShot, onTool, onAsset 
     <header><Search size={19} /><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={handleKeys} placeholder="Search shots, assets, tags and tools" aria-label="Find a shot or workspace" role="combobox" aria-expanded={actionCount > 0} aria-controls="command-results" aria-autocomplete="list" aria-activedescendant={actionCount > 0 ? optionId(activeIndex) : undefined} /><kbd>Esc</kbd></header>
     <h2 id="command-title" className="sr-only">Find a shot or workspace</h2>
     <div id="command-results" className="command-results" role="listbox" aria-label="Shots and workspaces">
-      {workspaces.length > 0 && <div className="command-group" role="group" aria-label={normalized ? 'Matching workspaces' : 'Workspaces'}><p>{normalized ? 'Matching workspaces' : 'Workspaces'}</p>{workspaces.map((item, index) => <button key={item.id} id={optionId(index)} role="option" aria-selected={activeIndex === index} className={activeIndex === index ? 'active' : ''} onMouseEnter={() => setActiveIndex(index)} onClick={() => onWorkspace(item.id)}>{item.icon}<span><strong>{item.label}</strong><small>{item.id === 'board' ? 'Shots and references' : item.id === 'assets' ? 'Images, music, audio, and video' : item.id === 'sounds' ? 'Accept or reject MOSS sound takes' : item.id === 'world' ? 'Universal style and canon laws' : item.id === 'shot' ? 'Frame, feedback, and constraints' : item.id === 'review' ? 'Compare and approve' : item.id === 'scene' ? '3D staging, cameras and blockouts' : 'Picture and audio assembly'}</small></span><ArrowRight size={16} /></button>)}</div>}
+      {workspaces.length > 0 && <div className="command-group" role="group" aria-label={normalized ? 'Matching workspaces' : 'Workspaces'}><p>{normalized ? 'Matching workspaces' : 'Workspaces'}</p>{workspaces.map((item, index) => <button key={item.id} id={optionId(index)} role="option" aria-selected={activeIndex === index} className={activeIndex === index ? 'active' : ''} onMouseEnter={() => setActiveIndex(index)} onClick={() => onWorkspace(item.id)}>{item.icon}<span><strong>{item.label}</strong><small>{item.hint}</small></span><ArrowRight size={16} /></button>)}</div>}
       {tools.length > 0 && <div className="command-group" role="group" aria-label="Matching tools"><p>Tools</p>{tools.map((item, i) => {
         const index = i + workspaces.length
         return <button key={item.id} role="option" id={optionId(index)} aria-selected={index === activeIndex} className={index === activeIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(index)} onClick={() => onTool(item.id)}><item.icon /><span><strong>{item.label}</strong><small>{item.detail}</small></span><ArrowRight size={16} /></button>
       })}</div>}
-      {shots.length > 0 && <div className="command-group" role="group" aria-label={normalized ? 'Matching shots' : 'Shots'}><p>{normalized ? 'Matching shots' : 'Shots'}</p>{shots.slice(0, 6).map((shot, index) => { const actionIndex = workspaceCount + index; return <button key={shot.id} id={optionId(actionIndex)} role="option" aria-selected={activeIndex === actionIndex} className={activeIndex === actionIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(actionIndex)} onClick={() => onShot(shot.id)}><span className="command-code">{shot.code}</span><span><strong>{shot.title}</strong><small>{shot.stage} v{shot.version} · {shot.approval}</small></span><ArrowRight size={16} /></button> })}</div>}
+      {shots.length > 0 && <div className="command-group" role="group" aria-label={normalized ? 'Matching shots' : 'Shots'}><p>{normalized ? 'Matching shots' : 'Shots'}</p>{shots.slice(0, 6).map((shot, index) => { const actionIndex = workspaceCount + index; return <button key={shot.id} id={optionId(actionIndex)} role="option" aria-selected={activeIndex === actionIndex} className={activeIndex === actionIndex ? 'active' : ''} onMouseEnter={() => setActiveIndex(actionIndex)} onClick={() => onShot(shot.id)}><span className="command-code">{shot.code}</span><span><strong>{shot.title}</strong><small>{shot.stage} v{shot.version} · {approvalWords[shot.approval]}</small></span><ArrowRight size={16} /></button> })}</div>}
       {media.length > 0 && <div className="command-group" role="group" aria-label="Matching assets"><p>Assets</p>{media.map((asset, i) => {
         const index = i + mediaStart
         return <button key={asset.id} id={optionId(index)} role="option" aria-selected={activeIndex === index}

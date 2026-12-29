@@ -1,0 +1,16 @@
+name: Suggest an idea
+description: Something that would make your work easier
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: The part of making a film or storyboard that is hard or slow today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Your idea, if you have one. A rough sketch or an example from another tool is welcome.

@@ -244,7 +244,7 @@ export default function SfxReviewWorkspace({ onToast, onLibrary, onCompose }: { 
         </section>
         <section>
           <AudioLines /><h2>Review effects</h2>
-          <p>Connect an existing MOSS sound list to audition each take and export your selections.</p>
+          <p>Have a batch of sound effects made with MOSS? Connect its list, listen to each one and keep the good ones.</p>
           {board ? <button className="secondary" aria-expanded={sourcesOpen} onClick={() => setSourcesOpen(value => !value)}>{sourcesOpen ? 'Close sources' : 'Connect sources'}</button>
             : <button className="secondary" onClick={refresh}>Try again</button>}
         </section>

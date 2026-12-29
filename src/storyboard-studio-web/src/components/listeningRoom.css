@@ -21,7 +21,7 @@ dialog.studio-dialog.listening-room[open]{
 .room-content .room-head{padding-bottom:12px;border-bottom:1px solid #40514a}
 .room-head span{font:12px Consolas,monospace;text-transform:uppercase;letter-spacing:.12em;color:#a2e2d4}
 .room-content .room-title>span{color:#bad4cd;font:13px Consolas,monospace}
-.room-content h2{display:block;font:normal clamp(30px,4vw,53px)/1.05 Georgia,serif;letter-spacing:-.034em;margin:3px 0 8px;overflow-wrap:anywhere}
+.room-content h2{display:block;font:normal clamp(30px,4vw,53px)/1.05 var(--font-display);letter-spacing:-.034em;margin:3px 0 8px;overflow-wrap:anywhere}
 .room-player{border:1px solid #415b51;background:#182a26d9;border-radius:12px;padding:18px 22px;display:grid;gap:15px;box-shadow:0 12px 28px #050a091f}
 .room-content button:not(.primary){background:transparent;color:#e0ede6;cursor:pointer;border:none;min-height:30px;padding:3px}
 .room-content button:disabled{cursor:default}
@@ -44,7 +44,7 @@ dialog.studio-dialog.listening-room[open]{
 .room-content .room-choice>button{flex:1;display:flex;align-items:start;flex-direction:column;text-align:left;gap:10px;width:100%;padding:1px}
 .room-choice button span{display:grid;place-items:center;min-width:27px;height:27px;border-radius:6px;border:1px solid #506d62;font:14px Consolas,monospace}
 .room-choice[data-on=true] button span{color:#15221c;background:#f5bd86;border-color:#f5bd86}
-.room-choice b{font:normal 19px/1.23 Georgia,serif;white-space:normal;overflow-wrap:anywhere}
+.room-choice b{font:normal 19px/1.23 var(--font-display);white-space:normal;overflow-wrap:anywhere}
 .room-content select,.room-content input[type=number]{color:#e6f1ec;background:#11221f;border:1px solid #526c62;border-radius:5px;font-size:12px;padding:7px;max-width:100%;width:100%;min-width:0}
 .room-settings label{display:flex;gap:8px;align-items:center;font-size:13px}.room-settings label>*{max-width:90px!important}
 .room-settings span{margin-right:auto}

@@ -115,8 +115,10 @@ public static class ClipSampler
         if (time <= channel.Times[0]) return channel.Values[0];
         if (time >= channel.Times[^1]) return channel.Values[^1];
 
-        var next = 1;
-        while (next < channel.Times.Length && channel.Times[next] <= time) next++;
+        // Key times run strictly forwards (the inspector refuses any that do
+        // not), so the interval is searched for rather than walked to.
+        var next = Array.BinarySearch(channel.Times, time);
+        next = next >= 0 ? next + 1 : ~next;
         var previous = next - 1;
         if (channel.Interpolation == "STEP") return channel.Values[previous];
 

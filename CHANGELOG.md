@@ -6,6 +6,64 @@
 - Framewright is now licensed under the MIT License, with matching .NET and
   npm package metadata.
 
+### Rig & Animate
+- **A new Animate page.** Pick a character, give it a skeleton, bend it through
+  test poses to find weak spots, and make it move by dragging its hands, feet
+  and hips. What you save is an ordinary motion that scenes can use.
+- **Assistants can animate too.** Connected over MCP, one can pose a character,
+  look at it from several sides, measure sliding feet and stretched skin, and
+  save a motion for you to review.
+- **Fix a rig by hand.** Drag a knee, a hip or any other main joint to where it
+  belongs and make a new rig from it. The old rig stays until you accept the new
+  one. This needs a Reference Asset Compiler that takes placed joints.
+- **Find every joint again.** A character that already has a bad skeleton can be
+  rigged afresh from the version without one.
+- **Something's wrong.** Write down what looks off, and the note keeps the pose,
+  the moment and the side you saw it from. An assistant reads the same notes and
+  can answer with joints for you to try.
+- **The rig check notices misplaced hips.** Hip joints built partway down the
+  thigh, which look like a second knee, are now called out.
+
+- **A walk and a jog that go somewhere.** Animate has six new stock motions:
+  walk, jog, start walking, stop walking, walk to jog and jog to walk. They fit
+  any humanoid and join end to end. The feet stay planted, and the view follows.
+  In a scene, **Root motion** decides whether the character crosses the ground
+  or stays on its mark. Copy one to change it.
+
+### Easier to start with
+- **Empty screens say what to do next.** A shot with no picture offers to
+  sketch it or set up image generation. The empty References board, 3D stage
+  and Asset library each name their first step.
+- **World warns about its starter text.** New projects begin with World text
+  written for one particular film, and it is sent with every picture. World
+  says so until you change it, and an empty Board links there.
+- **Plainer names.** *Local studio* is **Settings**, *Edit intent* is **Edit
+  shot**, *Version stack* is **All versions**, *Video endpoints* is **Video
+  frames**, *Continuity preflight* is **Checks before approval**, *Project
+  contract* is **Film format**, and a reference has a **Description** and a
+  detail that **Must never change**. The approval checks and the delivery to-do
+  list say what is missing in ordinary words. What they check is unchanged.
+- **Settings says which generator to pick**: where each one runs, how you sign
+  in, and which one charges for each picture.
+- **Asking for a change starts with an empty box.** It used to hold a stand-in
+  sentence that would have been sent as your instruction.
+- **Nothing cut off.** Review shows the whole picture and every button on an
+  iPad. Dialogs keep their buttons in view, and codes, counts and headings no
+  longer fall back to a serif font on Windows.
+- **Nothing covered up.** On an iPad, *Director Mode* no longer sits on top of
+  *Next* on the model page. A failed job's notice no longer covers the Quick
+  review buttons. With the iPad on its side, the shot page shows the box where
+  you describe a change, which used to be cut off.
+- **Nothing moves under your finger.** On a tablet, the scene page's object
+  list appears together with the 3D view above it. Before, the list came first
+  and dropped when the view arrived, so a tap could miss its object.
+- **Easier to read.** Sound clips keep their name on one line, clear of the
+  waveform. The blank sketch page's hint shows up against its dark stage.
+  Search says *Approved* like every other screen. *Approved* is always green on
+  a reference card, and amber is kept for things that need you.
+- **Tidier.** Drop-downs, file pickers and close buttons look the same
+  everywhere, in every browser, and the Asset library's cards are quieter.
+
 ### Review
 - **Quick review.** The asset library's **Quick review** button opens one
   asset at a time, Pending first. **A** approves and **X** sends back, each

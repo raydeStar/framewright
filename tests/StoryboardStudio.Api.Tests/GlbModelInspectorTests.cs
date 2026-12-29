@@ -187,6 +187,66 @@ public sealed class GlbModelInspectorTests
 /// </summary>
 public static class ModelFixtures
 {
+    /// <summary>The fixture's bones under the names the compiler gives them.</summary>
+    private static readonly Dictionary<string, string> CompilerNames = new(StringComparer.Ordinal)
+    {
+        ["Hips"] = "pelvis", ["Spine"] = "spine_01", ["Chest"] = "spine_05", ["Neck"] = "neck_01", ["Head"] = "head",
+        ["LeftUpperArm"] = "upperarm_l", ["LeftLowerArm"] = "lowerarm_l", ["LeftHand"] = "hand_l", ["RightUpperArm"] = "upperarm_r", ["RightLowerArm"] = "lowerarm_r", ["RightHand"] = "hand_r",
+        ["LeftUpperLeg"] = "thigh_l", ["LeftLowerLeg"] = "calf_l", ["LeftFoot"] = "foot_l", ["RightUpperLeg"] = "thigh_r", ["RightLowerLeg"] = "calf_r", ["RightFoot"] = "foot_r",
+    };
+
+    /// <summary>The rigged fixture as the compiler would name it, told apart from any other by its scene, with joints where a request puts them.</summary>
+    public static byte[] CompilerNamed(string scene = "Compiler names", IReadOnlyDictionary<string, double[]>? moved = null) => Rewritten((document, binary) =>
+    {
+        document["scenes"]![0]!["name"] = scene;
+        var nodes = document["nodes"]!.AsArray();
+        foreach (var node in nodes)
+            if (node!["name"] is { } name && CompilerNames.TryGetValue(name.GetValue<string>(), out var known)) node["name"] = known;
+        // The figure's nodes only ever carry a translation, so a joint moves by what its children give back.
+        double[] Local(int node) => nodes[node]!["translation"] is JsonArray at ? [.. at.Select(value => value!.GetValue<double>())] : [0, 0, 0];
+        int[] Children(int node) => nodes[node]!["children"] is JsonArray under ? [.. under.Select(value => value!.GetValue<int>())] : [];
+        double[] World(int node) => Enumerable.Range(0, nodes.Count).Where(parent => Children(parent).Contains(node)).Select(World).FirstOrDefault([0, 0, 0]).Zip(Local(node), (a, b) => a + b).ToArray();
+        void Shift(int node, double[] by, int sign) => nodes[node]!["translation"] = new JsonArray([.. Local(node).Zip(by, (a, b) => (JsonNode)(a + sign * b))]);
+        var skin = document["skins"]![0]!;
+        var view = document["bufferViews"]![document["accessors"]![skin["inverseBindMatrices"]!.GetValue<int>()]!["bufferView"]!.GetValue<int>()]!;
+        foreach (var (bone, place) in moved ?? new Dictionary<string, double[]>())
+        {
+            var node = Enumerable.Range(0, nodes.Count).Single(index => nodes[index]!["name"]!.GetValue<string>() == bone);
+            var by = place.Zip(World(node), (to, from) => to - from).ToArray();
+            Shift(node, by, 1);
+            foreach (var child in Children(node)) Shift(child, by, -1);
+            var joint = skin["joints"]!.AsArray().Select(value => value!.GetValue<int>()).ToList().IndexOf(node);
+            for (var axis = 0; axis < 3; axis++)
+            {
+                var at = 8 + (view["byteOffset"]?.GetValue<int>() ?? 0) + joint * 64 + 48 + axis * 4;
+                BitConverter.GetBytes(BitConverter.ToSingle(binary, at) - (float)by[axis]).CopyTo(binary, at);
+            }
+        }
+    });
+
+    /// <summary>The rigged fixture as a different file: its description changed, its mesh the same.</summary>
+    public static byte[] Rewritten(Action<JsonObject> change) => Rewritten((document, _) => change(document));
+
+    private static byte[] Rewritten(Action<JsonObject, byte[]> change)
+    {
+        var bytes = RiggedFigure();
+        var jsonLength = (int)BitConverter.ToUInt32(bytes, 12);
+        var document = JsonNode.Parse(Encoding.UTF8.GetString(bytes, 20, jsonLength))!.AsObject();
+        var binary = bytes.AsSpan(20 + jsonLength).ToArray();
+        change(document, binary);
+        var rewritten = Encoding.UTF8.GetBytes(document.ToJsonString());
+        if (rewritten.Length % 4 != 0) rewritten = [.. rewritten, .. Enumerable.Repeat((byte)' ', 4 - rewritten.Length % 4)];
+        var output = new List<byte>();
+        output.AddRange(BitConverter.GetBytes(0x46546C67u));
+        output.AddRange(BitConverter.GetBytes(2u));
+        output.AddRange(BitConverter.GetBytes((uint)(12 + 8 + rewritten.Length + binary.Length)));
+        output.AddRange(BitConverter.GetBytes((uint)rewritten.Length));
+        output.AddRange(BitConverter.GetBytes(0x4E4F534Au));
+        output.AddRange(rewritten);
+        output.AddRange(binary);
+        return [.. output];
+    }
+
     private const uint JsonChunk = 0x4E4F534A;
 
     public static byte[] AsymmetricBlock() => File.ReadAllBytes(Path());

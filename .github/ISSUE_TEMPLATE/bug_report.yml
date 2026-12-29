@@ -1,0 +1,49 @@
+name: Something isn't working
+description: Tell us what went wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please leave out API keys, login files, and private project media.
+        For a security problem, [report it privately](https://github.com/raydeStar/framewright/security/policy) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      placeholder: |
+        1. Open a shot
+        2. Choose …
+  - type: input
+    id: version
+    attributes:
+      label: Which version?
+      description: The release number, or the commit if you run from source.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the app?
+      options:
+        - Planning, shots, or review
+        - Sketching
+        - Pictures (ComfyUI, Codex, or OpenAI)
+        - Video
+        - 3D models or scenes
+        - Voice, music, or the timeline
+        - Installing or starting
+        - Something else
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: For generation problems, your GPU and its memory, and your ComfyUI version.

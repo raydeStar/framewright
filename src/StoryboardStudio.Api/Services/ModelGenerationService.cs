@@ -570,7 +570,7 @@ public sealed class ModelGenerationService(
         Guid? PaintReferenceAssetId = null, string? PaintReferenceContentHash = null,
         string Engine = HunyuanEngine, int Seed = 0, string? Up = null,
         string? Topology = null, double? SizeM = null, string? SizeIs = null, string? GameExport = null,
-        FrameMounts? Mounts = null);
+        FrameMounts? Mounts = null, Characters.RigRepairPlan? RigRepair = null);
 
     /// <summary>
     /// What one step of the route actually did, kept so the delivery can say
@@ -685,7 +685,9 @@ public sealed class ModelGenerationService(
                 && stage.Options?.Contains("game_export", StringComparer.Ordinal) == true
                 && stage.Options.Contains("geometry", StringComparer.Ordinal)),
             PixalMounts: capabilities.Stages.Any(stage => stage.Stage == PixalGeometryStage && stage.Available
-                && stage.Options?.Contains("mounts", StringComparer.Ordinal) == true));
+                && stage.Options?.Contains("mounts", StringComparer.Ordinal) == true),
+            RigTakesJoints: capabilities.Stages.Any(stage => stage.Stage == RigStage && stage.Available
+                && stage.Accepts?.Contains(Characters.RigRepair.Schema, StringComparer.Ordinal) == true));
     }
 
     /// <summary>
@@ -1377,8 +1379,12 @@ public sealed class ModelGenerationService(
     /// A model that already has a skeleton is refused: rigging it again would
     /// quietly replace a rig somebody may have approved.
     /// </summary>
+    /// <param name="repair">
+    /// Set when a rig is being made again: which version it answers, and the
+    /// joints a person placed. The source is still the version with no skeleton.
+    /// </param>
     public async Task<RepositoryResult<JobSummary>> EnqueueRigAsync(
-        CreateModelRigRequest request, CancellationToken cancellationToken)
+        CreateModelRigRequest request, CancellationToken cancellationToken, Characters.RigRepairPlan? repair = null)
     {
         var source = await db.Assets.AsNoTracking()
             .SingleOrDefaultAsync(asset => asset.Id == request.SourceAssetId, cancellationToken);
@@ -1388,7 +1394,8 @@ public sealed class ModelGenerationService(
         if (source.IsArchived)
             return RepositoryResult<JobSummary>.Invalid("That model is archived. Restore it before rigging it.");
 
-        var name = (request.Name ?? "").Trim();
+        // A rig made again is the same character, so it goes by its own name.
+        var name = (request.Name ?? (repair is null ? "" : source.DisplayName[..Math.Min(source.DisplayName.Length, 120)])).Trim();
         if (name.Length is 0 or > 120)
             return RepositoryResult<JobSummary>.Invalid("This needs a name of 1 to 120 characters.");
 
@@ -1405,6 +1412,9 @@ public sealed class ModelGenerationService(
         var readiness = await RigPreflightAsync(cancellationToken);
         if (!readiness.CanRun)
             return RepositoryResult<JobSummary>.Unavailable(readiness.Detail);
+        if (repair is { Moved.Count: > 0 } && !readiness.RigTakesJoints)
+            return RepositoryResult<JobSummary>.Unavailable(
+                "The Reference Asset Compiler on this computer is older than placing joints by hand. Update it, or have every joint found again.");
 
         var now = timeProvider.GetUtcNow();
         var packet = new FrozenModelRequest(
@@ -1416,7 +1426,7 @@ public sealed class ModelGenerationService(
                 step.ReadsOriginal))],
             readiness.CompilerVersion, now,
             Size: "", SizeAdjust: 1.0, GlassColour: null,
-            Work: RigWork, TriangleBudget: 0);
+            Work: RigWork, TriangleBudget: 0, RigRepair: repair);
         var requestJson = JsonSerializer.Serialize(packet, Json);
 
         var jobId = Guid.NewGuid();
@@ -2048,10 +2058,12 @@ public sealed class ModelGenerationService(
                 await ProgressAsync(job, JobState.Running, progress,
                     partial ? $"{step} — running again: the previous attempt left an incomplete answer" : step,
                     cancellationToken);
+                var stageOptions = stage == RigStage && packet.RigRepair is { Moved.Count: > 0 } repair
+                    ? [new("joints", await WritePlacedJointsAsync(workspace, packet, repair, cancellationToken))]
+                    : StageOptions(stage, packet, job, sourcePath, completed, paintReference);
                 var execution = compiler.RunStageAsync(
                     stage, steps[index].ReadsOriginal ? sourcePath : stepSource,
-                    outputPath, receiptPath, cancellationToken,
-                    StageOptions(stage, packet, job, sourcePath, completed, paintReference));
+                    outputPath, receiptPath, cancellationToken, stageOptions);
                 string? previousWait = null;
                 while (!execution.IsCompleted)
                 {
@@ -2231,6 +2243,22 @@ public sealed class ModelGenerationService(
             cancellationToken);
         await delivery.CommitAsync(cancellationToken);
         return RepositoryResult<JobSummary>.Ok(Map(job));
+    }
+
+    /// <summary>The joints a person placed, as the compiler reads them, bound to the exact mesh they were placed on.</summary>
+    private static async Task<string> WritePlacedJointsAsync(
+        string workspace, FrozenModelRequest packet, Characters.RigRepairPlan repair, CancellationToken cancellationToken)
+    {
+        var path = Path.Combine(workspace, "placed-joints.json");
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["schema"] = Characters.RigRepair.Schema,
+            ["space"] = "gltf_metres_y_up",
+            ["source_sha256"] = packet.SourceContentHash,
+            ["base"] = repair.Base,
+            ["moved"] = repair.Moved,
+        }), cancellationToken);
+        return path;
     }
 
     /// <summary>
@@ -2538,6 +2566,14 @@ public sealed class ModelGenerationService(
                 && before.Profile.TriangleCount != after.Profile.TriangleCount)
                 return RepositoryResult<bool>.Invalid(
                     "Rigging changed the mesh: a skeleton is bound to a model, it does not reshape it.");
+            // What the new version says was placed by hand is read back from its own skeleton.
+            if (packet.RigRepair is { } asked && Characters.RigRepair.Missed(await File.ReadAllBytesAsync(derivativePath, cancellationToken), asked) is { } missed)
+                return RepositoryResult<bool>.Invalid(missed);
+            // The library keeps one asset for one set of bytes, so a rig made
+            // again without any difference is the version already there.
+            if (await db.Assets.AsNoTracking().Where(asset => asset.Id == derivative.Id && asset.RevisionFamilyId != null
+                    && asset.RevisionFamilyId == source.RevisionFamilyId).Select(asset => asset.RevisionNumber).SingleOrDefaultAsync(cancellationToken) is { } same)
+                return RepositoryResult<bool>.Invalid($"This came out exactly the same as version {same}, so there is nothing new to look at.");
         }
 
         var note = new StringBuilder()
@@ -2597,6 +2633,7 @@ public sealed class ModelGenerationService(
             if (rebake is not null) note.Append("; ").Append(rebake);
         }
         note.Append('.');
+        if (packet.RigRepair is { } repaired) note.Append(' ').Append(repaired.Summary);
 
         var added = await assets.AddRevisionAsync(source.Id,
             new AddAssetRevisionRequest(derivative.Id, note.ToString(),
@@ -2655,6 +2692,7 @@ public sealed class ModelGenerationService(
             .Append(" by the Reference Asset Compiler")
             .Append(packet.CompilerVersion is null ? "" : " " + packet.CompilerVersion)
             .Append('.');
+        if (packet.RigRepair is { } repair) lineage.Append(' ').Append(repair.Summary);
         if (stale)
             lineage.Append(" That reference has changed since; this model is a candidate from the older source (now ")
                 .Append(source.ContentHash[..12]).Append("…).");

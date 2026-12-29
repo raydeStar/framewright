@@ -285,7 +285,8 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
                     summary   = 'Rig a prepared humanoid to the UE5 Manny browser skeleton, gate it, and render its pose suite.'
                     produces  = 'reference-asset-compiler.rig-candidate.v1'
                     arguments = @('source', 'output', 'report')
-                    options   = @()
+                    options   = @('joints')
+                    accepts   = @('reference-asset-compiler.placed-joints.v1')
                     available = $true
                     missing   = @()
                 },
@@ -792,13 +793,52 @@ if ($arguments.Count -ge 1 -and $arguments[0] -eq 'run-stage') {
         $rigged = Join-Path $repoRoot 'fixtures/glb/rigged-figure.glb'
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
         $of = (Get-Sha256 $source)
+        # Joints a person placed are bound to the mesh they were placed on, and
+        # give a rig of their own, as the real stage does.
+        $placed = 'as found'
+        $jointsAt = [Array]::IndexOf($Arguments, '--joints')
+        if ($jointsAt -ge 0) {
+            $request = Get-Content -LiteralPath $Arguments[$jointsAt + 1] -Raw | ConvertFrom-Json
+            if ($request.source_sha256 -ne $of) { [Console]::Error.WriteLine('The joints were placed on a different mesh.'); exit 1 }
+            $placed = "with $(@($request.moved.PSObject.Properties.Name | Sort-Object) -join ' ') placed $((Get-Sha256 $Arguments[$jointsAt + 1]).Substring(0, 12))"
+        }
         # A real rig of a different source is different bytes. Name the scene
         # after the source, so two journeys never deliver one content-addressed
         # file into two revision stacks.
         $bytes = [IO.File]::ReadAllBytes($rigged)
         $jsonLength = [int][BitConverter]::ToUInt32($bytes, 12)
         $document = [Text.Encoding]::UTF8.GetString($bytes, 20, $jsonLength) | ConvertFrom-Json
-        $document.scenes[0].name = "$($document.scenes[0].name) rigged from $($of.Substring(0, 12))"
+        $document.scenes[0].name = "$($document.scenes[0].name) rigged from $($of.Substring(0, 12)) $placed"
+        if ($jointsAt -ge 0) {
+            # Its bones under the compiler's names, each placed joint where it was
+            # put: the studio reads them back. This figure's nodes only carry a
+            # translation, so a joint moves by what its children give back.
+            $known = @{ Hips = 'pelvis'; Spine = 'spine_01'; Chest = 'spine_05'; Neck = 'neck_01'; Head = 'head' }
+            foreach ($side in 'Left', 'Right') {
+                foreach ($part in @('UpperArm', 'upperarm'), @('LowerArm', 'lowerarm'), @('Hand', 'hand'), @('UpperLeg', 'thigh'), @('LowerLeg', 'calf'), @('Foot', 'foot')) {
+                    $known["$side$($part[0])"] = "$($part[1])_$($side.Substring(0, 1).ToLowerInvariant())"
+                }
+            }
+            $nodes = $document.nodes
+            foreach ($node in $nodes) { if ($known[$node.name]) { $node.name = $known[$node.name] } }
+            $skin = $document.skins[0]
+            $bind = 28 + $jsonLength + [int]$document.bufferViews[$document.accessors[$skin.inverseBindMatrices].bufferView].byteOffset
+            foreach ($joint in $request.moved.PSObject.Properties) {
+                $at = 0..($nodes.Count - 1) | Where-Object { $nodes[$_].name -eq $joint.Name }
+                $world = @(0.0, 0.0, 0.0)
+                for ($up = $at; $null -ne $up; $up = 0..($nodes.Count - 1) | Where-Object { @($nodes[$_].children) -contains $up }) {
+                    if ($nodes[$up].translation) { for ($axis = 0; $axis -lt 3; $axis++) { $world[$axis] += [double]$nodes[$up].translation[$axis] } }
+                }
+                $matrix = $bind + 64 * [Array]::IndexOf([int[]]$skin.joints, [int]$at)
+                for ($axis = 0; $axis -lt 3; $axis++) {
+                    $by = [double]$joint.Value[$axis] - $world[$axis]
+                    $nodes[$at].translation[$axis] = [double]$nodes[$at].translation[$axis] + $by
+                    foreach ($child in @($nodes[$at].children | Where-Object { $null -ne $_ })) { $nodes[$child].translation[$axis] = [double]$nodes[$child].translation[$axis] - $by }
+                    $slot = $matrix + 48 + 4 * $axis
+                    [BitConverter]::GetBytes([float]([BitConverter]::ToSingle($bytes, $slot) - $by)).CopyTo($bytes, $slot)
+                }
+            }
+        }
         $json = [Text.Encoding]::UTF8.GetBytes(($document | ConvertTo-Json -Depth 100 -Compress))
         $padding = (4 - ($json.Length % 4)) % 4
         $remainderStart = 20 + $jsonLength

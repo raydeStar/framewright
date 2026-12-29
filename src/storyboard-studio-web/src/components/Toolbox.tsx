@@ -69,8 +69,8 @@ export default function Toolbox({ start, projectId, hasShots, onClose, onTool }:
 const hints: Record<PictureTool, string> = {
   video: 'Choose the first frame. You’ll add a shot, then set motion and quality before rendering.',
   model: 'Choose one view of a complete subject. Check scale and detail before starting the compiler.',
-  cut: 'Choose the revision to cut out. The original stays in its stack.',
-  angle: 'Choose the source revision, then set up the camera for a shot.',
+  cut: 'Choose the picture to cut out. The original is kept.',
+  angle: 'Choose a picture, then say where the camera should be.',
   over: 'Choose a picture to trace or paint over. Save the drawing as a separate image.',
 }
 

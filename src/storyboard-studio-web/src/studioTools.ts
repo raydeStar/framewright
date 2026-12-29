@@ -7,6 +7,9 @@ import type { AssetSummary } from './types'
 // One vocabulary for the board, the Create menu, and keyboard search.
 // A new feature gets a discoverable home by joining its family here.
 export const studioTools = [
+  // The two things every project is made of come first; the rest are ways to feed them.
+  { id: 'shot', group: 'Production', icon: Clapperboard, label: 'New shot', detail: 'Start with a sentence or a picture', terms: 'storyboard add' },
+  { id: 'reference', group: 'Production', icon: BadgeCheck, label: 'New reference', detail: 'Keep a character, place or look consistent', terms: 'canon authority' },
   { id: 'image', group: 'Picture', icon: ImagePlus, label: 'New image', detail: 'Describe a still and choose references', terms: 'generate prompt concept art' },
   { id: 'draw', group: 'Picture', icon: Brush, label: 'Drawing pad', detail: 'Sketch on layers and save a PNG', terms: 'paint brush pencil canvas photoshop sketch', fresh: true },
   { id: 'video', group: 'Picture', icon: Film, label: 'Image to video', detail: 'Start a shot and direct its motion', terms: 'animate movie i2v', source: true, fresh: true },
@@ -17,17 +20,15 @@ export const studioTools = [
   { id: 'images', group: 'Picture', icon: Images, label: 'Image library', detail: 'Browse, import and compare revisions', terms: 'media assets photos upload' },
   { id: 'music', group: 'Sound', icon: Music2, label: 'Compose music', detail: 'Write a score, chords and lyrics', terms: 'yuE2 song abc' },
   { id: 'audio', group: 'Sound', icon: Headphones, label: 'Listen to takes', detail: 'Play audio, follow lyrics and mark cues', terms: 'music library song compare audio', fresh: true },
-  { id: 'sounds', group: 'Sound', icon: AudioLines, label: 'Review effects', detail: 'Audition imported sound batches', terms: 'sfx audio moss' },
+  { id: 'sounds', group: 'Sound', icon: AudioLines, label: 'Review effects', detail: 'Listen to imported sounds and keep the good ones', terms: 'sfx audio moss' },
   { id: 'voice', group: 'Sound', icon: Mic2, label: 'Voice profiles', detail: 'Manage voices for the sequence', terms: 'dialogue speech dubbing' },
-  { id: 'shot', group: 'Production', icon: Clapperboard, label: 'New shot', detail: 'Start from a brief or a frame', terms: 'storyboard add' },
   { id: 'scene', group: 'Production', icon: Boxes, label: 'Stage a scene', detail: 'Block out actors, props and cameras', terms: '3d director scene' },
   { id: 'videoLibrary', group: 'Production', icon: Film, label: 'Video library', detail: 'Browse clips and review renders', terms: 'playback' },
   { id: 'models', group: 'Production', icon: Blocks, label: 'Model library', detail: 'Inspect materials and prepare meshes', terms: '3d glb rig texture import' },
-  { id: 'reference', group: 'Production', icon: BadgeCheck, label: 'New reference', detail: 'Define a character, look or place', terms: 'canon authority' },
   { id: 'world', group: 'Production', icon: Globe2, label: 'World rules', detail: 'Set style and continuity across shots', terms: 'canon' },
   { id: 'quick', group: 'Production', icon: ClipboardCheck, label: 'Review assets', detail: 'Step through the project review queue', terms: 'quick review pending' },
   { id: 'export', group: 'Production', icon: FileVideo, label: 'Export film', detail: 'Check sequence delivery and sound', terms: 'render timeline movie' },
-  { id: 'setup', group: 'Production', icon: SlidersHorizontal, label: 'Production setup', detail: 'Check providers, storage and connections', terms: 'settings integrations connect' },
+  { id: 'setup', group: 'Production', icon: SlidersHorizontal, label: 'Production setup', detail: 'Connect image generation and check storage', terms: 'settings integrations connect' },
 ] as const
 
 export type StudioTool = typeof studioTools[number]
